@@ -38,6 +38,6 @@ A `card.commented` event for a board other than the shown one, or for a card the
 - **THEN** two seconds later no card on `/boards/alpha` shows `Question`
 
 #### Scenario: Question on a card the page does not hold
-- **GIVEN** cards `<a>` and `<b>` exist on `alpha`, the API answered the page's read of `GET /api/v1/boards/alpha/cards` with `<a>` only, and the user is on `/boards/alpha`
+- **GIVEN** cards `<a>` and `<b>` exist on `alpha`, the API answers every read of `GET /api/v1/boards/alpha/cards` by the page with `<a>` only, and the user is on `/boards/alpha`
 - **WHEN** a client adds a question to `<b>` through the API
 - **THEN** two seconds later the board shows no card `<b>` and no card shows `Question`
