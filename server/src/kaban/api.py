@@ -332,8 +332,8 @@ def _warn_once_if_no_abort(scope: Scope) -> None:
     if ABORT_CONNECTION_KEY not in scope and not _warned_about_abort:
         _warned_about_abort = True
         logger.warning(
-            "kaban: cannot reach the connection to abort it; a subscriber that "
-            "stops reading will keep its connection until it reads again "
+            "kaban-server: cannot reach the connection to abort it; a subscriber "
+            "that stops reading will keep its connection until it reads again "
             "(Uvicorn's internals may have changed)"
         )
 

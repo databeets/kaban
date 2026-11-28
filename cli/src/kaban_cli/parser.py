@@ -1,0 +1,306 @@
+"""The command-line grammar: commands, arguments and options.
+
+Settings flags (`--url`, `--board`, `--actor`, `--json`) are accepted before the
+command and after it, so `kaban --json board list` and `kaban board list --json`
+both work. They are declared twice for that: the command's copy has no default
+of its own, so it never overwrites a value given before the command.
+"""
+
+import argparse
+import math
+import re
+from collections.abc import Sequence
+from typing import Any, NoReturn
+
+from kaban_cli import commands
+from kaban_cli.errors import UsageError
+
+COMMAND_LIST = """\
+commands:
+  board list                  list the boards
+  board create KEY NAME       create a board
+  card list                   list the cards of a board, optionally one lane
+  card add TITLE              add a card to the inbox
+  card move ID LANE           move a card to a lane
+  card wait ID LANE           wait until a card is in a lane
+  watch                       print card moves as they happen
+
+A value follows its option after a space or =, never glued on (-balpha is
+refused), and is always taken as it is, also when it starts with - (--body -v).
+A title or other argument that starts with - goes after --, which comes after
+the command and its options:
+  kaban card add -- "-WIP"
+With --json, standard output is only ever the API's JSON, so --help cannot be
+combined with it.
+
+Lane names may be written in any letter case, with _ or a space for -:
+needs_input and "Needs input" both mean needs-input.
+
+exit codes: 0 success, 1 refused, 2 usage, 3 server unreachable,
+4 not found, 5 conflict, 6 unexpected answer, 7 timed out
+
+Start a server with kaban-server; this command is only its client.
+"""
+
+NO_COMMAND = "no command given\n\n" + COMMAND_LIST
+
+
+class Parser(argparse.ArgumentParser):
+    """An argument parser that reports a mistake as `UsageError` instead of
+    printing and exiting, so `main` can print it in text or JSON form."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        # An abbreviated option is a typo to be refused, not a guess to make.
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(**kwargs)
+
+    def error(self, message: str) -> NoReturn:
+        # `kaban: ` is added when it is printed, so leave it out of the prog.
+        command = self.prog.removeprefix("kaban").strip()
+        raise UsageError(f"{command}: {message}" if command else message)
+
+
+def _integer(text: str) -> int:
+    if not re.fullmatch(r"-?[0-9]+", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not an integer")
+    return int(text)
+
+
+def _number(text: str) -> float:
+    if not re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number")
+    return float(text)
+
+
+def _positive_seconds(text: str) -> float:
+    try:
+        seconds = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a positive number")
+    return seconds
+
+
+def _add_settings(parser: Parser, *, before_command: bool) -> None:
+    """The flags every command takes. See the module note on the two copies."""
+    default: Any = {} if before_command else {"default": argparse.SUPPRESS}
+    parser.add_argument(
+        "--url", metavar="URL", help="server address (KABAN_URL)", **default
+    )
+    parser.add_argument(
+        "--board", "-b", metavar="KEY", help="board (KABAN_BOARD)", **default
+    )
+    parser.add_argument(
+        "--actor", metavar="NAME", help="who is acting (KABAN_ACTOR)", **default
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the API's JSON instead of text",
+        **default,
+    )
+
+
+def _option_tables(parser: argparse.ArgumentParser) -> tuple[dict[str, str], set[str]]:
+    """What the parser and all of its commands accept: every spelling of every
+    option that takes a value, mapped to its long spelling, and every spelling
+    of every option at all."""
+    values: dict[str, str] = {}
+    every: set[str] = set()
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for child in action.choices.values():
+                child_values, child_every = _option_tables(child)
+                values.update(child_values)
+                every |= child_every
+        else:
+            every.update(action.option_strings)
+            if action.nargs != 0 and action.option_strings:
+                long = max(action.option_strings, key=len)
+                values.update({spelling: long for spelling in action.option_strings})
+    return values, every
+
+
+def bind_values(
+    parser: argparse.ArgumentParser, argv: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    """Split `argv` at the first `--` that is not an option's value, and hand
+    each option its next argument as its value, whatever that looks like:
+    `--body -v` becomes `--body=-v`. Returns the arguments before the `--`,
+    so bound, and those from the `--` on."""
+    values, _ = _option_tables(parser)
+    before: list[str] = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == "--":
+            break
+        if token in values and index + 1 < len(argv):
+            token = f"{values[token]}={argv[index + 1]}"
+            index += 1
+        before.append(token)
+        index += 1
+    return before, list(argv[index:])
+
+
+def _own_options(parser: argparse.ArgumentParser) -> set[str]:
+    """The options this parser itself has, not those of its commands."""
+    return {
+        spelling
+        for action in parser._actions
+        if not isinstance(action, argparse._SubParsersAction)
+        for spelling in action.option_strings
+    }
+
+
+def _options_of_command(
+    parser: argparse.ArgumentParser, before: Sequence[str]
+) -> set[str] | None:
+    """The options the command named in `before` accepts: those of the root,
+    of its group and of the command itself. `None` when no command is named
+    (or an unknown one), which `argparse` will report."""
+    known = _own_options(parser)
+    for token in before:
+        if token.startswith("-"):
+            continue
+        subparsers = [
+            action
+            for action in parser._actions
+            if isinstance(action, argparse._SubParsersAction)
+        ]
+        if not subparsers:
+            return known  # `parser` is the command; the rest is its text
+        if token not in subparsers[0].choices:
+            return None
+        parser = subparsers[0].choices[token]
+        known |= _own_options(parser)
+    has_commands = any(
+        isinstance(action, argparse._SubParsersAction) for action in parser._actions
+    )
+    return None if has_commands else known
+
+
+def prepare(parser: argparse.ArgumentParser, argv: Sequence[str]) -> list[str]:
+    """Walk the arguments once before `argparse` sees them (design decision 12).
+
+    Option values are literal. Any other argument before `--` that starts with
+    `-` must be an option of the command given: text that starts with `-` goes
+    after `--`, where everything is text. A `--` before the command is refused.
+    And `--help` with `--json` is refused, so a script that asks for JSON never
+    gets help text instead.
+    """
+    before, rest = bind_values(parser, argv)
+    if rest and all(token.startswith("-") for token in before):
+        raise UsageError("-- comes after the command and its options, not before")
+    known = _options_of_command(parser, before)
+    _, every = _option_tables(parser)
+    for token in before:
+        name = token.split("=", 1)[0]
+        if not token.startswith("-"):
+            continue
+        if known is not None and name not in known and name in every:
+            raise UsageError(f"{name} is not an option of this command")
+        if name not in every:
+            raise UsageError(
+                f"{token!r} is not an option; text that starts with - goes after "
+                '--, as in: kaban card add -- "-WIP"'
+            )
+    if "--json" in before and ("-h" in before or "--help" in before):
+        raise UsageError("--help cannot be combined with --json")
+    return before + rest
+
+
+def build_parser() -> Parser:
+    root = Parser(
+        prog="kaban",
+        description="Work a Kaban board through its HTTP API.",
+        epilog=COMMAND_LIST,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    _add_settings(root, before_command=True)
+    groups = root.add_subparsers(dest="group", metavar="COMMAND")
+
+    def leaf(
+        parent: argparse._SubParsersAction[Parser], name: str, help_text: str
+    ) -> Parser:
+        parser = parent.add_parser(name, help=help_text, description=help_text)
+        _add_settings(parser, before_command=False)
+        return parser
+
+    board = groups.add_parser("board", help="boards")
+    board_commands = board.add_subparsers(
+        dest="command", metavar="COMMAND", required=True
+    )
+    board_list = leaf(board_commands, "list", "list the boards")
+    board_list.set_defaults(run=commands.board_list)
+    board_create = leaf(board_commands, "create", "create a board")
+    board_create.add_argument("key", help="board key, for example factory")
+    board_create.add_argument("name", help="board name")
+    board_create.set_defaults(run=commands.board_create)
+
+    card = groups.add_parser("card", help="cards")
+    card_commands = card.add_subparsers(
+        dest="command", metavar="COMMAND", required=True
+    )
+    card_list = leaf(card_commands, "list", "list the cards of a board")
+    card_list.add_argument("--lane", help="only the cards in this lane")
+    card_list.set_defaults(run=commands.card_list)
+
+    card_add = leaf(card_commands, "add", "add a card to the inbox")
+    card_add.epilog = (
+        'A title that starts with - goes after --: kaban card add -- "-WIP"'
+    )
+    card_add.add_argument("title")
+    for option, help_text in (
+        ("--type", "card type, for example duty:triage"),
+        ("--goal", "goal the card serves"),
+        ("--source", "where the card came from"),
+        ("--repo", "repository the card concerns"),
+        ("--change", "OpenSpec change the card concerns"),
+        ("--external-ref", "reference in another system"),
+    ):
+        card_add.add_argument(option, metavar="TEXT", help=help_text)
+    card_add.add_argument("--impact", type=_integer, metavar="N", help="impact")
+    card_add.add_argument("--urgency", type=_integer, metavar="N", help="urgency")
+    card_add.add_argument(
+        "--ai-budget-usd", type=_number, metavar="USD", help="budget for AI work"
+    )
+    card_add.add_argument(
+        "--depends-on",
+        action="append",
+        metavar="ID",
+        help="id of a card this one depends on; may be repeated",
+    )
+    body = card_add.add_mutually_exclusive_group()
+    body.add_argument("--body", metavar="TEXT", help="the card's body")
+    body.add_argument(
+        "--body-file", metavar="PATH", help="read the body from a file; - is stdin"
+    )
+    card_add.set_defaults(run=commands.card_add)
+
+    card_move = leaf(card_commands, "move", "move a card to a lane")
+    card_move.add_argument("id", help="card id")
+    card_move.add_argument("lane")
+    card_move.set_defaults(run=commands.card_move)
+
+    card_wait = leaf(card_commands, "wait", "wait until a card is in a lane")
+    card_wait.add_argument("id", help="card id")
+    card_wait.add_argument("lane")
+    card_wait.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        metavar="SECONDS",
+        help="give up with exit code 7 after this long (default: wait forever)",
+    )
+    card_wait.set_defaults(run=commands.card_wait)
+
+    watch = leaf(groups, "watch", "print card moves as they happen")
+    watch.add_argument(
+        "--all-boards",
+        action="store_true",
+        help="watch every board, even when a board is set",
+    )
+    watch.set_defaults(run=commands.watch)
+
+    return root

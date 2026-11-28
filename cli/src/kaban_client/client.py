@@ -1,0 +1,255 @@
+"""The Kaban HTTP API as typed methods that return the parsed JSON.
+
+Only the standard library is used, on purpose. `http.client` is used rather
+than `urllib.request` because it never follows a redirect and never reads proxy
+settings, and both are wanted here: the client must reach exactly the address
+it was given, and a 3xx is not an answer of the API.
+"""
+
+import json
+import socket
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
+from importlib.metadata import PackageNotFoundError, version
+from typing import NoReturn
+from urllib.parse import quote, urlencode, urlsplit
+
+from kaban_client.errors import ApiRefused, ClientError, UnexpectedAnswer, Unreachable
+from kaban_client.shapes import (
+    JsonObject,
+    check_board,
+    check_boards,
+    check_card,
+    check_cards,
+    parse_json,
+)
+from kaban_client.stream import EventStream
+from kaban_client.watchdog import Watchdog
+
+API = "/api/v1"
+REQUEST_TIMEOUT = 10.0
+# Three keep-alive periods of today's server (15 s). The period is not part of
+# the API spec, so this is the client's own choice.
+STREAM_TIMEOUT = 45.0
+
+
+def _user_agent() -> str:
+    try:
+        return f"kaban-cli/{version('kaban-cli')}"
+    except PackageNotFoundError:
+        return "kaban-cli"
+
+
+def _segment(value: str) -> str:
+    """One URL path segment, so a board key or card id cannot change the path."""
+    return quote(value, safe="")
+
+
+class Client:
+    def __init__(
+        self,
+        base_url: str,
+        timeout: float = REQUEST_TIMEOUT,
+        stream_timeout: float = STREAM_TIMEOUT,
+    ) -> None:
+        self.address = base_url.rstrip("/")
+        self._timeout = timeout
+        self._stream_timeout = stream_timeout
+
+    # Boards and cards
+
+    def list_boards(self) -> JsonObject:
+        return self._call("GET", "/boards", None, check_boards)
+
+    def create_board(self, key: str, name: str, actor: str) -> JsonObject:
+        body = {"key": key, "name": name, "actor": actor}
+        return self._call("POST", "/boards", body, check_board)
+
+    def list_cards(self, board: str, lane: str | None = None) -> JsonObject:
+        return self._call("GET", self._cards_path(board, lane), None, check_cards)
+
+    def create_card(self, board: str, fields: JsonObject) -> JsonObject:
+        """`fields` is sent as it is: the caller leaves out what is not set."""
+        return self._call("POST", self._cards_path(board), fields, check_card)
+
+    def move_card(self, board: str, card_id: str, lane: str, actor: str) -> JsonObject:
+        path = f"{self._cards_path(board)}/{_segment(card_id)}/move"
+        body = {"lane": lane, "actor": actor}
+        return self._call("POST", path, body, check_card)
+
+    # Events
+
+    def open_stream(self, board: str | None = None) -> EventStream:
+        """Open the event stream, for one board or for all.
+
+        Returns once the response headers are in. The API counts a subscriber
+        as connected from that moment, so no event after it can be missed.
+        """
+        path = "/events/stream"
+        if board is not None:
+            path += "?" + urlencode({"board": board})
+        exchange = self._open("GET", path, None, "text/event-stream")
+        try:
+            response = exchange.response
+            if response.status != 200:
+                raw = response.read()
+                self._raise_if_expired(exchange)
+                raise _answer_error(self.address, response.status, raw)
+            self._raise_if_expired(exchange)
+            if not response.getheader("Content-Type", "").startswith(
+                "text/event-stream"
+            ):
+                raise UnexpectedAnswer(
+                    "the event stream has the wrong content type", 200
+                )
+        except (OSError, HTTPException) as error:
+            exchange.connection.close()
+            self._fail(error, exchange.watchdog)
+        except BaseException:
+            exchange.connection.close()
+            raise
+        finally:
+            exchange.watchdog.cancel()  # the stream may now stay open
+        return EventStream(
+            self.address, exchange.sock, exchange.response, self._stream_timeout
+        )
+
+    # The HTTP layer
+
+    def _cards_path(self, board: str, lane: str | None = None) -> str:
+        path = f"/boards/{_segment(board)}/cards"
+        if lane is not None:
+            path += "?" + urlencode({"lane": lane})
+        return path
+
+    def _connection(self, timeout: float) -> HTTPConnection:
+        parts = urlsplit(self.address)
+        if parts.scheme == "https":
+            return HTTPSConnection(parts.hostname or "", parts.port, timeout=timeout)
+        return HTTPConnection(parts.hostname or "", parts.port, timeout=timeout)
+
+    def _raise_if_expired(self, exchange: _Exchange) -> None:
+        """Headers or body cut off by the clock can look like a complete, odd
+        answer (a 200 with no content type); the clock says it was not."""
+        if exchange.watchdog.expired:
+            raise TimeoutError
+
+    def _fail(self, error: Exception, watchdog: Watchdog) -> NoReturn:
+        """Turn a broken exchange into the client's error."""
+        expired = watchdog.expired
+        watchdog.cancel()
+        if expired:
+            raise Unreachable(
+                self.address, f"no complete answer within {self._timeout:g} seconds"
+            ) from None
+        if isinstance(error, OSError):
+            raise Unreachable(
+                self.address, str(error) or type(error).__name__
+            ) from None
+        raise UnexpectedAnswer("the answer is not valid HTTP") from None
+
+    def _open(
+        self, method: str, path: str, body: JsonObject | None, accept: str
+    ) -> _Exchange:
+        """Connect, send the request and read the response headers, all within
+        the request time. There is no `Origin` header, and the JSON comes from
+        a dict so no key can repeat."""
+        connection = self._connection(self._timeout)
+        started = time.monotonic()
+        watchdog: Watchdog | None = None
+        try:
+            connection.connect()
+            sock = (
+                connection.sock
+            )  # kept: the connection drops it on a close-delimited answer
+            watchdog = Watchdog(sock, self._timeout - (time.monotonic() - started))
+            headers = {
+                "Accept": accept,
+                "User-Agent": _user_agent(),
+                "Connection": "close",
+            }
+            payload = None
+            if body is not None:
+                payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                headers["Content-Type"] = "application/json"
+            connection.request(method, API + path, body=payload, headers=headers)
+            response = connection.getresponse()
+        except (OSError, HTTPException) as error:
+            connection.close()
+            if watchdog is None:  # the connection itself failed
+                raise Unreachable(
+                    self.address, str(error) or type(error).__name__
+                ) from None
+            self._fail(error, watchdog)
+        return _Exchange(connection, response, sock, watchdog)
+
+    def _call(
+        self,
+        method: str,
+        path: str,
+        body: JsonObject | None,
+        check: Callable[[JsonObject], JsonObject],
+    ) -> JsonObject:
+        """One request, one parsed JSON object back, or one of the errors."""
+        exchange = self._open(method, path, body, "application/json")
+        try:
+            status: int = exchange.response.status
+            raw: bytes = exchange.response.read()
+            # An answer without a length ends when the connection does, so a
+            # cut-off answer looks complete.
+            self._raise_if_expired(exchange)
+        except (OSError, HTTPException) as error:
+            self._fail(error, exchange.watchdog)
+        finally:
+            exchange.watchdog.cancel()
+            exchange.connection.close()
+        if not 200 <= status < 300:
+            raise _answer_error(self.address, status, raw)
+        parsed = _parse_object(raw)
+        if parsed is None:
+            raise UnexpectedAnswer(
+                f"{self.address} answered with something that is not JSON", status
+            )
+        try:
+            return check(parsed)
+        except UnexpectedAnswer as error:
+            error.status = status  # there was an HTTP answer, of the wrong shape
+            raise
+
+
+@dataclass
+class _Exchange:
+    """An open request: its connection, response headers, socket and clock."""
+
+    connection: HTTPConnection
+    response: HTTPResponse
+    sock: socket.socket
+    watchdog: Watchdog
+
+
+def _parse_object(raw: bytes) -> JsonObject | None:
+    try:
+        parsed = parse_json(raw)
+    except ValueError:  # includes bad UTF-8, NaN and the infinities
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _answer_error(address: str, status: int, raw: bytes) -> ClientError:
+    """The error for an answer that is not a success.
+
+    Only a 4xx with the API's `{"error": "..."}` body is a refusal. A 3xx or
+    5xx, or a 4xx of any other form, is not the API speaking.
+    """
+    parsed = _parse_object(raw)
+    if (
+        parsed is not None
+        and 400 <= status < 500
+        and isinstance(parsed.get("error"), str)
+    ):
+        return ApiRefused(status, parsed["error"])
+    return UnexpectedAnswer(
+        f"{address} answered {status}, which is not a Kaban API answer", status
+    )
