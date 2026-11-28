@@ -238,7 +238,7 @@ A YAML workflow file holding an unquoted scalar that "Plain scalars in a workflo
 - **WHEN** the checker runs `kaban workflow replace --workflow-file <that file> --board alpha --actor owner --url http://127.0.0.1:Q`
 - **THEN** the exit code is 2, standard output is empty, standard error contains `line 4` and `lanes[0].name`, and the stand-in has received no request
 
-#### Scenario: Numbers and stars without quotes
+#### Scenario: A number and a null without quotes
 - **GIVEN** a stand-in on port `Q` records every request it receives, and two files hold the `document-review` file's text in which line 4 is replaced by `    name: 12`, and in which `start: drafted` is replaced by `start: null`
 - **WHEN** the checker runs `kaban workflow replace --workflow-file <file> --board alpha --actor owner --url http://127.0.0.1:Q` with each file
 - **THEN** each run exits 2 with standard output empty, standard error contains `lanes[0].name` for the first file and `start` for the second, and the stand-in has received no request
@@ -249,7 +249,7 @@ A YAML workflow file holding an unquoted scalar that "Plain scalars in a workflo
 - **THEN** the exit code is 0 and `GET /api/v1/boards/docs/workflow` through the API has the lane `drafted` with `name` `"off"`
 
 ### Requirement: A workflow file in JSON
-A workflow file whose first character other than white space is `{` and whose whole content is valid JSON SHALL be read as JSON, and its object sent as the definition unchanged, whatever JSON values it holds. JSON with a key given twice in one object, `NaN`, `Infinity` or `-Infinity` SHALL exit 2 without a request.
+A workflow file whose first character other than white space is `{` SHALL be read as JSON and never as YAML. When its whole content is valid JSON, its object SHALL be sent as the definition unchanged, whatever JSON values it holds. When it is not valid JSON, or holds a key given twice in one object, `NaN`, `Infinity` or `-Infinity`, the client SHALL exit 2 without a request.
 
 #### Scenario: JSON with nulls
 - **GIVEN** the stand-in of "Keys the client does not know are sent", and a file holds `{"start": "todo", "lanes": [{"slug": "todo", "name": "To do", "kind": "queue", "skill": null}, {"slug": "done", "name": "Done", "kind": "done"}], "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}], "actors": null}`
