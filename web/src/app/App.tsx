@@ -359,8 +359,9 @@ function Shell() {
         bus.emit(event);
         return;
       }
-      // A comment changes no lane or revision: only the shown board and its panel follow it.
-      if (event.kind === "card.commented") {
+      // A comment or a run changes no lane or revision: only the shown board, its panel and the
+      // overview follow it.
+      if (event.kind === "card.commented" || event.kind === "run.changed") {
         bus.emit(event);
         return;
       }

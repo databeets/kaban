@@ -1,10 +1,10 @@
-import { ACTOR } from "../api/client";
 import type { Card } from "../api/types";
 import { CARD_ID, compareCardIds } from "../api/ids";
-import { actorKind, allowedTargets, lanesOfKind } from "../workflow/rules";
+import { lanesOfKind } from "../workflow/rules";
 import type { LaneSlug, Workflow } from "../workflow/types";
 import { wordingFor } from "../workflow/wording";
 import type { Tone } from "../workflow/wording";
+import { moveTargets } from "./moves";
 import type { BoardState, Marker } from "./state";
 
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -113,7 +113,6 @@ export function deriveBoard(
   const known = new Set(workflow.lanes.map((lane) => lane.slug));
   const agent = lanesOfKind(workflow, "agent");
   const done = lanesOfKind(workflow, "done");
-  const kind = actorKind(workflow, ACTOR);
 
   const laneOf = (id: string): LaneSlug | undefined => {
     const lane = pending[id] ?? cards[id]?.lane;
@@ -155,7 +154,7 @@ export function deriveBoard(
     const targets =
       card === undefined || pending[id] !== undefined || !known.has(card.lane)
         ? []
-        : allowedTargets(workflow, card.lane, card.previous_lane, kind);
+        : moveTargets(workflow, card.lane, card.previous_lane);
     allowed.set(id, targets);
     return targets;
   };

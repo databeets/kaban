@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { failureText } from "../api/client";
 import type { Failure } from "../api/client";
 import type { Board as BoardInfo, Card } from "../api/types";
 import { LaneNavigator } from "../app/LaneNavigator";
@@ -33,7 +32,7 @@ import { countText, deriveBoard } from "./derive";
 import { useDnd } from "./dnd";
 import { useFolds } from "./folds";
 import { cardSelector, idNumber } from "./format";
-import { leavesGate } from "./gates";
+import { asksFirst, moveOutcome } from "./moves";
 import { createCoalescer } from "./reread";
 import { initialState, listCardOf, reducer } from "./state";
 
@@ -121,7 +120,7 @@ export function Board({
    * of the panel's move control: `New comment`, after an answer sent the card back.
    */
   const panelFocusBack = useRef<{ id: string; element: HTMLElement } | null>(null);
-  /** One coalesced read per card, for `card.updated` events. */
+  /** One coalesced read per card, for `card.updated` and `run.changed` events. */
   const cardReaders = useRef(new Map<string, () => void>());
   /** The newest revision an edit event named while the page's own save of the card waited. */
   const missedRevisions = useRef(new Map<string, number>());
@@ -241,6 +240,12 @@ export function Board({
           return;
         }
         const state = stateRef.current;
+        if (event.kind === "run.changed") {
+          // The event carries no times: the card read does. A card the board does not hold has no
+          // marker to show, and its run is in the next list read.
+          if (state.cards[event.card] !== undefined) readCardRef.current(event.card);
+          return;
+        }
         const known = state.cards[event.card];
         if (known === undefined) {
           dispatch({ type: "updatedUnknown", card: event.card, now: clockSource.mono() });
@@ -379,14 +384,12 @@ export function Board({
       ) {
         focusCard(id, false);
       }
-      const advice = result.kind === "address" ? ` ${addressAdvice()}` : "";
-      notify(`${id} was not moved: ${failureText(result)}${advice}`, id);
-      if (result.kind !== "unreachable") rereadRef.current?.();
+      const outcome = moveOutcome(id, result, addressAdvice);
+      if (outcome.ok) return;
+      notify(outcome.notice, id);
+      if (outcome.rereadCards) rereadRef.current?.();
       // A move the server refuses for its rules means the page's rules may be out of date.
-      const rules =
-        (result.kind === "address" && result.status === 403) ||
-        (result.kind === "refused" && result.status === 409);
-      if (rules) onWorkflowReadRef.current();
+      if (outcome.rereadWorkflow) onWorkflowReadRef.current();
     });
   };
 
@@ -421,7 +424,7 @@ export function Board({
     panelFocusBack.current = focusBack === undefined ? null : { id, element: focusBack };
     if (revision === undefined) moveRevisions.current.delete(id);
     else moveRevisions.current.set(id, revision);
-    if (leavesGate(view.workflow, card.lane)) {
+    if (asksFirst(view.workflow, card.lane)) {
       dispatch({
         type: "confirmRequested",
         id,

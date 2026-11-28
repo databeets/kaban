@@ -1187,6 +1187,48 @@ ul.cards:empty {
 .card.blocked .c-title {
   color: var(--ink2);
 }
+/* A card's run (add-web-overview): an agent at work, or an ended run of the current visit */
+.c-run {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--ink2);
+  min-width: 0;
+}
+.c-run .run-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.c-run .run-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+.c-run.run-working .run-state {
+  color: var(--run);
+}
+.c-run.run-failed .run-state {
+  color: var(--bad);
+}
+.c-run.run-outcome .run-state {
+  color: var(--ask);
+}
+.c-run .run-runner {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.c-run time {
+  color: var(--ink3);
+  white-space: nowrap;
+}
 .c-wait {
   display: flex;
   align-items: center;

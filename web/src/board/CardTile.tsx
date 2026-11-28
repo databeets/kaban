@@ -11,6 +11,7 @@ import { useBoardApi } from "./context";
 import {
   cardSelector,
   formatBudget,
+  formatStamp,
   goalClass,
   idNumber,
   relativeTime,
@@ -45,6 +46,56 @@ function SourceMark({ source }: { source: string }) {
     <span className="src" role="img" aria-label={`source: ${source}`} title={`source: ${source}`}>
       <Icon name={icon} />
     </span>
+  );
+}
+
+/** What a card's run shows on its face: an agent at work, or an ended run waiting for its move. */
+export function runMarker(run: Card["run"]): {
+  text: string;
+  tone: "working" | "failed" | "outcome";
+  runner: string | null;
+  time: string;
+  description: string;
+} | null {
+  if (run === undefined || run === null) return null;
+  if (run.state === "claimed" || run.state === "running") {
+    return {
+      text: run.state === "claimed" ? "Claimed" : "Running",
+      tone: "working",
+      runner: run.runner,
+      time: run.started ?? run.claimed,
+      description: `agent working (${run.state})`,
+    };
+  }
+  // An ended run without its end time is drawn with its claim time: there is always a time.
+  const time = run.ended ?? run.started ?? run.claimed;
+  if (run.state === "failed") {
+    return { text: "Run failed", tone: "failed", runner: null, time, description: "run failed" };
+  }
+  return {
+    text: "Waiting to be moved",
+    tone: "outcome",
+    runner: null,
+    time,
+    description: "waiting to be moved",
+  };
+}
+
+function RunMark({ run, now }: { run: Card["run"]; now: number }) {
+  const marker = runMarker(run);
+  if (marker === null) return null;
+  return (
+    <div className={`c-run run-${marker.tone}`}>
+      <span className="run-state">{marker.text}</span>
+      {marker.runner !== null ? (
+        <span className="run-runner">
+          <bdi>{marker.runner}</bdi>
+        </span>
+      ) : null}
+      <time dateTime={marker.time} title={formatStamp(marker.time)}>
+        {relativeTime(marker.time, now)}
+      </time>
+    </div>
   );
 }
 
@@ -159,8 +210,10 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
   }
 
   // What the name leaves out: state, blockers and the keys that move the card, as a description.
+  const run = runMarker(card.run);
   const description = [
     moving ? "This card is moving." : "",
+    run !== null ? `Run: ${run.description}.` : "",
     marker !== undefined ? `Marked ${marker.kind}.` : "",
     openQuestions === 1 ? "Has an open question." : "",
     openQuestions > 1 ? `Has ${String(openQuestions)} open questions.` : "",
@@ -214,6 +267,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
       <div className="c-title" title={card.title}>
         {card.title}
       </div>
+      <RunMark run={card.run} now={now} />
       {showBlockers ? (
         <div className="c-wait" role="group" aria-label="Blocked by">
           <Icon name="lock" />
