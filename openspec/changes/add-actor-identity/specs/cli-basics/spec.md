@@ -75,7 +75,7 @@ The client SHALL NOT write the token, in whole or in part, to standard output or
 - **THEN** neither run's standard output or standard error contains `<X>` or its 64 hexadecimal characters
 
 ### Requirement: Refused access token
-When the server answers a write with 401, the client SHALL exit 1. Without `--json`, standard error SHALL be one line holding the server's `error` text, then, when no token was sent, a hint naming `KABAN_TOKEN` and `KABAN_TOKEN_FILE`, or, when one was sent, the name of the setting it came from and the words `was refused`. With `--json`, the error object is as for any refusal, `status` being 401.
+When the server answers a write with 401, the client SHALL exit 1. Without `--json`, standard error SHALL be the one line of "Errors carry the server's message", holding the server's `error` text, then, when no token was sent, a hint naming `KABAN_TOKEN` and `KABAN_TOKEN_FILE`, or, when one was sent, the name of the setting it came from and the words `was refused`. With `--json`, the error object is as for any refusal, `status` being 401.
 
 #### Scenario: No token for a server that needs one
 - **GIVEN** the server runs with identity on and board `alpha` exists
@@ -92,38 +92,8 @@ When the server answers a write with 401, the client SHALL exit 1. Without `--js
 - **WHEN** the checker runs `kaban card add "A" --board alpha --json` with no token setting
 - **THEN** the exit code is 1, standard output is empty, and standard error is one JSON object with exactly the keys `error` and `status`, `status` being 401
 
-## MODIFIED Requirements
-
-### Requirement: Actor
-`board create`, `card add`, `card edit` and `card move` SHALL send as `actor` the value of `--actor`, else of the setting `KABAN_ACTOR`. When neither is set, or the value is empty, they SHALL exit 2 without a request, unless an access token is set ("Access token setting"): then they SHALL send no `actor`, and the server takes the token's actor. Commands that only read SHALL NOT need an actor.
-
-#### Scenario: Actor reaches the event
-- **GIVEN** a board `alpha` exists and a subscriber is connected to `GET /api/v1/events/stream` through the API
-- **WHEN** the checker runs `kaban card add "A" --board alpha --actor agent:triage` with `KABAN_ACTOR=agent:test`
-- **THEN** the subscriber receives a `card.moved` event whose `actor` is `agent:triage`
-
-#### Scenario: Actor from the setting
-- **GIVEN** a board `alpha` exists and a subscriber is connected to the stream through the API
-- **WHEN** the checker runs `kaban card add "A" --board alpha`
-- **THEN** the event's `actor` is `agent:test`
-
-#### Scenario: No actor
-- **WHEN** the checker runs `kaban board create other Other` with `KABAN_ACTOR` unset, and again with `KABAN_ACTOR` set to the empty string
-- **THEN** each run exits 2, and `GET /api/v1/boards` through the API lists no board `other`
-
-#### Scenario: Reads need no actor
-- **WHEN** the checker runs `kaban board list` with `KABAN_ACTOR` unset
-- **THEN** the exit code is 0
-
-#### Scenario: An edit needs an actor
-- **GIVEN** a stand-in on port `Q` records every request it receives
-- **WHEN** the checker runs `kaban card edit task-0001 --title X --latest --board alpha --url http://127.0.0.1:Q` with `KABAN_ACTOR` unset, and again with `--revision 1` in place of `--latest`
-- **THEN** each run exits 2 and the stand-in has received no request
-
-#### Scenario: Show needs no actor
-- **GIVEN** a card `<id>` on board `alpha`
-- **WHEN** the checker runs `kaban card show <id> --board alpha` with `KABAN_ACTOR` unset
-- **THEN** the exit code is 0
+### Requirement: A token stands in for the actor
+When an access token is set ("Access token setting"), a write command SHALL NOT exit 2 for want of an actor, although "Actor" says so: it SHALL send `--actor` or `KABAN_ACTOR` as `actor` when one is given, and otherwise send no `actor`, and the server takes the token's actor.
 
 #### Scenario: A token stands in for the actor
 - **GIVEN** a stand-in on port `Q` records every request it receives and answers 200 with a card object, and `KABAN_TOKEN` holds a token of the right form
@@ -134,21 +104,3 @@ When the server answers a write with 401, the client SHALL exit 1. Without `--js
 - **GIVEN** the server runs with identity on, `<D>` is the dispatcher's token, and board `alpha` exists
 - **WHEN** the checker runs `kaban card add "A" --board alpha --actor owner` with `KABAN_TOKEN=<D>`
 - **THEN** the exit code is 1, standard error contains `dispatcher`, and the API lists no card on `alpha`
-
-### Requirement: Errors carry the server's message
-When the server refuses a request, the client SHALL write nothing to standard output and SHALL write the server's `error` text to standard error: as one line of text, changed only as "Control characters in text output" says and extended only as "Refused access token" says, or with `--json` unchanged, as one JSON object `{"error": <text>, "status": <status>}`, plus `card` where "A conflict carries the current card" says. Every other error SHALL use the same JSON form with `--json`, with `status` as "Status in a JSON error" says.
-
-#### Scenario: Server's text on a refusal
-- **GIVEN** a board `alpha` exists, and `E` is the `error` text of the API's 404 answer to `POST /api/v1/boards/alpha/cards/task-999999/move` with `{"lane": "propose", "actor": "agent:test"}`
-- **WHEN** the checker runs `kaban card move task-999999 propose --board alpha`
-- **THEN** standard output is empty and standard error contains `E`
-
-#### Scenario: Refusal as JSON
-- **GIVEN** a board `alpha` exists
-- **WHEN** the checker runs `kaban board create alpha Again --json`
-- **THEN** standard output is empty and standard error is one JSON object with `status` 409 and `error` equal to the `error` the API answers for the same request
-
-#### Scenario: Unreachable as JSON
-- **GIVEN** nothing listens on port `Z`
-- **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Z --json`
-- **THEN** standard error is one JSON object whose `error` is a non-empty string and whose `status` is `null`

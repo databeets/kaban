@@ -79,20 +79,8 @@ When the tokens file lies inside the data directory or inside the folder named b
 - **WHEN** the server is started
 - **THEN** `GET /api/v1/boards` answers 200
 
-## MODIFIED Requirements
-
-### Requirement: Start command
-The server SHALL be started by the command `kaban-server` with no arguments, configured only by the environment variables of this spec. `kaban-server token` with its subcommands SHALL manage tokens as the `access-tokens` spec says and SHALL NOT start the server. Any other argument SHALL exit 2 with a message on standard error, without listening. The server's own installation SHALL NOT provide a command named `kaban`: that name belongs to the command-line client. Checked by running the server's documented start command, and the same command with `kaban` in place of `kaban-server`, and probing the port.
-
-#### Scenario: Started by its command
-- **GIVEN** `KABAN_DATA_DIR` names an empty directory and `KABAN_PORT` is a free port `P`
-- **WHEN** the checker runs the server's documented start command, whose last word is `kaban-server`
-- **THEN** `GET /api/v1/boards` on `127.0.0.1` at port `P` answers 200 within 10 seconds
-
-#### Scenario: The old name starts no server
-- **GIVEN** `KABAN_DATA_DIR` names an empty directory and `KABAN_PORT` is a free port `P`
-- **WHEN** the checker runs the server's documented start command with its last word `kaban-server` replaced by `kaban`
-- **THEN** within 10 seconds the process has exited with a non-zero status and a message on standard error, and nothing listens on port `P`
+### Requirement: Arguments of the server command
+`kaban-server token` with its subcommands SHALL manage tokens as the `access-tokens` spec says and SHALL NOT start the server. Any other argument SHALL make `kaban-server` exit 2 with a message on standard error, without listening.
 
 #### Scenario: A token command starts no server
 - **GIVEN** `KABAN_DATA_DIR` names an empty directory, `KABAN_PORT` is a free port `P`, and `KABAN_TOKENS_FILE` names a path in an existing folder
@@ -103,3 +91,18 @@ The server SHALL be started by the command `kaban-server` with no arguments, con
 - **GIVEN** `KABAN_DATA_DIR` names an empty directory and `KABAN_PORT` is a free port `P`
 - **WHEN** the checker runs the server's documented start command followed by `serve`, and again followed by `token frobnicate`
 - **THEN** each run exits 2 within 10 seconds with a message on standard error, and nothing listens on port `P`
+
+## MODIFIED Requirements
+
+### Requirement: Start command
+The server SHALL be started by the command `kaban-server` with no arguments (see "Arguments of the server command"), configured only by the environment variables of this spec. The server's own installation SHALL NOT provide a command named `kaban`: that name belongs to the command-line client. Checked by running the server's documented start command, and the same command with `kaban` in place of `kaban-server`, and probing the port.
+
+#### Scenario: Started by its command
+- **GIVEN** `KABAN_DATA_DIR` names an empty directory and `KABAN_PORT` is a free port `P`
+- **WHEN** the checker runs the server's documented start command, whose last word is `kaban-server`
+- **THEN** `GET /api/v1/boards` on `127.0.0.1` at port `P` answers 200 within 10 seconds
+
+#### Scenario: The old name starts no server
+- **GIVEN** `KABAN_DATA_DIR` names an empty directory and `KABAN_PORT` is a free port `P`
+- **WHEN** the checker runs the server's documented start command with its last word `kaban-server` replaced by `kaban`
+- **THEN** within 10 seconds the process has exited with a non-zero status and a message on standard error, and nothing listens on port `P`

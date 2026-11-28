@@ -55,13 +55,12 @@ The change is done when, from outside the server, one can:
 ### Modified Capabilities
 
 - `server-config`:
-  - Changed: "Start command" (the `token` subcommands; other arguments are a usage error).
-  - Added: the `KABAN_TOKENS_FILE` setting, the start refused for a bad tokens file, a tokens file without tokens, and the tokens file kept apart from the data and the web app folder.
+  - Changed: "Start command" (no arguments).
+  - Added: the arguments of the server command (the `token` subcommands; other arguments are a usage error), the `KABAN_TOKENS_FILE` setting, the start refused for a bad tokens file, a tokens file without tokens, and the tokens file kept apart from the data and the web app folder.
 - `request-safety`: changed "Order of checks" (the token check, 401 or 503, and the actor check, 403).
 - `board-workflows`: changed "Actor kinds" (the name judged is the token's actor when identity is on).
 - `cli-basics`:
-  - Changed: "Actor" (optional with a token) and "Errors carry the server's message" (the 401 message).
-  - Added: the token settings, an unusable token setting, the token sent on writes only, no token over plain HTTP to another host, the token never printed, and the message for a refused token.
+  - Added: the token settings, an unusable token setting, a token standing in for the actor (an exception to "Actor"), the token sent on writes only, no token over plain HTTP to another host, the token never printed, and the message for a refused token.
 
 `boards`, `cards`, `card-events` and `card-files` keep their requirement texts. For a server with identity off they hold unchanged. For a server with identity on, the `actor-identity` spec says where they change: a missing `actor` is no longer refused, and "the actor named in the request" means the token's actor. This avoids rewriting a dozen requirements that the changes in flight are still settling. The `web-*` specs other than the new one do not change.
 
@@ -71,7 +70,7 @@ This change is written against the specs as they will stand after these approved
 
 - `add-card-read-and-edit`: PATCH as a write, `card.updated`, and the order "400, then 409".
 - `add-command-line-client`: the `kaban-server` command and its "Start command" requirement, which this change modifies, and the client's `cli-basics`.
-- `add-cli-card-show-and-edit`: the texts of `cli-basics` "Actor" and "Errors carry the server's message", which this change modifies further.
+- `add-cli-card-show-and-edit`: `card edit` and the conflict card in `cli-basics`. This change leaves its texts of "Actor" and "Errors carry the server's message" as they are, and states its exceptions to them in ADDED requirements.
 - `add-board-workflows`: PUT as a write, the workflow's actor kinds, and the text of "Actor kinds" and of `request-safety` "Order of checks", which this change modifies further.
 - `add-web-card-panel`: the page's PATCH writes, which carry the token like every other write.
 
