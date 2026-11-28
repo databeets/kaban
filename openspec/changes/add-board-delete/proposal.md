@@ -46,7 +46,9 @@ The change is done when, from outside the server, one can:
 
 ### Modified Capabilities
 
-Every delta below is ADDED requirements only. No standing requirement text changes.
+Every delta below is ADDED requirements only, except `card-files`.
+
+- `card-files`: changed requirement "Hidden entries are ignored", copied in full from the standing spec (as `add-runs` left it, with the lock file as its exception), with the hidden entries in a deleted board's folder as a second exception, since they move with the folder. No scenario changes.
 
 - `card-events`: added the `board.deleted` event, its shape, its message format, its board filter and place in the one id order, and a filtered stream ending after its board is deleted.
 - `cards`: added "Numbers of deleted cards" (never given again, also after a restart).
@@ -56,13 +58,13 @@ Every delta below is ADDED requirements only. No standing requirement text chang
 - `cli-events`: added `board.deleted` in `watch` and the end of a one-board `watch`, and `card wait` ending when its board is deleted.
 - `web-live-updates`: added the shown board deleted elsewhere, another board deleted elsewhere, and a key used again.
 
-`boards`, `board-workflows`, `card-files`, `server-config`, `web-app-serving`, the capabilities of the planned changes (`actor-identity`, `access-tokens`, `card-comments`, `card-runs`, `overview`, `mcp-server`, `mcp-tools`, the `web-*` ones) and every other standing capability keep their texts.
+`boards`, `board-workflows`, `server-config`, `web-app-serving`, the capabilities of the planned changes (`actor-identity`, `access-tokens`, `card-comments`, `card-runs`, `overview`, `mcp-server`, `mcp-tools`, the `web-*` ones) and every other standing capability keep their texts.
 
 ## Order with the changes in flight
 
-This change is written against the specs as they will stand once these planned changes are built and archived, all before this one is built: `add-web-board-lanes`, `add-actor-identity`, `add-card-comments`, `add-runs` (as amended), `add-overview`, `add-web-overview`, `add-stream-ping`, `add-tolerant-card-files`, `add-cli-workflow-commands` and `add-mcp-server`. No delta of theirs is edited here.
+This change is archived after `add-web-board-lanes`, `add-actor-identity`, `add-cli-workflow-commands`, `add-card-comments`, `add-runs` (as amended), `add-stream-ping`, `sort-done-lanes-by-recency`, `add-overview` and `add-web-overview`, and before `add-mcp-server` and `add-tolerant-card-files`, which take it into account. No delta of theirs is edited here.
 
-Because every delta here is ADDED, nothing has to be copied from them, and this change can be archived after all of them in any order among themselves. What it takes from each:
+The one MODIFIED requirement is copied from the standing spec as it stands before this change is archived. What it takes from each:
 
 - `add-actor-identity`: with identity on, the delete is a write like any other (token, 401, the token's actor); the owner check judges the token's actor.
 - `add-runs`: run states and the board's open runs, which decide the 409; an owner's `failed` report to end a stuck run.
