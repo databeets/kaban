@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Kaban: sticky K, single colour</title>
+  <g fill="currentColor" transform="rotate(-5 512 512)">
+  <path fill-rule="evenodd" d="M720 902 L720 720 L902 720 L902 122 L122 122 L122 902 Z M411 556.7 L411 728 L283 728 L283 248 L411 248 L411 379.1 L534.2 248 L693 248 L693 256.6 L534 425.7 L685.6 728 L549.6 728 L460.7 550.7 L460.7 503.8 Z"/>
+  <path d="M902 742 L742 742 L742 902 Z"/>
+  </g>
+</svg>

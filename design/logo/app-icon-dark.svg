@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Kaban app icon, dark (black background)</title>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#1B1E24"/>
+  <g transform="rotate(-5 512 512)">
+  <path fill="#CF9E14" d="M239 239 L785 239 L785 673 L673 785 L239 785 Z"/>
+  <path fill="#F7CD3E" d="M253 253 L253 771 L667.2 771 L771 667.2 L771 253 Z"/>
+  <path fill="#D9A617" d="M785 673 L673 673 L673 785 Z"/>
+  <path fill="#1B1E24" d="M476.1 539.1 L538.3 663.2 L633.5 663.2 L527.4 451.6 L638.7 333.2 L638.7 327.2 L527.5 327.2 L441.3 419 L441.3 327.2 L351.7 327.2 L351.7 663.2 L441.3 663.2 L441.3 543.3 L476.1 506.3 Z"/>
+  </g>
+</svg>

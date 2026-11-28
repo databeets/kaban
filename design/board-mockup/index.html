@@ -1,0 +1,1400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kaban board mock-up</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%201024%201024%22%3E%3Cg%20transform%3D%22rotate%28-5%20512%20512%29%22%3E%3Cpath%20fill%3D%22%23CF9E14%22%20d%3D%22M122%20122%20L902%20122%20L902%20742%20L742%20902%20L122%20902%20Z%22/%3E%3Cpath%20fill%3D%22%23F7CD3E%22%20d%3D%22M142%20142%20L142%20882%20L733.7%20882%20L882%20733.7%20L882%20142%20Z%22/%3E%3Cpath%20fill%3D%22%23D9A617%22%20d%3D%22M902%20742%20L742%20742%20L742%20902%20Z%22/%3E%3Cpath%20fill%3D%22%231B1E24%22%20d%3D%22M460.7%20550.7%20L549.6%20728%20L685.6%20728%20L534%20425.7%20L693%20256.6%20L693%20248%20L534.2%20248%20L411%20379.1%20L411%20248%20L283%20248%20L283%20728%20L411%20728%20L411%20556.7%20L460.7%20503.8%20Z%22/%3E%3C/g%3E%3C/svg%3E">
+<style>
+/* ---------- Tokens ---------- */
+:root {
+  color-scheme: light;
+  --bg: #f1f2f4;
+  --bar: #fbfbfc;
+  --lane: #e6e8ec;
+  --lane-gate: #dcdfe7;
+  --lane-ask: #f5e9d6;
+  --card: #ffffff;
+  --card-hover: #fbfbfd;
+  --card-border: #d4d8df;
+  --line: #d3d7de;
+  --ink: #15181d;
+  --ink2: #3f4753;
+  --ink3: #5b6471;
+  --chip: #eef0f3;
+  --focus: #2459d6;
+  --focus-soft: rgba(36, 89, 214, .12);
+  --imp: #2a3039;
+  --urg: #c84a0c;
+  --off: #c9ced6;
+  --gate-hd: #1c2027;
+  --gate-hd-ink: #ffffff;
+  --gate-hd-ink2: #c3c9d3;
+  --ask: #8f4c00;
+  --ask-hd: #a65a05;
+  --ask-hd-ink: #ffffff;
+  --ok: #1d8a4a;
+  --warn: #b26a00;
+  --bad: #c0362c;
+  --g1: #13897a;
+  --g2: #2f68cc;
+  --g3: #8551c4;
+  --g4: #be3f7b;
+  --g5: #6f8a1f;
+  --side: #8b929c;
+  --shadow: 0 1px 0 rgba(20, 24, 30, .06), 0 1px 2px rgba(20, 24, 30, .06);
+  --lift: 0 14px 30px rgba(20, 24, 30, .20), 0 3px 8px rgba(20, 24, 30, .14);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111317; --bar: #16191d; --lane: #1a1d22; --lane-gate: #20242d; --lane-ask: #2a2217;
+    --card: #23272e; --card-hover: #272b33; --card-border: #323843; --line: #2c3139;
+    --ink: #eceef2; --ink2: #bdc3cd; --ink3: #98a0ac; --chip: #2d323a;
+    --focus: #79a2ff; --focus-soft: rgba(121, 162, 255, .16);
+    --imp: #d9dde4; --urg: #ff8d52; --off: #434a55;
+    --gate-hd: #c9cfd9; --gate-hd-ink: #111317; --gate-hd-ink2: #3c434e;
+    --ask: #f0a54d; --ask-hd: #d98a2e; --ask-hd-ink: #1b1206;
+    --ok: #3fc277; --warn: #e3a23c; --bad: #ff6b5e;
+    --g1: #3cc1a9; --g2: #6d9dff; --g3: #b68cf2; --g4: #ec6ea9; --g5: #a8c552; --side: #7d8590;
+    --shadow: 0 1px 0 rgba(0,0,0,.25);
+    --lift: 0 16px 34px rgba(0,0,0,.55), 0 3px 8px rgba(0,0,0,.4);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111317; --bar: #16191d; --lane: #1a1d22; --lane-gate: #20242d; --lane-ask: #2a2217;
+  --card: #23272e; --card-hover: #272b33; --card-border: #323843; --line: #2c3139;
+  --ink: #eceef2; --ink2: #bdc3cd; --ink3: #98a0ac; --chip: #2d323a;
+  --focus: #79a2ff; --focus-soft: rgba(121, 162, 255, .16);
+  --imp: #d9dde4; --urg: #ff8d52; --off: #434a55;
+  --gate-hd: #c9cfd9; --gate-hd-ink: #111317; --gate-hd-ink2: #3c434e;
+  --ask: #f0a54d; --ask-hd: #d98a2e; --ask-hd-ink: #1b1206;
+  --ok: #3fc277; --warn: #e3a23c; --bad: #ff6b5e;
+  --g1: #3cc1a9; --g2: #6d9dff; --g3: #b68cf2; --g4: #ec6ea9; --g5: #a8c552; --side: #7d8590;
+  --shadow: 0 1px 0 rgba(0,0,0,.25);
+  --lift: 0 16px 34px rgba(0,0,0,.55), 0 3px 8px rgba(0,0,0,.4);
+}
+
+/* density tokens */
+body { --lane-w: 216px; --gap: 8px; --pad: 7px 8px 7px 10px; --title: 13px; --clamp: 2; --cgap: 5px; }
+body.comfortable { --lane-w: 284px; --gap: 12px; --pad: 10px 12px 10px 14px; --title: 14px; --clamp: 3; --cgap: 8px; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 13px/1.35 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+button { font: inherit; color: inherit; }
+.mono { font-family: var(--mono); }
+svg.i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- Top bar ---------- */
+.top {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px 16px;
+  padding: 8px 12px; background: var(--bar); border-bottom: 1px solid var(--line); flex: none;
+}
+.brand { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 14px; letter-spacing: -.01em; }
+.brand-mark { width: 24px; height: 24px; flex: none; display: block; }
+.boards { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.btabs { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.btab {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--ink2); font: 13px var(--mono); cursor: pointer; white-space: nowrap;
+}
+.btab:hover { background: var(--chip); color: var(--ink); }
+.btab.cur { background: var(--card); border-color: var(--line); color: var(--ink); font-weight: 650; box-shadow: var(--shadow); cursor: default; }
+.btab.cur::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: -9px; height: 2px; border-radius: 2px; background: var(--ink); }
+.onyou { font: 600 12px/16px var(--mono); padding: 0 5px; border-radius: 8px; background: var(--gate-hd); color: var(--gate-hd-ink); }
+.btn.quiet { background: transparent; border-color: transparent; color: var(--ink2); padding: 0 8px; gap: 4px; }
+.btn.quiet:hover, .btn.quiet[aria-expanded="true"] { background: var(--chip); color: var(--ink); border-color: transparent; }
+.more-wrap { position: relative; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border: 1px solid var(--line); background: var(--card); border-radius: 6px; cursor: pointer; white-space: nowrap;
+}
+.btn:hover { border-color: var(--ink3); }
+.btn:focus-visible, .seg button:focus-visible, .card:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 600; }
+.btn.primary:hover { opacity: .9; }
+.kbd { font: 12px var(--mono); padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; opacity: .6; line-height: 16px; }
+.board-btn .lbl { color: var(--ink3); }
+.board-btn b { font-weight: 600; font-family: var(--mono); }
+.menu {
+  position: absolute; top: 34px; left: 0; z-index: 50; width: 320px; padding: 4px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--lift); display: none;
+}
+.menu.open { display: block; }
+.menu .mh { display: flex; justify-content: space-between; padding: 6px 8px 4px; font-size: 12px; color: var(--ink3); }
+.menu .item { display: grid; grid-template-columns: 16px auto 1fr auto auto; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 5px; background: transparent; text-align: left; cursor: pointer; color: var(--ink); }
+.menu .item:hover { background: var(--chip); }
+.menu .item.cur { background: var(--chip); }
+.menu .item .k { font: 600 13px var(--mono); }
+.menu .item .nm { color: var(--ink3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .item .n { font: 12px var(--mono); color: var(--ink3); }
+.menu .item .tick { color: var(--ink); }
+.menu .sep { height: 1px; background: var(--line); margin: 4px 0; }
+.menu .newb { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; cursor: pointer; color: var(--ink); font-weight: 600; }
+.menu .newb:hover { background: var(--chip); }
+.nb-form { display: none; padding: 4px 8px 8px; gap: 6px; flex-direction: column; }
+.nb-form.open { display: flex; }
+.nb-form input { height: 26px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--ink); padding: 0 7px; font: 12px var(--mono); }
+.nb-form input[data-nb="name"] { font-family: var(--sans); }
+.nb-form .row { display: flex; gap: 6px; align-items: center; }
+.nb-form .msg { font-size: 12px; color: var(--ink3); }
+.nb-form .msg.err { color: var(--bad); }
+
+/* jump navigator: only while part of the board is off screen */
+.overview { display: none; gap: 3px; padding: 5px 12px; background: var(--bar); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; flex: none; align-items: center; }
+body.nav-on .overview { display: flex; }
+.overview .navl { font-size: 12px; color: var(--ink3); margin-right: 4px; white-space: nowrap; }
+.ov .arr { display: none; font-size: 12px; color: var(--ink3); }
+.ov.off-l .arr.l, .ov.off-r .arr.r { display: inline; }
+.ov.gate .arr, .ov.ask .arr { color: inherit; }
+.ov {
+  display: flex; align-items: baseline; gap: 5px; height: 24px; padding: 0 8px; border-radius: 5px; cursor: pointer; flex: none;
+  border: 1px solid transparent; background: transparent; color: var(--ink2); position: relative; white-space: nowrap;
+}
+.ov:hover { background: var(--chip); }
+.ov .n { font: 600 12px var(--mono); color: var(--ink); }
+.ov .nm { font-size: 12px; align-self: center; }
+.ov .n { align-self: center; }
+.ov.gate { background: var(--gate-hd); color: var(--gate-hd-ink2); }
+.ov.gate .n { color: var(--gate-hd-ink); }
+.ov.ask { background: var(--ask-hd); color: var(--ask-hd-ink); }
+.ov.ask .n { color: var(--ask-hd-ink); }
+.ov.zero { opacity: .55; }
+.ov.gate.zero, .ov.ask.zero { opacity: 1; background: transparent; color: var(--ink3); border-color: var(--line); }
+.ov.gate.zero .n, .ov.ask.zero .n { color: var(--ink3); }
+.ov::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -4px; height: 2px; border-radius: 2px; background: transparent; }
+.ov.inview::after { background: var(--ink3); }
+.ov.ping { animation: ping 1.2s ease-out 2; }
+@keyframes ping { 0% { box-shadow: 0 0 0 0 var(--focus); } 100% { box-shadow: 0 0 0 6px transparent; } }
+.ov-sep { width: 1px; background: var(--line); margin: 4px 3px; }
+
+.tools { display: flex; align-items: center; gap: 8px; justify-self: end; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; height: 28px; background: var(--card); }
+.seg button { border: 0; background: transparent; padding: 0 9px; cursor: pointer; color: var(--ink2); display: inline-flex; align-items: center; gap: 5px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--chip); color: var(--ink); font-weight: 600; }
+.live { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--line); color: var(--ink2); white-space: nowrap; }
+.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+.live.reconnecting .dot { background: var(--warn); animation: blink 1s infinite; box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
+.live.offline .dot { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent); }
+.live .age { color: var(--ink3); font-family: var(--mono); font-size: 12px; }
+@keyframes blink { 50% { opacity: .3; } }
+
+.banner { display: none; align-items: center; gap: 10px; padding: 7px 14px; font-size: 13px; background: color-mix(in srgb, var(--bad) 12%, var(--bar)); color: var(--ink); border-bottom: 1px solid color-mix(in srgb, var(--bad) 35%, var(--line)); flex: none; }
+.banner.show { display: flex; }
+.banner b { color: var(--bad); }
+.banner .btn { height: 24px; }
+
+/* ---------- Board ---------- */
+.wrap { flex: 1; min-height: 0; position: relative; }
+.board {
+  position: absolute; inset: 0; overflow-x: auto; overflow-y: hidden;
+  display: flex; align-items: stretch; gap: var(--gap); padding: 10px 12px 12px;
+  scroll-padding: 0 12px;
+}
+.wrap::before, .wrap::after { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; z-index: 5; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.wrap::before { left: 0; background: linear-gradient(90deg, var(--bg), transparent); }
+.wrap::after { right: 0; background: linear-gradient(270deg, var(--bg), transparent); }
+.wrap.more-l::before, .wrap.more-r::after { opacity: 1; }
+
+.lane {
+  flex: none; width: var(--lane-w); display: flex; flex-direction: column; min-height: 0;
+  background: var(--lane); border-radius: 8px; border: 1px solid transparent; transition: border-color .12s, background .12s;
+}
+.lane.gate { background: var(--lane-gate); }
+.lane.ask { background: var(--lane-ask); }
+.lane-h {
+  display: flex; align-items: center; gap: 7px; padding: 0 6px 0 10px; height: 34px; flex: none;
+  border-radius: 7px 7px 0 0;
+}
+.lane-h .nm { white-space: nowrap; font-weight: 650; font-size: 13px; letter-spacing: -.005em; }
+.lane-h .cnt { font: 600 12px var(--mono); color: var(--ink3); }
+.lane-h .tag { font-size: 12px; font-weight: 600; padding: 0 6px; border-radius: 3px; line-height: 18px; white-space: nowrap; }
+.lane-h .sp { flex: 1; }
+.lane-h .add { width: 24px; height: 24px; border: 0; border-radius: 5px; background: transparent; cursor: pointer; color: var(--ink3); display: grid; place-items: center; opacity: 0; }
+.lane:hover .lane-h .add, .lane-h .add:focus-visible { opacity: 1; }
+.lane-h .add:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+.lane.gate .lane-h { background: var(--gate-hd); color: var(--gate-hd-ink); }
+.lane.gate .lane-h .cnt { color: var(--gate-hd-ink2); }
+.lane.gate .lane-h .tag { background: color-mix(in srgb, var(--gate-hd-ink) 16%, transparent); color: var(--gate-hd-ink); }
+.lane.gate .lane-h .add { color: var(--gate-hd-ink2); }
+.lane.ask .lane-h { background: var(--ask-hd); color: var(--ask-hd-ink); }
+.lane.ask .lane-h .cnt { color: var(--ask-hd-ink); opacity: .8; }
+.lane.ask .lane-h .tag { background: color-mix(in srgb, var(--ask-hd-ink) 18%, transparent); color: var(--ask-hd-ink); }
+.lane.ask .lane-h .add { color: var(--ask-hd-ink); }
+.lane-sub { display: none; padding: 6px 10px 0; font-size: 12px; color: var(--ink3); flex: none; }
+.lane-b { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 6px 10px; display: flex; flex-direction: column; gap: var(--cgap); scrollbar-width: thin; }
+.lane.is-target { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 8%, var(--lane)); }
+.lane.gate.is-target { background: color-mix(in srgb, var(--focus) 8%, var(--lane-gate)); }
+.lane.ask.is-target { background: color-mix(in srgb, var(--focus) 6%, var(--lane-ask)); }
+
+.empty { margin: 4px 2px; padding: 14px 10px; border: 1px dashed color-mix(in srgb, var(--ink3) 45%, transparent); border-radius: 6px; color: var(--ink3); font-size: 12px; text-align: center; line-height: 1.45; }
+.empty.first { padding: 22px 12px; border-style: solid; border-color: var(--line); background: var(--card); }
+.empty b { display: block; color: var(--ink2); font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+
+/* rails: Archive, and empty lanes on a narrow window */
+.lane.collapsed { width: 40px; cursor: pointer; background: transparent; border: 1px dashed var(--line); }
+.lane.collapsed:hover { background: var(--lane); }
+.lane.collapsed .lane-h, .lane.collapsed .lane-b, .lane.collapsed .lane-sub { display: none; }
+.rail { display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; color: var(--ink2); }
+.lane.collapsed .rail { display: flex; }
+.lane.gate.collapsed .rail .v, .lane.ask.collapsed .rail .v { color: var(--ink); }
+.rail .v { writing-mode: vertical-rl; font-weight: 650; font-size: 13px; letter-spacing: .02em; }
+.rail .cnt { font: 600 12px var(--mono); color: var(--ink3); }
+.lane.collapsed.is-target { border: 1px solid var(--focus); background: var(--focus-soft); }
+.lane.archive .card { opacity: .82; }
+.lane.archive .card .c-title { color: var(--ink2); }
+.collapse-btn { border: 0; background: transparent; color: var(--ink3); cursor: pointer; font-size: 12px; padding: 0 4px; height: 24px; border-radius: 4px; }
+.collapse-btn:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+
+/* ---------- Card ---------- */
+.card {
+  position: relative; flex: none; background: var(--card); border: 1px solid var(--card-border); border-radius: 6px;
+  padding: var(--pad); box-shadow: var(--shadow); cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none;
+  border-left: 3px solid var(--goal, var(--card-border));
+}
+.card.sideways { border-left-color: transparent; }
+.card.sideways::before {
+  content: ""; position: absolute; left: -3px; top: -1px; bottom: -1px; width: 3px; border-radius: 6px 0 0 6px;
+  background: repeating-linear-gradient(180deg, var(--side) 0 3px, transparent 3px 6px);
+}
+.card:hover { background: var(--card-hover); border-color: color-mix(in srgb, var(--ink3) 55%, var(--card-border)); border-left-color: var(--goal, color-mix(in srgb, var(--ink3) 55%, var(--card-border))); }
+.card.sideways:hover { border-left-color: transparent; }
+.c-top { display: flex; align-items: center; gap: 6px; min-height: 16px; font-size: 12px; color: var(--ink3); }
+.c-id { font: 12px var(--mono); color: var(--ink3); letter-spacing: -.02em; white-space: nowrap; flex: none; }
+.goal { flex: none; }
+.pri { flex: none; }
+.c-id .pfx { display: none; }
+body.comfortable .c-id .pfx { display: inline; }
+.goal { display: inline-flex; align-items: center; gap: 4px; font: 600 12px var(--mono); color: var(--ink2); }
+.goal::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--goal); }
+.goal.side { font-family: var(--sans); font-weight: 500; font-style: italic; color: var(--ink3); }
+.goal.side::before { background: repeating-linear-gradient(135deg, var(--side) 0 1.5px, transparent 1.5px 3px); border: 1px solid var(--side); width: 6px; height: 6px; }
+.ttag { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ttag.note { color: var(--ink3); }
+.ttag .i { width: 12px; height: 12px; }
+.ttag span { overflow: hidden; text-overflow: ellipsis; }
+.c-top .sp { flex: 1; }
+.c-title {
+  margin-top: 3px; font-size: var(--title); font-weight: 520; line-height: 1.32; color: var(--ink);
+  display: -webkit-box; -webkit-line-clamp: var(--clamp); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.card.t-note .c-title { font-weight: 420; }
+.c-meta { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; margin-top: 5px; font-size: 12px; color: var(--ink3); min-width: 0; }
+.c-meta:empty { display: none; }
+.m { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; min-width: 0; }
+.m .i { width: 12px; height: 12px; }
+.m.repo { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.m.repo span { overflow: hidden; text-overflow: ellipsis; }
+.m.dep { color: var(--ink2); font-family: var(--mono); cursor: pointer; border-radius: 3px; }
+.m.dep:hover { color: var(--focus); }
+.m.money { font-family: var(--mono); color: var(--ink2); }
+.m.ext { font-family: var(--mono); }
+.src { display: inline-flex; color: var(--ink3); }
+.src:hover { color: var(--focus); }
+.c-fields, .c-foot { display: none; }
+body.comfortable .lane-sub { display: block; }
+body.comfortable .c-fields { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin-top: 8px; font-size: 12px; }
+.c-fields dt { color: var(--ink3); }
+.c-fields dd { margin: 0; color: var(--ink2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-fields dd.mono { font-size: 12px; }
+.c-fields dd a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); }
+body.comfortable .c-meta { display: none; }
+body.comfortable .c-foot { display: flex; gap: 10px; white-space: nowrap; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink3); }
+body.comfortable .c-foot .sp { flex: 1; }
+
+/* impact / urgency */
+.pri { display: inline-flex; align-items: flex-end; gap: 5px; height: 12px; }
+.bars { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 12px; }
+.bars i { display: block; width: 3px; border-radius: 1px; background: var(--off); }
+.bars i:nth-child(1) { height: 5px; } .bars i:nth-child(2) { height: 8.5px; } .bars i:nth-child(3) { height: 12px; }
+.bars.imp i.on { background: var(--imp); }
+.bars.urg i.on { background: var(--urg); }
+.pri .lt { display: none; font-size: 12px; color: var(--ink3); line-height: 12px; }
+body.comfortable .pri .lt { display: inline; }
+body.comfortable .pri { gap: 4px; }
+body.comfortable .pri .bars + .lt { margin-left: 5px; }
+.card.hot .c-id { color: var(--urg); font-weight: 600; }
+
+/* hover later actions */
+/* type tag placement: own row in compact, top row in comfortable */
+.ttag.in-top { display: none; }
+body.comfortable .ttag.in-top { display: inline-flex; }
+body.comfortable .ttag.in-meta { display: none; }
+.c-meta .ttag { flex: none; max-width: 100%; }
+.m.dep.done { color: var(--ink3); font-weight: 400; }
+.m.dep.done .i { color: var(--ok); }
+
+/* ---------- Blocked section (Implement only) ---------- */
+.lane-h .bpill { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 600; color: var(--ink2); padding: 0 6px 0 4px; border-radius: 9px; line-height: 18px; background: color-mix(in srgb, var(--ink) 8%, transparent); white-space: nowrap; }
+.lane-h .bpill .i { width: 12px; height: 12px; }
+.lane-b.work { flex: 1 1 auto; }
+.blk {
+  flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 45%;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); border-radius: 0 0 7px 7px;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink) 4.5%, transparent) 0 2px, transparent 2px 8px), color-mix(in srgb, var(--ink) 4%, var(--lane));
+}
+.lane.work-empty .blk { max-height: 88%; }
+.blk-h {
+  flex: none; display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 10px; border: 0; background: transparent;
+  color: var(--ink2); cursor: pointer; text-align: left;
+}
+.blk-h:disabled { cursor: default; }
+.blk-h .bn { font-weight: 650; font-size: 13px; color: var(--ink); }
+.blk-h .cnt { font: 600 12px var(--mono); color: var(--ink3); }
+.blk-h .bx { font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.blk-h .chev { margin-left: auto; color: var(--ink3); transition: transform .15s; }
+.blk.collapsed .chev { transform: rotate(-90deg); }
+.blk.collapsed .blk-b { display: none; }
+.blk-b { padding-top: 0; }
+.blk.none { background: transparent; border-top-style: dashed; }
+.blk.none .blk-h { height: 26px; }
+.blk.none .bn { font-weight: 500; color: var(--ink3); font-size: 12px; }
+.blk.none .blk-b { display: none; }
+.blk.receiving { background: color-mix(in srgb, var(--focus) 10%, var(--lane)); border-top-color: var(--focus); }
+.blk.receiving .blk-b { display: flex; }
+.blk.receiving.none .blk-h { height: 30px; }
+body.dragging .blk.collapsed .blk-b { display: flex; }
+.lane.collapsed .blk { display: none; }
+.empty.slim { padding: 8px 10px; }
+.card.blocked { background: color-mix(in srgb, var(--card) 88%, var(--lane)); box-shadow: none; }
+.card.blocked .c-title { color: var(--ink2); }
+.c-wait { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 5px; margin-top: 5px; font-size: 12px; color: var(--ink2); }
+.c-wait > .i { width: 12px; height: 12px; color: var(--ink2); }
+.c-wait .wl { color: var(--ink3); }
+.bk { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--card); cursor: pointer; line-height: 18px; white-space: nowrap; }
+.bk:hover { border-color: var(--focus); }
+.bk .mono { font-size: 12px; padding: 0 4px; color: var(--ink); }
+.bk .ln { padding: 0 5px; font-size: 12px; font-weight: 600; }
+.ln.k-gate { background: var(--gate-hd); color: var(--gate-hd-ink); }
+.ln.k-ask { background: var(--ask-hd); color: var(--ask-hd-ink); }
+.ln.k-plain { background: var(--chip); color: var(--ink2); }
+.ln.k-done { background: var(--chip); color: var(--ok); }
+.slot.to-blk { gap: 5px; justify-content: flex-start; text-align: left; }
+.slot .i { flex: none; }
+body.comfortable .c-wait { margin-top: 8px; }
+.lane.collapsed.is-live { animation: livepulse 2.6s ease-out 1; }
+
+/* dependency highlight */
+.card.is-dep { outline: 2px solid var(--focus); outline-offset: 1px; }
+.card.is-dep::after { content: "needed by " attr(data-needed); position: absolute; right: 6px; bottom: -9px; font: 600 12px/16px var(--sans); padding: 0 6px; border-radius: 8px; background: var(--focus); color: var(--card); z-index: 2; }
+
+/* live / fresh */
+.card.is-live { animation: livepulse 2.6s ease-out 1; }
+@keyframes livepulse {
+  0% { box-shadow: 0 0 0 3px var(--focus), var(--shadow); background: color-mix(in srgb, var(--focus) 14%, var(--card)); }
+  70% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 40%, transparent), var(--shadow); }
+  100% { box-shadow: var(--shadow); background: var(--card); }
+}
+.fresh { display: none; align-items: center; gap: 4px; color: var(--focus); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.fresh::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--focus); }
+.card.is-fresh .fresh { display: inline-flex; }
+
+/* drag */
+.card.is-source { opacity: .35; border-style: dashed; box-shadow: none; }
+.ghost { position: fixed; z-index: 100; pointer-events: none; box-shadow: var(--lift) !important; transform-origin: 30% 20%; cursor: grabbing; transition: transform .08s; }
+.slot {
+  flex: none; border: 2px dashed var(--focus); border-radius: 6px; background: var(--focus-soft);
+  display: flex; align-items: center; justify-content: center; color: var(--focus); font-size: 12px; font-weight: 600; text-align: center; padding: 4px 8px;
+}
+body.dragging, body.dragging * { cursor: grabbing !important; }
+
+/* composer */
+.composer {
+  flex: none; background: var(--card); border: 1px solid var(--focus); border-radius: 6px; padding: 8px; box-shadow: 0 0 0 3px var(--focus-soft);
+}
+.composer textarea {
+  width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--ink);
+  font: 520 13px/1.35 var(--sans); min-height: 36px; padding: 0;
+}
+.composer textarea::placeholder { color: var(--ink3); font-weight: 400; }
+.cf { display: grid; grid-template-columns: 50px 1fr; gap: 5px 6px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--ink3); }
+.cf .opts, .cq .opts { display: flex; gap: 0; }
+.cq { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--ink3); }
+.cq select { flex: 1; min-width: 0; height: 24px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--ink2); font: 12px var(--sans); padding: 0 4px; }
+.cq .lbl + .opts { margin-right: 4px; }
+.cq .opts .opt { border-radius: 0; margin-left: -1px; width: 22px; padding: 0; }
+.cq .opts .opt:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.cq .opts .opt:last-child { border-radius: 0 4px 4px 0; }
+.opt { border: 1px solid var(--line); background: transparent; border-radius: 4px; padding: 0 6px; height: 22px; font-size: 12px; cursor: pointer; color: var(--ink2); }
+.opt[aria-pressed="true"] { background: var(--ink); color: var(--card); border-color: var(--ink); }
+.cf input { width: 100%; height: 22px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--ink); font: 12px var(--mono); padding: 0 6px; }
+.cf input::placeholder { color: var(--ink3); }
+.c-actions { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.c-actions .btn { height: 26px; padding: 0 9px; font-size: 12px; }
+.c-actions .hint { margin-left: auto; font-size: 12px; color: var(--ink3); }
+.more-toggle { border: 0; background: none; padding: 0; color: var(--ink3); font-size: 12px; cursor: pointer; margin-top: 6px; }
+.more-toggle:hover { color: var(--ink); }
+
+/* drawer (later) */
+.drawer {
+  position: fixed; top: 52px; right: 12px; bottom: 12px; width: 360px; z-index: 58; display: none; flex-direction: column; gap: 10px;
+  background: var(--card); border: 1.5px dashed var(--ink3); border-radius: 10px; box-shadow: var(--lift); padding: 12px 14px; overflow-y: auto;
+}
+.drawer.open { display: flex; }
+.drawer .lt, .lt.tagged { font-weight: 700; font-size: 12px; padding: 0 6px; border-radius: 3px; background: var(--chip); color: var(--ink2); text-transform: uppercase; letter-spacing: .05em; line-height: 18px; display: inline-block; }
+.dr-later { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--ink3); padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.dr-h { display: flex; align-items: center; }
+.dr-h .sp { flex: 1; }
+.drawer h2 { margin: 0; font-size: 16px; line-height: 1.3; font-weight: 650; }
+.dr-f { display: grid; grid-template-columns: 92px 1fr; gap: 5px 10px; margin: 0; font-size: 12px; }
+.dr-f dt { color: var(--ink3); }
+.dr-f dd { margin: 0; color: var(--ink); font-family: var(--mono); overflow-wrap: anywhere; }
+.dr-f dd.empty-v { color: var(--ink3); font-family: var(--sans); }
+.dr-f dd a { color: var(--focus); }
+.dr-ph { border: 1px dashed var(--line); border-radius: 6px; padding: 10px; font-size: 12px; color: var(--ink3); }
+.dr-ph b { display: block; color: var(--ink2); font-size: 13px; margin-bottom: 2px; }
+.dr-acts { display: flex; gap: 6px; align-items: center; }
+.dr-acts .btn[disabled] { opacity: .55; cursor: not-allowed; }
+.card.is-open { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+/* gate confirmation */
+.confirm-wrap { position: fixed; inset: 0; z-index: 90; background: color-mix(in srgb, var(--bg) 35%, transparent); }
+.confirm {
+  position: absolute; width: 300px; padding: 12px 14px; border-radius: 10px; background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); box-shadow: var(--lift); animation: tin .14s ease-out;
+}
+.cf-route { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink3); }
+.cf-lane { font-weight: 600; padding: 0 6px; border-radius: 3px; line-height: 18px; }
+.cf-lane.k-gate { background: var(--gate-hd); color: var(--gate-hd-ink); }
+.cf-lane.k-ask { background: var(--ask-hd); color: var(--ask-hd-ink); }
+.cf-lane.k-plain, .cf-lane.k-done { background: var(--chip); color: var(--ink2); }
+.cf-title { margin-top: 8px; font-weight: 600; font-size: 13px; line-height: 1.35; }
+.cf-title .mono { color: var(--ink3); font-weight: 400; font-size: 12px; }
+.cf-text { margin: 6px 0 0; font-size: 13px; color: var(--ink2); line-height: 1.4; }
+.cf-acts { display: flex; gap: 6px; margin-top: 12px; }
+.cf-acts .kbd { margin-left: 2px; }
+.slot.pending { border-style: solid; }
+
+/* offline */
+body.offline .card { cursor: not-allowed; }
+body.offline .lane-h .add { display: none; }
+#newBtn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+body.offline .composer [data-act="add"] { opacity: .45; cursor: not-allowed; }
+.card.nope { animation: nope .32s ease-in-out 1; outline: 2px solid var(--bad); outline-offset: 1px; }
+@keyframes nope { 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(2px); } }
+.nope-tip { position: absolute; right: 6px; top: -10px; display: inline-flex; align-items: center; gap: 4px; z-index: 4; font-size: 12px; font-weight: 600; line-height: 18px; padding: 0 7px 0 5px; border-radius: 9px; background: var(--bad); color: #fff; white-space: nowrap; }
+.nope-tip .i { width: 12px; height: 12px; }
+.banner.flash { animation: bflash .6s ease-out 2; }
+@keyframes bflash { 50% { background: color-mix(in srgb, var(--bad) 28%, var(--bar)); } }
+
+/* archive: recent vs older */
+.lane-h .cnt .of { color: var(--ink3); font-weight: 400; }
+.arch-more { display: flex; align-items: center; justify-content: center; gap: 5px; flex: none; margin-top: 2px; height: 28px; border: 1px dashed color-mix(in srgb, var(--ink3) 50%, transparent); border-radius: 6px; background: transparent; color: var(--ink2); font-size: 12px; cursor: pointer; }
+.arch-more:hover { border-color: var(--ink3); color: var(--ink); }
+.arch-more .i { width: 12px; height: 12px; }
+.old-wrap { display: flex; flex-direction: column; gap: var(--cgap); }
+.old-wrap .card { opacity: .7; }
+
+/* toasts */
+.toasts { position: fixed; left: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 6px; z-index: 60; max-width: 360px; }
+.toast {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 7px; background: var(--ink); color: var(--bg);
+  box-shadow: var(--lift); font-size: 13px; animation: tin .18s ease-out;
+}
+.toast .k { font: 600 12px var(--mono); opacity: .75; }
+.toast button { border: 0; background: transparent; color: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; padding: 0 2px; }
+.toast.live-t .k { color: color-mix(in srgb, var(--focus) 70%, var(--bg)); opacity: 1; }
+@keyframes tin { from { transform: translateY(6px); opacity: 0; } }
+
+/* prototype controls */
+.proto {
+  position: fixed; right: 12px; bottom: 12px; z-index: 55; width: 236px; padding: 8px 10px 10px;
+  background: var(--bar); border: 1.5px dashed var(--ink3); border-radius: 8px; box-shadow: var(--lift); font-size: 12px; color: var(--ink2);
+}
+.proto h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink3); display: flex; align-items: center; }
+.proto h3 button { margin-left: auto; border: 0; background: none; color: var(--ink3); cursor: pointer; font-size: 12px; }
+.proto .row { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px; }
+.proto .btn { height: 24px; padding: 0 8px; font-size: 12px; }
+.proto.min { width: auto; padding: 4px 10px; }
+.proto.min .body { display: none; }
+.proto.min h3 { margin: 0; }
+.proto label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+
+/* ---------- Narrow ---------- */
+@media (max-width: 1180px) {
+  .top { gap: 10px; }
+}
+@media (max-width: 1000px) {
+  .seg .wide, .live .wide, .btn .kbd { display: none; }
+  .tools { gap: 6px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><svg class="brand-mark" viewBox="0 0 1024 1024" aria-hidden="true"><g transform="rotate(-5 512 512)"><path fill="#CF9E14" d="M122 122 L902 122 L902 742 L742 902 L122 902 Z"/><path fill="#F7CD3E" d="M142 142 L142 882 L733.7 882 L882 733.7 L882 142 Z"/><path fill="#D9A617" d="M902 742 L742 742 L742 902 Z"/><path fill="#1B1E24" d="M460.7 550.7 L549.6 728 L685.6 728 L534 425.7 L693 256.6 L693 248 L534.2 248 L411 379.1 L411 248 L283 248 L283 728 L411 728 L411 556.7 L460.7 503.8 Z"/></g></svg>Kaban</div>
+  <nav class="boards" id="boards" aria-label="Boards">
+    <div class="btabs" id="btabs"></div>
+    <div class="more-wrap">
+      <button class="btn quiet" id="moreBtn" aria-haspopup="true" title="All boards"><span class="wide">More</span><svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+      <div class="menu" id="boardMenu" role="menu"></div>
+    </div>
+  </nav>
+  <div class="tools">
+    <button class="btn primary" id="newBtn" title="New card (N)"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><span class="wide">New card</span><span class="kbd wide">N</span></button>
+    <div class="seg" role="group" aria-label="Density">
+      <button data-density="compact" aria-pressed="true" title="Compact"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M3 7h10M3 10h10M3 13h10"/></svg><span class="wide">Compact</span></button>
+      <button data-density="comfortable" aria-pressed="false" title="Comfortable"><svg class="i" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="4" rx="1"/><rect x="3" y="9" width="10" height="4" rx="1"/></svg><span class="wide">Comfortable</span></button>
+    </div>
+    <div class="seg" role="group" aria-label="Theme">
+      <button data-theme-btn="auto" aria-pressed="true" title="Follow system"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/><path d="M8 3v10" /><path d="M8 3a5 5 0 0 1 0 10z" fill="currentColor"/></svg><span class="wide">Auto</span></button>
+      <button data-theme-btn="light" aria-pressed="false" title="Light"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg></button>
+      <button data-theme-btn="dark" aria-pressed="false" title="Dark"><svg class="i" viewBox="0 0 16 16"><path d="M13 9.5A5.5 5.5 0 0 1 6.5 3 5.5 5.5 0 1 0 13 9.5z"/></svg></button>
+    </div>
+    <div class="live" id="live" title="Live connection to the board"><span class="dot"></span><span class="st">Live</span><span class="age wide" id="liveAge"></span></div>
+  </div>
+</header>
+<nav class="overview" id="overview" aria-label="Jump to lane"></nav>
+<div class="banner" id="banner"><b>Offline.</b><span>The board may be out of date. Moving and adding cards is paused until the connection is back. Retrying every 5 s.</span><button class="btn" id="retryBtn">Retry now</button></div>
+<div class="wrap" id="wrap"><main class="board" id="board"></main></div>
+<div class="toasts" id="toasts"></div>
+<aside class="drawer" id="drawer" aria-label="Card detail (later)">
+  <div class="dr-later"><span class="lt">Later</span><span>Card detail is not in the first version. Shown here to agree where it goes.</span></div>
+  <div class="dr-h"><span class="c-id mono" id="drId"></span><span class="sp"></span><button class="collapse-btn" id="drClose" title="Close (Esc)">Close</button></div>
+  <h2 id="drTitle"></h2>
+  <dl class="dr-f" id="drFields"></dl>
+  <div class="dr-ph"><b>Description</b>The card's Markdown body: goal, context, acceptance notes. <span class="lt">later</span></div>
+  <div class="dr-ph"><b>Comments and agent questions</b>Thread with agents; answering moves the card out of Needs input. <span class="lt">later</span></div>
+  <div class="dr-acts"><button class="btn" disabled>Edit fields</button><button class="btn" disabled>Comment</button><span class="lt">later</span></div>
+</aside>
+
+<aside class="proto" id="proto">
+  <h3>Mock-up controls<button id="protoMin">hide</button></h3>
+  <div class="body">
+    <div>Not part of the app. Simulates the server.</div>
+    <div class="row"><button class="btn" id="simLive">Simulate live change</button></div>
+    <div class="row"><label><input type="checkbox" id="simAuto"> every 6 s</label></div>
+    <div class="row"><button class="btn" id="simBlk">Blocker reaches Archive</button></div>
+    <div class="row"><button class="btn" id="simDrop">Drop connection</button><button class="btn" id="simOff">Go offline</button></div>
+    <div class="row"><button class="btn" id="simReset">Reset data</button></div>
+  </div>
+</aside>
+
+<script>
+(function () {
+"use strict";
+const NOW = Date.now();
+const ago = (m) => new Date(NOW - m * 60000).toISOString();
+
+const LANES = [
+  { id: "inbox", name: "Inbox", sub: "New signals, not yet triaged",
+    empty: ["Inbox is clear", "Signals from chat, pull requests and incidents land here."] },
+  { id: "propose", name: "Propose", sub: "Agents draft a plan or spec",
+    empty: ["No proposals in progress", "Drag a card here to ask an agent for a proposal."] },
+  { id: "approve", name: "Approve", kind: "gate", tag: "Your gate", sub: "You approve or send back",
+    empty: ["Nothing to approve", "Proposals that need your yes arrive here."] },
+  { id: "implement", name: "Implement", sub: "Agents build",
+    empty: ["Nothing being built", "Approved cards move here."] },
+  { id: "verify", name: "Verify", kind: "gate", tag: "Your gate", sub: "You check the evidence",
+    empty: ["Nothing to verify", "Built work waits here for your check."] },
+  { id: "needs-input", name: "Needs input", short: "Input", kind: "ask", tag: "Your answer", sub: "An agent asked you something",
+    empty: ["No agent is waiting on you", "Questions from agents park their card here."] },
+  { id: "archive", name: "Archive", kind: "archive", sub: "Finished work",
+    empty: ["Archive is empty", "Finished cards end up here."] },
+];
+const LANE = Object.fromEntries(LANES.map((l) => [l.id, l]));
+
+const S = "https://example.slack.com/archives/C0FACTORY/p17";
+const GH = "https://github.com/";
+const INC = "https://status.example.com/incidents/";
+function c(n, title, lane, o) {
+  o = o || {};
+  return Object.assign({
+    id: "task-" + String(n).padStart(4, "0"), title, lane, type: null, goal: null, impact: null, urgency: null,
+    source: null, repo: null, change: null, depends_on: [], ai_budget_usd: null, external_ref: null,
+    revision: o.rev || 1, created: ago(o.age || 60 * 24 * 3), updated: ago(o.upd != null ? o.upd : 60 * 5),
+  }, o);
+}
+function seed() {
+  return [
+    c(1, "Bootstrap the kaban repository", "archive", { type: "change", goal: "g1", impact: 2, urgency: 2, repo: "studio/kaban", rev: 3, age: 60*24*12, upd: 60*24*9 }),
+    c(2, "Choose the backend stack", "archive", { type: "note", goal: "g1", impact: 3, urgency: 2, rev: 4, age: 60*24*12, upd: 60*24*8 }),
+    c(3, "Install the spec tool, turn telemetry off", "archive", { type: "change", goal: "g1", impact: 1, urgency: 1, age: 60*24*11, upd: 60*24*8 }),
+    c(4, "Weekly dependency audit", "archive", { type: "duty:dep-audit", goal: "g4", impact: 1, urgency: 1, repo: "studio/infra", rev: 9, age: 60*24*30, upd: 60*24*2 }),
+    c(5, "Spike: card storage as Markdown files", "archive", { type: "change", goal: "g1", impact: 2, urgency: 1, repo: "studio/kaban", change: "openspec/changes/spike-file-store", ai_budget_usd: 4, rev: 5, age: 60*24*16, upd: 60*24*12 }),
+    c(6, "Sketch the lane model", "archive", { type: "note", goal: "g1", rev: 2, age: 60*24*14, upd: 60*24*10 }),
+    c(7, "Write the requirements draft", "archive", { type: "note", goal: "g1", impact: 3, urgency: 3, rev: 6, age: 60*24*9, upd: 60*24*1 }),
+    c(8, "Pin uv and Python versions in CI", "archive", { type: "change", goal: "g4", impact: 1, urgency: 2, repo: "studio/infra", age: 60*24*7, upd: 60*24*4 }),
+    c(9, "Remove unused feature flags", "archive", { type: "change", goal: "sideways", impact: 1, urgency: 1, repo: "studio/notes-api", source: GH + "studio/notes-api/pull/212", age: 60*24*6, upd: 60*24*3 }),
+    c(10, "Status page for factory runs", "archive", { type: "change", goal: "sideways", impact: 1, urgency: 1, repo: "studio/site", age: 60*24*6, upd: 60*24*2 }),
+    c(11, "Card file format and schema validation", "verify", { type: "change", goal: "g1", impact: 3, urgency: 2, repo: "studio/kaban", change: "openspec/changes/card-file-format", ai_budget_usd: 10, source: GH + "studio/kaban/pull/14", rev: 6, age: 60*24*4, upd: 38 }),
+    c(12, "Black-box checks for card move events", "verify", { type: "change", goal: "g1", impact: 3, urgency: 3, repo: "studio/kaban-checks", depends_on: ["task-0021"], ai_budget_usd: 6, rev: 4, age: 60*24*2, upd: 14 }),
+    c(13, "Pick a retention period for agent run logs", "needs-input", { type: "change", goal: "g4", impact: 2, urgency: 2, repo: "studio/infra", source: S + "01234567", rev: 3, age: 60*24*2, upd: 52 }),
+    c(14, "Live board stream over server-sent events", "implement", { type: "change", goal: "g1", impact: 3, urgency: 2, repo: "studio/kaban", change: "openspec/changes/live-board-stream", depends_on: ["task-0021"], ai_budget_usd: 20, rev: 5, age: 60*24*2, upd: 21 }),
+    c(15, "Upgrade CI runners to arm64", "verify", { type: "change", goal: "g4", impact: 2, urgency: 1, repo: "studio/infra", ai_budget_usd: 5, rev: 3, age: 60*24*3, upd: 60*3 }),
+    c(16, "Move notes-api to the new auth middleware", "implement", { type: "change", goal: "g3", impact: 2, urgency: 2, repo: "studio/notes-api", depends_on: ["task-0008"], external_ref: "OPS-88", ai_budget_usd: 12, rev: 7, age: 60*24*5, upd: 60*2 }),
+    c(17, "Pagination for the card list endpoint", "implement", { type: "change", goal: "g1", impact: 1, urgency: 1, repo: "studio/kaban", depends_on: ["task-0014"], rev: 2, age: 60*24*2, upd: 60*6 }),
+    c(18, "Watch open PRs and nudge stale reviews", "implement", { type: "duty:pr-watch", goal: "g4", impact: 2, urgency: 2, repo: "studio/kaban", rev: 14, age: 60*24*20, upd: 9 }),
+    c(19, "Retry policy for failed agent runs", "approve", { type: "change", goal: "g1", impact: 2, urgency: 1, repo: "studio/kaban", change: "openspec/changes/run-retry-policy", depends_on: ["task-0021"], ai_budget_usd: 8, rev: 2, age: 60*24*2, upd: 60*4 }),
+    c(20, "Daily report shows yesterday after midnight UTC", "implement", { type: "change", goal: "g2", impact: 2, urgency: 3, repo: "studio/ledger-sync", source: INC + "118", external_ref: "INC-118", rev: 3, age: 60*24, upd: 33 }),
+    c(21, "Card store and move events (slice 1)", "approve", { type: "change", goal: "g1", impact: 3, urgency: 3, repo: "studio/kaban", change: "openspec/changes/add-card-store-and-move-events", source: GH + "studio/kaban/pull/9", ai_budget_usd: 15, rev: 8, age: 60*24*3, upd: 26 }),
+    c(22, "Board lane configuration read from a file", "approve", { type: "change", goal: "g1", impact: 2, urgency: 2, repo: "studio/kaban", change: "openspec/changes/lane-config", depends_on: ["task-0021", "task-0011"], rev: 2, age: 60*24, upd: 60*2 }),
+    c(23, "Dark mode for the docs site", "implement", { type: "change", goal: "sideways", impact: 1, urgency: 1, repo: "studio/site", rev: 2, age: 60*24*4, upd: 60*20 }),
+    c(24, "Drop Python 3.10 support in ledger-sync", "approve", { type: "change", goal: "g2", impact: 1, urgency: 1, repo: "studio/ledger-sync", rev: 1, age: 60*20, upd: 60*20 }),
+    c(25, "Keep or drop the legacy XML export?", "needs-input", { type: "change", goal: "g2", impact: 2, urgency: 3, repo: "studio/ledger-sync", depends_on: ["task-0024"], external_ref: "SUP-305", source: S + "09876543", rev: 4, age: 60*24*2, upd: 18 }),
+    c(26, "Nightly backup check", "inbox", { type: "duty:backup-check", goal: "g4", impact: 2, urgency: 1, rev: 1, age: 60*5, upd: 60*5 }),
+    c(27, "CSV import drops non-Latin characters in names", "inbox", { type: "change", goal: "g2", impact: 3, urgency: 3, repo: "studio/ledger-sync", source: S + "11122233", external_ref: "SUP-311", rev: 1, age: 60*3, upd: 60*3 }),
+    c(28, "Dependency update PRs piling up on notes-api", "inbox", { type: "duty:pr-watch", goal: "g4", impact: 1, urgency: 2, repo: "studio/notes-api", source: GH + "studio/notes-api/pull/230", rev: 1, age: 60*3, upd: 60*3 }),
+    c(29, "Idea: weekly digest of archived cards", "inbox", { type: "note", goal: "g3", impact: 1, urgency: 1, age: 60*2, upd: 60*2 }),
+    c(30, "Rate-limit the webhook receiver", "inbox", { type: "change", goal: "g1", impact: 3, urgency: 2, repo: "studio/inlet", source: INC + "121", rev: 1, age: 90, upd: 90 }),
+    c(31, "Flaky retry test in the export job", "inbox", { type: "change", goal: "g2", impact: 2, urgency: 3, repo: "studio/ledger-sync", source: S + "44455566", age: 70, upd: 70 }),
+    c(32, "Look into a cheaper embedding model for search", "inbox", { type: "note", goal: "sideways", impact: 1, urgency: 1, age: 50, upd: 50 }),
+    c(33, "Rename inlet service config keys", "inbox", { age: 40, upd: 40 }),
+    c(34, "Read up on server-sent events versus WebSockets for the live board", "inbox", { type: "note", age: 25, upd: 25 }),
+    c(35, "Board web app: lanes, cards and drag and drop", "implement", { type: "change", goal: "g1", impact: 3, urgency: 2, repo: "studio/kaban", change: "openspec/changes/web-board-v1", depends_on: ["task-0011", "task-0014"], ai_budget_usd: 18, rev: 2, age: 60*24, upd: 60*3 }),
+    c(36, "Purge agent run logs past the retention period", "implement", { type: "duty:log-retention", goal: "g4", impact: 1, urgency: 1, repo: "studio/infra", depends_on: ["task-0013"], rev: 1, age: 60*10, upd: 60*7 }),
+  ];
+}
+
+function seedBoards() {
+  return {
+    factory: { name: "Software factory", cards: seed() },
+    infra: { name: "Home infrastructure", cards: [
+      c(37, "Replace the failing disk in the backup box", "inbox", { type: "change", goal: "g1", impact: 3, urgency: 3, age: 60*5, upd: 60*5 }),
+      c(38, "Move DNS records to the new provider", "implement", { type: "change", goal: "g2", impact: 2, urgency: 2, repo: "studio/infra", age: 60*24*2, upd: 60*3 }),
+      c(39, "Rotate the VPN certificates", "verify", { type: "change", goal: "g1", impact: 2, urgency: 2, repo: "studio/infra", age: 60*24*3, upd: 60 }),
+      c(40, "Which outlets on the rack strip may be switched?", "needs-input", { type: "note", goal: "g1", impact: 2, urgency: 1, age: 60*24, upd: 60*20 }),
+      c(41, "Label the network cables", "archive", { type: "change", goal: "sideways", age: 60*24*5, upd: 60*24*2 }),
+    ] },
+    site: { name: "Personal site", cards: [
+      c(42, "Write a post about the factory", "inbox", { type: "note", goal: "g1", impact: 1, urgency: 1, age: 60*24, upd: 60*24 }),
+      c(43, "Add an RSS feed", "approve", { type: "change", goal: "g1", impact: 1, urgency: 1, repo: "studio/site", age: 60*24*2, upd: 60*4 }),
+      c(44, "Fix broken image links", "archive", { type: "change", goal: "g1", repo: "studio/site", age: 60*24*9, upd: 60*24*8 }),
+    ] },
+    research: { name: "Reading and research", cards: [
+      c(45, "Compare local model servers", "inbox", { type: "note", goal: "sideways", age: 60*24, upd: 60*24 }),
+      c(46, "Notes on spec-driven development", "inbox", { type: "note", goal: "g1", age: 60*24*2, upd: 60*24*2 }),
+      c(47, "Read: event sourcing for small apps", "inbox", { type: "note", age: 60*24*3, upd: 60*24*3 }),
+    ] },
+    chores: { name: "Weekly chores", cards: [
+      c(48, "Weekly review of open cards", "implement", { type: "duty:weekly-review", goal: "g4", impact: 1, urgency: 2, age: 60*24*30, upd: 60*24 }),
+      c(49, "Check backup reports", "inbox", { type: "duty:backup-check", goal: "g4", impact: 2, urgency: 1, age: 60*24*30, upd: 60*10 }),
+    ] },
+    sandbox: { name: "Sandbox", cards: [] },
+  };
+}
+
+/* ---------- State ---------- */
+const params = new URLSearchParams(location.search);
+let boards = seedBoards();
+if (new URLSearchParams(location.search).get("boards") === "1") boards = { factory: boards.factory };
+let cur = "factory";
+let cards = boards[cur].cards;
+let tabs = Object.keys(boards).slice(0, 3); // current board plus the most recently opened ones
+const lastUsed = {}; tabs.forEach((k, i) => (lastUsed[k] = Date.now() - i * 1000));
+const nextId = () => Math.max(0, ...Object.values(boards).flatMap((b) => b.cards.map((x) => num(x.id)))) + 1;
+let archiveOpen = false;
+const openLanes = new Set(); // empty lanes the user expanded on a narrow window
+let conn = "live";
+let lastEventAt = NOW - 4000;
+const fresh = new Map(); // id -> until timestamp
+let composer = null; // {lane}
+let protoMin = params.get("proto") === "min";
+
+const $ = (s, r) => (r || document).querySelector(s);
+const board = $("#board"), wrap = $("#wrap");
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+const short = (id) => id.replace(/^task-/, "");
+const byId = (id) => cards.find((x) => x.id === id);
+const num = (id) => parseInt(short(id), 10);
+
+function rel(iso, bare) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000), a = bare ? "" : " ago";
+  if (s < 45) return "just now";
+  if (s < 3600) return Math.round(s / 60) + "m" + a;
+  if (s < 86400) return Math.round(s / 3600) + "h" + a;
+  return Math.round(s / 86400) + "d" + a;
+}
+const ICON = {
+  chat: '<svg class="i" viewBox="0 0 16 16"><path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"/></svg>',
+  pr: '<svg class="i" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="12.5" r="1.5"/><path d="M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H7.5M9 3l-1.5 1.5L9 6"/></svg>',
+  alert: '<svg class="i" viewBox="0 0 16 16"><path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3M8 11.3v.2"/></svg>',
+  link: '<svg class="i" viewBox="0 0 16 16"><path d="M7 9a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.8.8M9 7a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.8-.8"/></svg>',
+  repo: '<svg class="i" viewBox="0 0 16 16"><path d="M4 2.5h8v11H5.5A1.5 1.5 0 0 1 4 12z"/><path d="M4 11.5h8"/></svg>',
+  dep: '<svg class="i" viewBox="0 0 16 16"><path d="M5 3v5a3 3 0 0 0 3 3h4"/><path d="M10 8.5l2.5 2.5L10 13.5"/></svg>',
+  loop: '<svg class="i" viewBox="0 0 16 16"><path d="M12.5 6.5A4.5 4.5 0 0 0 4 5.5M3.5 9.5A4.5 4.5 0 0 0 12 10.5"/><path d="M3.5 2.5v3h3M12.5 13.5v-3h-3"/></svg>',
+  note: '<svg class="i" viewBox="0 0 16 16"><path d="M3.5 2.5h9v11h-9z"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>',
+  lock: '<svg class="i" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>',
+  check: '<svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg>',
+  plus: '<svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>',
+  tag: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 2.5h5l6 6-5 5-6-6z"/><circle cx="5.5" cy="5.5" r=".8"/></svg>',
+};
+function srcKind(u) {
+  if (!u) return null;
+  if (/slack\.com/.test(u)) return { k: "chat", label: "Chat message" };
+  const pr = u.match(/\/pull\/(\d+)/); if (pr) return { k: "pr", label: "Pull request #" + pr[1] };
+  const inc = u.match(/incidents?\/(\d+)/); if (inc) return { k: "alert", label: "Incident " + inc[1] };
+  return { k: "link", label: "Link" };
+}
+const goalColor = (g) => (g && /^g[1-5]$/.test(g) ? "var(--" + g + ")" : g && g !== "sideways" ? "var(--ink3)" : null);
+function bars(n, cls) {
+  let h = '<span class="bars ' + cls + '">';
+  for (let k = 1; k <= 3; k++) h += '<i class="' + (n && k <= n ? "on" : "") + '"></i>';
+  return h + "</span>";
+}
+
+/* ---------- Blocked (computed from depends_on and the lanes of those cards) ---------- */
+const openDeps = (x) => (x.depends_on || []).filter((d) => { const y = byId(d); return y && y.lane !== "archive"; });
+const isBlocked = (x) => openDeps(x).length > 0;
+function laneKindCls(id) { const k = LANE[id].kind; return k === "gate" ? "k-gate" : k === "ask" ? "k-ask" : k === "archive" ? "k-done" : "k-plain"; }
+function waitChips(x) {
+  return openDeps(x).map((d) => { const y = byId(d); return '<span class="bk dep" data-dep="' + d + '" title="Blocked by ' + d + ', now in ' + LANE[y.lane].name + '"><span class="mono">' + short(d) + '</span><span class="ln ' + laneKindCls(y.lane) + '">' + (LANE[y.lane].short || LANE[y.lane].name) + "</span></span>"; }).join("");
+}
+const WEEK = 7 * 24 * 3600 * 1000;
+const isOld = (x) => x.lane === "archive" && Date.now() - Date.parse(x.updated) > WEEK; // updated = when it reached Archive
+let showOldArchive = false;
+const archCount = () => { const all = laneCards("archive"); return { recent: all.filter((x) => !isOld(x)).length, all: all.length }; };
+let prevBlocked = null; // ids in Implement that were blocked at the last render
+let blkCollapsed = false;
+const freshLabel = new Map();
+
+/* ---------- Render ---------- */
+function cardHTML(x) {
+  const g = x.goal, side = g === "sideways";
+  const type = x.type || "";
+  let ttag = "";
+  if (type.startsWith("duty:")) ttag = '<span class="ttag" title="type: ' + esc(type) + '">' + ICON.loop + "<span>" + esc(type.slice(5)) + "</span></span>";
+  else if (type === "note") ttag = '<span class="ttag note" title="type: note">' + ICON.note + "<span>note</span></span>";
+  const goal = g ? '<span class="goal' + (side ? " side" : "") + '" title="' + (side ? "sideways: serves no goal" : "goal " + esc(g)) + '">' + esc(g) + "</span>" : "";
+  const pri = x.impact || x.urgency
+    ? '<span class="pri" title="impact ' + (x.impact || "unset") + " of 3, urgency " + (x.urgency || "unset") + ' of 3">' + bars(x.impact, "imp") + bars(x.urgency, "urg") + "</span>"
+    : "";
+  const sk = srcKind(x.source);
+  const src = sk ? '<a class="src" href="' + esc(x.source) + '" title="Source: ' + sk.label + '" target="_blank" rel="noopener" data-nodrag>' + ICON[sk.k] + "</a>" : "";
+  const blocked = x.lane === "implement" && isBlocked(x);
+  const deps = blocked ? "" : (x.depends_on || []).map((d) => { const y = byId(d); const done = y && y.lane === "archive";
+    return '<span class="m dep' + (done ? " done" : "") + '" data-dep="' + d + '" title="Depends on ' + d + (y ? (done ? ", done (in Archive)" : ", now in " + LANE[y.lane].name) : "") + '">' + (done ? ICON.check : ICON.dep) + short(d) + "</span>"; }).join("");
+  const repoName = x.repo ? x.repo.split("/")[1] : "";
+  let meta = ttag ? ttag.replace('class="ttag', 'class="ttag in-meta') : "";
+  if (x.repo) meta += '<span class="m repo" title="' + esc(x.repo) + '">' + ICON.repo + "<span>" + esc(repoName) + "</span></span>";
+  meta += deps;
+  if (x.ai_budget_usd != null) meta += '<span class="m money" title="AI budget">$' + x.ai_budget_usd + "</span>";
+  if (src) meta += src;
+
+  // comfortable fields
+  const f = [];
+  if (x.impact || x.urgency) f.push(["priority", "impact " + (x.impact || "–") + " · urgency " + (x.urgency || "–"), ""]);
+  if (x.repo) f.push(["repo", esc(x.repo), "mono"]);
+  if (x.change) f.push(["change", '<span title="' + esc(x.change) + '">' + esc(x.change.replace(/^openspec\/changes\//, "…/")) + "</span>", "mono"]);
+  if (x.depends_on && x.depends_on.length && !blocked) f.push(["needs", x.depends_on.map((d) => { const y = byId(d); const done = y && y.lane === "archive"; return '<span class="m dep' + (done ? " done" : "") + '" data-dep="' + d + '">' + (done ? ICON.check : "") + d + "</span>"; }).join(" "), "mono"]);
+  if (x.source) f.push(["source", '<a href="' + esc(x.source) + '" target="_blank" rel="noopener" data-nodrag>' + sk.label + "</a>", ""]);
+  if (x.ai_budget_usd != null) f.push(["budget", "$" + x.ai_budget_usd, "mono"]);
+  if (x.external_ref) f.push(["tracker", esc(x.external_ref), "mono"]);
+  const fields = f.length ? '<dl class="c-fields">' + f.map((r) => "<dt>" + r[0] + '</dt><dd class="' + r[2] + '">' + r[1] + "</dd>").join("") + "</dl>" : "";
+  const foot = '<div class="c-foot"><span title="revision">rev ' + x.revision + '</span><span title="updated ' + x.updated + '">updated ' + rel(x.updated, 1) + '</span><span class="sp"></span><span title="created ' + x.created + '">created ' + rel(x.created, 1) + "</span></div>";
+
+  const hot = x.impact === 3 && x.urgency === 3 ? " hot" : "";
+  const isFresh = fresh.has(x.id) && fresh.get(x.id) > Date.now();
+  const cls = "card" + (side ? " sideways" : "") + (type === "note" ? " t-note" : "") + hot + (isFresh ? " is-fresh" : "") + (blocked ? " blocked" : "");
+  const wait = blocked ? '<div class="c-wait" title="Blocked until these reach Archive">' + ICON.lock + waitChips(x) + "</div>" : "";
+  const gc = goalColor(g);
+  return '<article class="' + cls + '" tabindex="0" data-id="' + x.id + '"' + (gc ? ' style="--goal:' + gc + '"' : "") + ">" +
+    '<div class="c-top"><span class="c-id" title="' + x.id + '"><span class="pfx">task-</span>' + short(x.id) + "</span>" + goal + ttag.replace('class="ttag', 'class="ttag in-top') + '<span class="fresh">' + (freshLabel.get(x.id) || "updated") + "</span>" + '<span class="sp"></span>' + pri + "</div>" +
+    '<div class="c-title">' + esc(x.title) + "</div>" + wait +
+    '<div class="c-meta">' + meta + "</div>" + fields + foot + "</article>";
+}
+
+function laneCards(id) { return cards.filter((x) => x.lane === id).sort((a, b) => num(a.id) - num(b.id)); }
+
+function render() {
+  const scrolls = {};
+  board.querySelectorAll(".lane-b").forEach((b, i) => (scrolls[b.closest(".lane").dataset.lane + (b.classList.contains("blk-b") ? ":b" : "")] = b.scrollTop));
+  const sx = board.scrollLeft;
+  // which Implement cards changed from blocked to workable since the last render
+  const nowBlocked = new Set(cards.filter((x) => x.lane === "implement" && isBlocked(x)).map((x) => x.id));
+  const unblocked = prevBlocked ? [...prevBlocked].filter((id) => { const x = byId(id); return x && x.lane === "implement" && !nowBlocked.has(id); }) : [];
+  prevBlocked = nowBlocked;
+  unblocked.forEach((id) => { fresh.set(id, Date.now() + 120000); freshLabel.set(id, "unblocked"); });
+  let h = "";
+  for (const L of LANES) {
+    const list = laneCards(L.id);
+    const kind = L.kind || "";
+    const narrow = window.innerWidth < 1200;
+    const boardEmpty = !cards.length;
+    const collapsed = (L.id === "archive" && !archiveOpen) || (L.id !== "archive" && narrow && !list.length && !(composer && composer.lane === L.id) && !openLanes.has(L.id) && !(boardEmpty && L.id === "inbox"));
+    h += '<section class="lane ' + kind + (collapsed ? " collapsed" : "") + '" data-lane="' + L.id + '" aria-label="' + L.name + '">';
+    h += '<div class="rail" title="Show ' + L.name + (list.length ? "" : " (empty)") + '">' + '<svg class="i" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg><span class="v">' + L.name + '</span><span class="cnt">' + (L.id === "archive" ? archCount().recent + "/" + list.length : list.length) + "</span></div>";
+    const nb = L.id === "implement" ? list.filter(isBlocked).length : 0;
+    const ac = L.id === "archive" ? archCount() : null;
+    h += '<div class="lane-h"><span class="nm">' + L.name + '</span>' + (ac ? '<span class="cnt" title="' + ac.recent + " archived in the last 7 days, " + ac.all + ' in all">' + ac.recent + '<span class="of"> / ' + ac.all + "</span></span>" : '<span class="cnt">' + list.length + "</span>") + (L.tag ? '<span class="tag">' + L.tag + "</span>" : "") + (nb ? '<span class="bpill" title="' + nb + ' of ' + list.length + ' cards wait on dependencies">' + ICON.lock + nb + " blocked</span>" : "") + '<span class="sp"></span>' +
+      (L.id === "archive" ? '<button class="collapse-btn" data-collapse title="Collapse Archive">Hide</button>' : '<button class="add" data-add="' + L.id + '" title="Add a card to ' + L.name + '">' + ICON.plus + "</button>") + "</div>";
+    h += '<div class="lane-sub">' + L.sub + "</div>";
+    if (L.id === "implement") {
+      const work = list.filter((x) => !isBlocked(x)), blk = list.filter(isBlocked);
+      h += '<div class="lane-b work">' + (work.length ? work.map(cardHTML).join("") : list.length ? '<div class="empty slim">Nothing workable: every card here waits on another card.</div>' : '<div class="empty"><b>' + L.empty[0] + "</b>" + L.empty[1] + "</div>") + "</div>";
+      h += '<div class="blk' + (blk.length ? "" : " none") + (blkCollapsed && blk.length ? " collapsed" : "") + '"><button class="blk-h" data-blk' + (blk.length ? "" : " disabled") + ' title="' + (blk.length ? "Cards in Implement that wait on cards not yet in Archive. Click to fold." : "") + '">' + ICON.lock + '<span class="bn">Blocked</span><span class="cnt">' + blk.length + "</span>" +
+        '<span class="bx">' + (blk.length ? "" : "none") + "</span>" + (blk.length ? '<svg class="i chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>' : "") + "</button>" +
+        '<div class="lane-b blk-b">' + blk.map(cardHTML).join("") + "</div></div>";
+      h += "</section>";
+    } else if (L.id === "archive") {
+      const rec = list.filter((x) => !isOld(x)), old = list.filter(isOld);
+      h += '<div class="lane-b">' + (rec.length ? rec.map(cardHTML).join("") : '<div class="empty slim">Nothing archived in the last 7 days.</div>') +
+        (old.length ? '<button class="arch-more" data-old>' + (showOldArchive ? "Hide " + old.length + " older than a week" : "Show " + old.length + " older than a week") + '<svg class="i" viewBox="0 0 16 16"><path d="' + (showOldArchive ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4") + '"/></svg></button>' : "") +
+        (showOldArchive ? '<div class="old-wrap">' + old.map(cardHTML).join("") + "</div>" : "") + "</div></section>";
+    } else {
+      const em = boardEmpty && L.id === "inbox" ? ["This board is empty", "Press N or use New card to add its first card. Cards land here."] : L.empty;
+      h += '<div class="lane-b">' + (list.length ? list.map(cardHTML).join("") : '<div class="empty' + (boardEmpty && L.id === "inbox" ? " first" : "") + '"><b>' + em[0] + "</b>" + em[1] + "</div>") + "</div></section>";
+    }
+  }
+  board.innerHTML = h;
+  board.querySelectorAll(".lane-b").forEach((b) => { const s = scrolls[b.closest(".lane").dataset.lane + (b.classList.contains("blk-b") ? ":b" : "")]; if (s) b.scrollTop = s; });
+  board.querySelector('.lane[data-lane="implement"]').classList.toggle("work-empty", !cards.some((x) => x.lane === "implement" && !isBlocked(x)));
+  board.scrollLeft = sx;
+  if (composer) mountComposer();
+  if (openId) { const el = board.querySelector('.card[data-id="' + openId + '"]'); if (el) el.classList.add("is-open"); }
+  renderOverview();
+  updateEdges();
+  if (unblocked.length) setTimeout(() => unblocked.forEach((id) => {
+    const x = byId(id);
+    const last = (x.depends_on || []).map(byId).filter(Boolean).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated))[0];
+    flashCard(id, true);
+    toast('<span class="k">LIVE ' + short(id) + "</span><span>unblocked" + (last ? ": " + short(last.id) + " reached Archive" : "") + '</span><button>Show</button>', { live: true, action: () => flashCard(id) });
+  }), 0);
+}
+
+function renderOverview() {
+  let h = '<span class="navl">Jump to</span>';
+  LANES.forEach((L, i) => {
+    const n = laneCards(L.id).length;
+    const nTxt = L.id === "archive" ? archCount().recent + "/" + n : n;
+    if (L.id === "archive") h += '<span class="ov-sep"></span>';
+    h += '<button class="ov ' + (L.kind === "gate" ? "gate" : L.kind === "ask" ? "ask" : "") + (n === 0 ? " zero" : "") + '" data-go="' + L.id + '" title="' + L.name + ": " + n + (L.id === "implement" ? ", " + laneCards("implement").filter(isBlocked).length + " blocked" : "") + (L.tag ? " (" + L.tag.toLowerCase() + ")" : "") + '"><span class="arr l">‹</span><span class="nm">' + (L.short || L.name) + '</span><span class="n">' + nTxt + '</span><span class="arr r">›</span></button>';
+  });
+  $("#overview").innerHTML = h;
+  markInView();
+}
+function markInView() {
+  const br = board.getBoundingClientRect();
+  board.querySelectorAll(".lane").forEach((l) => {
+    const r = l.getBoundingClientRect();
+    const vis = r.right > br.left + 20 && r.left < br.right - 20;
+    const b = $('.ov[data-go="' + l.dataset.lane + '"]');
+    if (b) { b.classList.toggle("inview", vis); b.classList.toggle("off-l", !vis && r.right <= br.left + 20); b.classList.toggle("off-r", !vis && r.left >= br.right - 20); }
+  });
+}
+function updateEdges() {
+  const over = board.scrollWidth > board.clientWidth + 2;
+  if (document.body.classList.contains("nav-on") !== over) document.body.classList.toggle("nav-on", over);
+  wrap.classList.toggle("more-l", board.scrollLeft > 4);
+  wrap.classList.toggle("more-r", board.scrollLeft + board.clientWidth < board.scrollWidth - 4);
+}
+board.addEventListener("scroll", () => { updateEdges(); markInView(); }, { passive: true });
+let wasNarrow = window.innerWidth < 1200;
+window.addEventListener("resize", () => { const n = window.innerWidth < 1200; if (n !== wasNarrow) { wasNarrow = n; render(); } updateEdges(); markInView(); });
+
+function scrollToLane(id, smooth) {
+  if (id === "archive" && !archiveOpen) { archiveOpen = true; render(); }
+  const l = board.querySelector('.lane[data-lane="' + id + '"]');
+  if (!l) return;
+  const left = l.offsetLeft - 12;
+  const visible = l.offsetLeft >= board.scrollLeft && l.offsetLeft + l.offsetWidth <= board.scrollLeft + board.clientWidth;
+  if (!visible) board.scrollTo({ left, behavior: smooth === false ? "auto" : "smooth" });
+}
+function flashCard(id, live) {
+  const el = board.querySelector('.card[data-id="' + id + '"]');
+  if (!el) return;
+  const laneEl = el.closest(".lane"), lane = laneEl.dataset.lane;
+  if (laneEl.classList.contains("collapsed")) { laneEl.classList.remove("is-live"); void laneEl.offsetWidth; laneEl.classList.add("is-live"); return; }
+  scrollToLane(lane);
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  el.classList.remove("is-live"); void el.offsetWidth; el.classList.add("is-live");
+}
+
+/* ---------- Toasts ---------- */
+function toast(html, opts) {
+  opts = opts || {};
+  const t = document.createElement("div");
+  t.className = "toast" + (opts.live ? " live-t" : "");
+  t.innerHTML = html;
+  $("#toasts").appendChild(t);
+  if (opts.action) t.querySelector("button").addEventListener("click", () => { opts.action(); t.remove(); });
+  if (!opts.sticky) setTimeout(() => t.remove(), opts.ms || 5000);
+  while ($("#toasts").children.length > 3) $("#toasts").firstChild.remove();
+  return t;
+}
+
+/* ---------- Moves ---------- */
+function move(id, lane, why) {
+  const x = byId(id); if (!x || x.lane === lane) return;
+  const from = x.lane;
+  x.lane = lane; x.revision++; x.updated = new Date().toISOString();
+  render();
+  if (why === "user") {
+    const el = board.querySelector('.card[data-id="' + id + '"]');
+    if (el) { el.classList.add("is-live"); }
+    const intoBlk = lane === "implement" && isBlocked(x);
+    toast('<span class="k">' + short(id) + "</span><span>" + LANE[from].name + " → " + LANE[lane].name + (intoBlk ? " (Blocked, waits on " + openDeps(x).map(short).join(", ") + ")" : "") + "</span><button>Undo</button>", {
+      action: () => { x.lane = from; x.revision++; x.updated = new Date().toISOString(); render(); flashCard(id); },
+    });
+  }
+}
+
+/* ---------- Drag ---------- */
+let drag = null;
+function startDrag(el, x, y) {
+  const r = el.getBoundingClientRect();
+  const g = el.cloneNode(true);
+  g.classList.add("ghost"); g.classList.remove("is-live", "is-dep", "demo-hover");
+  g.style.width = r.width + "px"; g.style.left = r.left + "px"; g.style.top = r.top + "px";
+  g.style.transform = "rotate(1.6deg) scale(1.02)";
+  document.body.appendChild(g);
+  el.classList.add("is-source");
+  document.body.classList.add("dragging");
+  const slot = document.createElement("div");
+  slot.className = "slot"; slot.style.height = r.height + "px";
+  drag = { el, id: el.dataset.id, ghost: g, slot, dx: x - r.left, dy: y - r.top, from: byId(el.dataset.id).lane, lane: null, x, y, raf: 0 };
+  clearDeps();
+  moveDrag(x, y);
+  drag.raf = requestAnimationFrame(autoScroll);
+}
+function moveDrag(x, y) {
+  if (!drag) return;
+  drag.x = x; drag.y = y;
+  drag.ghost.style.left = x - drag.dx + "px"; drag.ghost.style.top = y - drag.dy + "px";
+  const under = document.elementFromPoint(x, y);
+  const lane = under && under.closest(".lane");
+  const id = lane ? lane.dataset.lane : null;
+  board.querySelectorAll(".lane.is-target").forEach((l) => l !== lane && l.classList.remove("is-target"));
+  if (!lane || lane.dataset.lane !== "implement") board.querySelectorAll(".blk.receiving").forEach((b) => b.classList.remove("receiving"));
+  if (!lane || id === drag.from) { drag.slot.remove(); drag.lane = null; return; }
+  lane.classList.add("is-target");
+  drag.lane = id;
+  if (lane.classList.contains("collapsed")) { drag.slot.remove(); return; }
+  // Cards are listed by id inside a lane, so the slot shows where the card will land.
+  const dc = byId(drag.id);
+  const toBlk = id === "implement" && isBlocked(dc);
+  const body = id === "implement" ? lane.querySelector(toBlk ? ".blk-b" : ".lane-b.work") : lane.querySelector(".lane-b");
+  if (id === "implement") { const bk = lane.querySelector(".blk"); bk.classList.toggle("receiving", toBlk); }
+  const n = num(drag.id);
+  const after = [...body.querySelectorAll(".card")].filter((c) => num(c.dataset.id) > n)[0];
+  const empty = body.querySelector(".empty"); if (empty) empty.style.display = "none";
+  drag.slot.classList.toggle("to-blk", toBlk);
+  drag.slot.innerHTML = toBlk ? ICON.lock + "<span>Lands in Blocked: waits on " + openDeps(dc).map((d) => short(d) + " (" + LANE[byId(d).lane].name + ")").join(", ") + "</span>" : "Move to " + LANE[id].name;
+  if (after) body.insertBefore(drag.slot, after); else body.appendChild(drag.slot);
+  if (toBlk) { const sr = drag.slot.getBoundingClientRect(), br = body.getBoundingClientRect(); if (sr.bottom > br.bottom) body.scrollTop += sr.bottom - br.bottom + 6; if (sr.top < br.top) body.scrollTop -= br.top - sr.top + 6; }
+  board.querySelectorAll(".lane").forEach((l) => { if (l !== lane) { const e = l.querySelector(".empty"); if (e) e.style.display = ""; } });
+}
+function autoScroll() {
+  if (!drag) return;
+  const r = board.getBoundingClientRect(), edge = 70;
+  if (drag.x < r.left + edge) board.scrollLeft -= Math.ceil((r.left + edge - drag.x) / 6);
+  else if (drag.x > r.right - edge) board.scrollLeft += Math.ceil((drag.x - (r.right - edge)) / 6);
+  const lb = document.elementFromPoint(drag.x, drag.y);
+  const body = lb && lb.closest(".lane-b");
+  if (body) { const br = body.getBoundingClientRect(); if (drag.y > br.bottom - 40) body.scrollTop += 6; else if (drag.y < br.top + 30) body.scrollTop -= 6; }
+  drag.raf = requestAnimationFrame(autoScroll);
+  moveDrag(drag.x, drag.y);
+}
+function endDrag(cancel) {
+  if (!drag) return;
+  cancelAnimationFrame(drag.raf);
+  const d = drag; drag = null;
+  d.ghost.remove();
+  document.body.classList.remove("dragging");
+  board.querySelectorAll(".lane.is-target").forEach((l) => l.classList.remove("is-target"));
+  board.querySelectorAll(".blk.receiving").forEach((b) => b.classList.remove("receiving"));
+  if (!cancel && d.lane && needsConfirm(d.from)) { requestMove(d.id, d.lane, d.slot.isConnected ? d.slot : d.el.ownerDocument.querySelector('.lane[data-lane="' + d.lane + '"]'), d.slot); return; }
+  d.slot.remove(); d.el.classList.remove("is-source");
+  if (!cancel && d.lane) move(d.id, d.lane, "user"); else render();
+}
+
+/* ---------- Gates: leaving Approve or Verify asks first ---------- */
+const needsConfirm = (from) => from === "approve" || from === "verify";
+function gateMeaning(x, to) {
+  const from = x.lane, blk = to === "implement" && isBlocked(x);
+  const wait = blk ? " It waits in Blocked until " + openDeps(x).map(short).join(" and ") + " reach Archive." : "";
+  if (from === "approve") {
+    if (to === "implement") return ["Approve", "Approving starts the build: an agent picks the card up in Implement." + wait];
+    if (to === "propose") return ["Send back", "Back to Propose: an agent revises the proposal."];
+    if (to === "inbox") return ["Send back", "Back to Inbox, to be triaged again."];
+    if (to === "archive") return ["Drop", "Archived without being built. Nothing is deleted."];
+    return ["Move", "Leaves Approve without approving it; no build starts."];
+  }
+  if (to === "archive") return ["Accept", "Accepting marks the work as done and moves it to Archive."];
+  if (to === "implement") return ["Reject", "Back to Implement: an agent builds it again." + wait];
+  return ["Move", "Leaves Verify without accepting the work."];
+}
+let pending = null;
+function requestMove(id, lane, anchorEl, slot) {
+  const x = byId(id); if (!x || x.lane === lane) return;
+  if (conn !== "live") { const el = board.querySelector('.card[data-id="' + id + '"]'); if (el) offlineNudge(el); return; }
+  if (!needsConfirm(x.lane)) { move(id, lane, "user"); return; }
+  const [verb, text] = gateMeaning(x, lane);
+  if (slot && slot.isConnected) { slot.classList.add("pending"); slot.innerHTML = "<span>Waiting for your confirmation</span>"; }
+  const src = board.querySelector('.card[data-id="' + id + '"]'); if (src) src.classList.add("is-source");
+  const w = document.createElement("div");
+  w.className = "confirm-wrap";
+  w.innerHTML = '<div class="confirm" role="dialog" aria-modal="true" aria-label="' + verb + " " + id + '">' +
+    '<div class="cf-route"><span class="cf-lane ' + laneKindCls(x.lane) + '">' + LANE[x.lane].name + '</span><svg class="i" viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4"/></svg><span class="cf-lane ' + laneKindCls(lane) + '">' + LANE[lane].name + "</span></div>" +
+    '<div class="cf-title"><span class="mono">' + short(id) + "</span> " + esc(x.title) + "</div>" +
+    '<p class="cf-text">' + text + "</p>" +
+    '<div class="cf-acts"><button class="btn primary" data-cf="ok">' + verb + ' <span class="kbd">⏎</span></button><button class="btn" data-cf="cancel">Cancel <span class="kbd">esc</span></button></div></div>';
+  document.body.appendChild(w);
+  const box = w.querySelector(".confirm");
+  const ar = (anchorEl && anchorEl.isConnected ? anchorEl : src || board).getBoundingClientRect();
+  const bw = 300, bh = box.offsetHeight;
+  let left = ar.right + 12; if (left + bw > window.innerWidth - 12) left = ar.left - bw - 12; if (left < 12) left = Math.max(12, Math.min(window.innerWidth - bw - 12, ar.left));
+  let top = Math.max(60, Math.min(window.innerHeight - bh - 12, ar.top - 8));
+  box.style.left = left + "px"; box.style.top = top + "px";
+  pending = { id, lane, slot, w };
+  w.addEventListener("click", (e) => { const b = e.target.closest("[data-cf]"); if (b) settle(b.dataset.cf === "ok"); else if (!e.target.closest(".confirm")) settle(false); });
+  setTimeout(() => { const b = w.querySelector('[data-cf="ok"]'); if (b) b.focus(); }, 0);
+}
+function settle(ok) {
+  if (!pending) return;
+  const p = pending; pending = null;
+  p.w.remove(); if (p.slot) p.slot.remove();
+  if (ok) move(p.id, p.lane, "user"); else render();
+}
+
+/* ---------- Offline: moving and adding are paused ---------- */
+function offlineNudge(el) {
+  el.classList.remove("nope"); void el.offsetWidth; el.classList.add("nope");
+  let tip = el.querySelector(".nope-tip");
+  if (!tip) { tip = document.createElement("span"); tip.className = "nope-tip"; tip.innerHTML = ICON.lock + "Offline: moving is paused"; el.appendChild(tip); }
+  clearTimeout(el._nt); el._nt = setTimeout(() => { el.classList.remove("nope"); tip.remove(); }, params.get("demo") === "offline" ? 600000 : 2600);
+  const b = $("#banner"); b.classList.remove("flash"); void b.offsetWidth; b.classList.add("flash");
+}
+function offlineAdd() { toast("<span>Offline: adding cards is paused until the connection is back.</span>"); const b = $("#banner"); b.classList.remove("flash"); void b.offsetWidth; b.classList.add("flash"); }
+let press = null;
+board.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  if (e.target.closest("[data-nodrag], .composer, button, a, .bk")) return;
+  const el = e.target.closest(".card"); if (!el) return;
+  press = { el, x: e.clientX, y: e.clientY, id: e.pointerId };
+});
+window.addEventListener("pointermove", (e) => {
+  if (drag) { moveDrag(e.clientX, e.clientY); return; }
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) {
+    if (conn !== "live") { offlineNudge(press.el); press = null; return; }
+    startDrag(press.el, press.x, press.y); press = null; moveDrag(e.clientX, e.clientY);
+  }
+});
+window.addEventListener("pointerup", (e) => {
+  if (drag) { endDrag(false); return; }
+  if (press) {
+    const el = press.el; press = null;
+    if (!(e.target.closest && e.target.closest(".dep"))) openDrawer(el.dataset.id);
+  }
+});
+window.addEventListener("keydown", (e) => {
+  if (pending) { if (e.key === "Enter") { e.preventDefault(); settle(true); } else if (e.key === "Escape") { e.preventDefault(); settle(false); } return; }
+  // keyboard move: Shift + left/right arrow on a focused card
+  const fc = document.activeElement && document.activeElement.closest && document.activeElement.closest(".card");
+  if (fc && e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+    e.preventDefault();
+    const x = byId(fc.dataset.id), i = LANES.findIndex((L) => L.id === x.lane) + (e.key === "ArrowRight" ? 1 : -1);
+    if (i >= 0 && i < LANES.length) {
+      const to = LANES[i].id;
+      if (needsConfirm(x.lane)) requestMove(x.id, to, fc); else { requestMove(x.id, to); const el = board.querySelector('.card[data-id="' + x.id + '"]'); if (el) el.focus(); }
+    }
+    return;
+  }
+  if (e.key === "Escape") { if (drag) endDrag(true); else if (composer) closeComposer(); else closeDrawer(); closeMenu(); }
+  if ((e.key === "n" || e.key === "N") && !e.metaKey && !e.ctrlKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); openComposer("inbox"); }
+});
+
+/* dependency hover */
+function clearDeps() { board.querySelectorAll(".card.is-dep").forEach((c) => c.classList.remove("is-dep")); }
+function showDeps(id) {
+  clearDeps();
+  const x = byId(id); if (!x) return;
+  (x.depends_on || []).forEach((d) => {
+    const el = board.querySelector('.card[data-id="' + d + '"]');
+    if (el) { el.dataset.needed = short(id); el.classList.add("is-dep"); }
+  });
+}
+board.addEventListener("mouseover", (e) => { if (drag) return; const c = e.target.closest(".card"); if (c) showDeps(c.dataset.id); });
+board.addEventListener("mouseleave", clearDeps);
+board.addEventListener("click", (e) => {
+  const dep = e.target.closest(".dep"); if (dep) { e.stopPropagation(); const d = dep.dataset.dep; if (byId(d).lane === "archive") { archiveOpen = true; if (isOld(byId(d))) showOldArchive = true; render(); } flashCard(d); return; }
+  const add = e.target.closest("[data-add]"); if (add) { openComposer(add.dataset.add); return; }
+  if (e.target.closest("[data-blk]")) { blkCollapsed = !blkCollapsed; render(); return; }
+  if (e.target.closest("[data-collapse]")) { archiveOpen = false; render(); return; }
+  if (e.target.closest("[data-old]")) { showOldArchive = !showOldArchive; render(); return; }
+  const rl = e.target.closest(".lane.collapsed");
+  if (rl) { const id = rl.dataset.lane; if (id === "archive") archiveOpen = true; else openLanes.add(id); render(); scrollToLane(id); }
+});
+
+/* ---------- Drawer (later) ---------- */
+let openId = null;
+function openDrawer(id) {
+  const x = byId(id); if (!x) return;
+  openId = id;
+  $("#drId").textContent = x.id;
+  $("#drTitle").textContent = x.title;
+  const v = (val, mono) => (val == null || val === "" || (Array.isArray(val) && !val.length) ? '<dd class="empty-v">empty</dd>' : "<dd>" + val + "</dd>");
+  const sk = srcKind(x.source);
+  const rows = [
+    ["lane", esc(LANE[x.lane].name)], ["type", x.type && esc(x.type)], ["goal", x.goal && esc(x.goal)],
+    ["impact", x.impact], ["urgency", x.urgency],
+    ["source", x.source && '<a href="' + esc(x.source) + '" target="_blank" rel="noopener">' + sk.label + "</a>"],
+    ["repo", x.repo && esc(x.repo)], ["change", x.change && esc(x.change)],
+    ["depends_on", x.depends_on.length ? x.depends_on.map((d) => { const y = byId(d); return d + " (" + (y ? LANE[y.lane].name : "missing") + ")"; }).join(", ") : null],
+    ["blocked", x.depends_on.length ? (x.lane === "implement" ? (isBlocked(x) ? "yes, waits on " + openDeps(x).join(", ") : "no, all dependencies in Archive") : (isBlocked(x) ? "would be, if moved to Implement" : "no")) : null],
+    ["ai_budget_usd", x.ai_budget_usd != null ? "$" + x.ai_budget_usd : null], ["external_ref", x.external_ref && esc(x.external_ref)],
+    ["revision", x.revision], ["created", x.created.replace(/\.\d+Z$/, "Z")], ["updated", x.updated.replace(/\.\d+Z$/, "Z")],
+  ];
+  $("#drFields").innerHTML = rows.map((r) => "<dt>" + r[0] + "</dt>" + v(r[1])).join("");
+  $("#drawer").classList.add("open");
+  board.querySelectorAll(".card.is-open").forEach((c) => c.classList.remove("is-open"));
+  const el = board.querySelector('.card[data-id="' + id + '"]'); if (el) el.classList.add("is-open");
+}
+function closeDrawer() { openId = null; $("#drawer").classList.remove("open"); board.querySelectorAll(".card.is-open").forEach((c) => c.classList.remove("is-open")); }
+$("#drClose").addEventListener("click", closeDrawer);
+
+/* ---------- Composer ---------- */
+const cEl = document.createElement("div");
+cEl.className = "composer";
+cEl.innerHTML =
+  '<textarea rows="2" placeholder="Card title (Enter adds, Esc closes)" aria-label="Card title"></textarea>' +
+  '<div class="cq">' +
+  '<select data-s="type" aria-label="Type"><option value="">type</option><option value="change">change</option><option value="note">note</option><option value="duty">duty:…</option></select>' +
+  '<select data-s="goal" aria-label="Goal"><option value="">goal</option><option>g1</option><option>g2</option><option>g3</option><option>g4</option><option value="sideways">sideways</option></select>' +
+  "</div>" +
+  '<div class="cq">' +
+  '<select data-s="impact" aria-label="Impact"><option value="">impact</option><option value="1">impact 1</option><option value="2">impact 2</option><option value="3">impact 3</option></select>' +
+  '<select data-s="urgency" aria-label="Urgency"><option value="">urgency</option><option value="1">urgency 1</option><option value="2">urgency 2</option><option value="3">urgency 3</option></select>' +
+  "</div>" +
+  '<button class="more-toggle" type="button">+ repo, source, depends on</button>' +
+  '<div class="cf more" style="display:none"><span>repo</span><input data-i="repo" placeholder="owner/name"><span>source</span><input data-i="source" placeholder="https://…"><span>needs</span><input data-i="depends_on" placeholder="0021, 0014"></div>' +
+  '<div class="c-actions"><button class="btn primary" data-act="add">Add card</button><button class="btn" data-act="cancel">Cancel</button></div>';
+const cVals = {};
+cEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+cEl.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const o = e.target.closest(".opt");
+  if (o) { const f = o.parentElement.dataset.f; const on = o.getAttribute("aria-pressed") === "true"; o.parentElement.querySelectorAll(".opt").forEach((b) => b.setAttribute("aria-pressed", "false")); if (!on) o.setAttribute("aria-pressed", "true"); cVals[f] = on ? null : o.dataset.v; return; }
+  if (e.target.closest(".more-toggle")) { const m = $(".more", cEl); m.style.display = m.style.display === "none" ? "grid" : "none"; return; }
+  const a = e.target.closest("[data-act]"); if (!a) return;
+  if (a.dataset.act === "add") submitComposer(); else closeComposer();
+});
+cEl.addEventListener("change", (e) => { const sl = e.target.closest("select"); if (sl) cVals[sl.dataset.s] = sl.value || null; });
+cEl.querySelector("textarea").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitComposer(); } });
+function mountComposer() {
+  const l = board.querySelector('.lane[data-lane="' + composer.lane + '"] .lane-b');
+  const em = l.querySelector(".empty"); if (em) em.remove();
+  l.prepend(cEl);
+}
+function openComposer(lane) {
+  if (conn !== "live") { offlineAdd(); return; }
+  composer = { lane };
+  render();
+  scrollToLane(lane);
+  cEl.parentElement.scrollTop = 0;
+  setTimeout(() => cEl.querySelector("textarea").focus(), 30);
+}
+function closeComposer() { composer = null; cEl.remove(); render(); }
+function submitComposer() {
+  const ta = cEl.querySelector("textarea");
+  const title = ta.value.trim();
+  if (!title) { ta.focus(); ta.placeholder = "A title is required"; return; }
+  if (conn !== "live") { offlineAdd(); return; }
+  const n = nextId();
+  const deps = ($('[data-i="depends_on"]', cEl).value || "").split(/[\s,]+/).filter(Boolean).map((d) => "task-" + d.replace(/^task-/, "").padStart(4, "0")).filter((d) => byId(d));
+  const t = cVals.type === "duty" ? "duty:new" : cVals.type || null;
+  const x = c(n, title, composer.lane, {
+    type: t, goal: cVals.goal || null, impact: cVals.impact ? +cVals.impact : null, urgency: cVals.urgency ? +cVals.urgency : null,
+    repo: $('[data-i="repo"]', cEl).value.trim() || null, source: $('[data-i="source"]', cEl).value.trim() || null, depends_on: deps,
+    age: 0, upd: 0,
+  });
+  cards.push(x);
+  ta.value = ""; ta.placeholder = "Another card title, or esc";
+  cEl.querySelectorAll(".opt").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  cEl.querySelectorAll("input, select").forEach((i) => (i.value = ""));
+  for (const k in cVals) delete cVals[k];
+  fresh.set(x.id, Date.now() + 120000);
+  render();
+  const el = board.querySelector('.card[data-id="' + x.id + '"]'); if (el) el.classList.add("is-live");
+  ta.focus();
+}
+$("#newBtn").addEventListener("click", () => openComposer("inbox"));
+
+/* ---------- Live simulation ---------- */
+let simI = 0;
+const SIM = [
+  () => evMove("task-0020", "verify", "Build finished"),
+  () => evNew("Disk usage at 85% on the build host", { type: "change", goal: "g4", impact: 2, urgency: 3, repo: "studio/infra", source: INC + "124" }),
+  () => evUpdate("task-0030", { urgency: 3 }, "urgency 2 → 3"),
+  () => evMove("task-0016", "needs-input", "Agent asked a question"),
+  () => evNew("Docs: explain the lane rules", { type: "note", goal: "g3" }),
+  () => evMove("task-0018", "verify", "Duty run finished"),
+  () => evUpdate("task-0017", { ai_budget_usd: 3 }, "budget set to $3"),
+];
+function stamp(x) { x.revision++; x.updated = new Date().toISOString(); fresh.set(x.id, Date.now() + 120000); freshLabel.delete(x.id); lastEventAt = Date.now(); }
+function after(id, text) {
+  render(); flashCard(id, true);
+  const x = byId(id);
+  const ov = $('.ov[data-go="' + x.lane + '"]'); if (ov) { ov.classList.remove("ping"); void ov.offsetWidth; ov.classList.add("ping"); }
+  toast('<span class="k">LIVE ' + short(id) + "</span><span>" + text + '</span><button>Show</button>', { live: true, action: () => flashCard(id) });
+}
+function evMove(id, lane, why) { const x = byId(id); if (!x || x.lane === lane) return false; const from = x.lane; x.lane = lane; stamp(x); after(id, LANE[from].name + " → " + LANE[lane].name); return true; }
+function evNew(title, o) { const n = nextId(); const x = c(n, title, "inbox", Object.assign({ age: 0, upd: 0 }, o)); cards.push(x); stamp(x); x.revision = 1; after(x.id, "New card in Inbox"); return true; }
+function evUpdate(id, patch, text) { const x = byId(id); if (!x) return false; Object.assign(x, patch); stamp(x); after(id, text); return true; }
+function simulate() {
+  if (conn !== "live") { toast("<span>Not connected: the change is held until the connection is back.</span>"); return; }
+  for (let k = 0; k < SIM.length; k++) { const ok = SIM[simI++ % SIM.length](); if (ok !== false) return; }
+  evNew("Follow-up from a review comment", { type: "change", goal: "g1", impact: 1, urgency: 2 });
+}
+$("#simLive").addEventListener("click", simulate);
+const BLOCKERS = ["task-0013", "task-0011", "task-0021"];
+function simBlocker() {
+  if (conn !== "live") { toast("<span>Not connected: the change is held until the connection is back.</span>"); return false; }
+  const id = BLOCKERS.find((b) => byId(b) && byId(b).lane !== "archive");
+  if (!id) { toast("<span>All sample blockers are in Archive. Use Reset data to start over.</span>"); return false; }
+  return evMove(id, "archive");
+}
+$("#simBlk").addEventListener("click", simBlocker);
+let autoT = 0;
+$("#simAuto").addEventListener("change", (e) => { clearInterval(autoT); if (e.target.checked) autoT = setInterval(simulate, 6000); });
+$("#simReset").addEventListener("click", () => { showOldArchive = false; boards = seedBoards(); if (!boards[cur]) cur = "factory"; tabs = tabs.filter((t) => boards[t]); if (!tabs.includes(cur)) tabs.unshift(cur); cards = boards[cur].cards; renderBoards(); fresh.clear(); freshLabel.clear(); prevBlocked = null; archiveOpen = false; render(); });
+$("#protoMin").addEventListener("click", () => { protoMin = !protoMin; applyProto(); });
+function applyProto() { $("#proto").classList.toggle("min", protoMin); $("#protoMin").textContent = protoMin ? "show" : "hide"; }
+
+/* connection */
+function setConn(s) {
+  conn = s;
+  const l = $("#live");
+  l.className = "live " + (s === "live" ? "" : s);
+  $(".st", l).textContent = s === "live" ? "Live" : s === "reconnecting" ? "Reconnecting…" : "Offline";
+  $("#banner").classList.toggle("show", s !== "live");
+  $("#banner b").textContent = s === "offline" ? "Offline." : "Reconnecting…";
+  document.body.classList.toggle("offline", s !== "live");
+  $("#newBtn").setAttribute("aria-disabled", String(s !== "live"));
+  tickAge();
+}
+function tickAge() {
+  const s = Math.round((Date.now() - lastEventAt) / 1000);
+  $("#liveAge").textContent = conn === "live" ? (s < 60 ? s + "s" : Math.round(s / 60) + "m") : "";
+  $("#live").title = conn === "live" ? "Connected. Last change arrived " + (s < 60 ? s + " s" : Math.round(s / 60) + " min") + " ago." : conn === "reconnecting" ? "Connection lost, trying again." : "Not connected.";
+}
+setInterval(tickAge, 1000);
+$("#simDrop").addEventListener("click", () => { setConn("reconnecting"); setTimeout(() => { setConn("live"); toast("<span>Reconnected. Board refreshed.</span>"); }, 3000); });
+$("#simOff").addEventListener("click", () => setConn(conn === "offline" ? "live" : "offline"));
+$("#retryBtn").addEventListener("click", () => { setConn("reconnecting"); setTimeout(() => setConn("live"), 1500); });
+
+/* ---------- Toolbar ---------- */
+$("#overview").addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) scrollToLane(b.dataset.go); });
+/* ---------- Boards: up to three tabs, the rest under More ---------- */
+const waitingOn = (b) => b.cards.filter((x) => ["approve", "verify", "needs-input"].includes(x.lane)).length;
+function renderBoards() {
+  $("#btabs").innerHTML = tabs.map((k) => { const w = waitingOn(boards[k]);
+    return '<button class="btab' + (k === cur ? " cur" : "") + '" data-board="' + k + '" title="' + esc(boards[k].name) + (k !== cur && w ? ": " + w + " waiting on you" : "") + '"' + (k === cur ? ' aria-current="page"' : "") + ">" + k + (k !== cur && w ? '<span class="onyou">' + w + "</span>" : "") + "</button>"; }).join("");
+  const all = Object.keys(boards);
+  let m = '<div class="mh"><span>All boards</span><span>' + all.length + "</span></div>";
+  m += all.map((k) => { const b = boards[k], w = waitingOn(b);
+    return '<button class="item' + (k === cur ? " cur" : "") + '" data-board="' + k + '"><span class="tick">' + (k === cur ? '<svg class="i" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>' : "") + '</span><span class="k">' + k + '</span><span class="nm">' + esc(b.name) + '</span><span class="n">' + b.cards.length + "</span>" + (w ? '<span class="onyou" title="waiting on you">' + w + "</span>" : "<span></span>") + "</button>"; }).join("");
+  m += '<div class="sep"></div><button class="newb" data-newb>' + ICON.plus + "New board</button>" +
+    '<div class="nb-form" id="nbForm"><input data-nb="key" placeholder="key, for example garden" maxlength="20" autocomplete="off"><input data-nb="name" placeholder="Name (optional)" maxlength="60"><div class="row"><button class="btn primary" data-nbok>Create</button><button class="btn" data-nbcancel>Cancel</button></div><div class="msg">2 to 20 lowercase letters or digits, no hyphen.</div></div>';
+  $("#boardMenu").innerHTML = m;
+}
+function switchBoard(k) {
+  if (!boards[k] || k === cur) return;
+  const left = cur;
+  if (composer) { composer = null; cEl.remove(); }
+  closeDrawer(); fresh.clear(); freshLabel.clear(); prevBlocked = null; archiveOpen = false; showOldArchive = false; openLanes.clear();
+  if (!tabs.includes(k)) {
+    if (tabs.length < 3) tabs.push(k);
+    else { const victims = tabs.filter((t) => t !== left); const lru = victims.sort((a, b) => (lastUsed[a] || 0) - (lastUsed[b] || 0))[0]; tabs[tabs.indexOf(lru)] = k; }
+  }
+  cur = k; lastUsed[k] = Date.now(); cards = boards[k].cards;
+  board.scrollLeft = 0;
+  render(); renderBoards();
+}
+function closeMenu() { $("#boardMenu").classList.remove("open"); $("#moreBtn").setAttribute("aria-expanded", "false"); }
+$("#moreBtn").addEventListener("click", (e) => { e.stopPropagation(); const o = !$("#boardMenu").classList.contains("open"); renderBoards(); $("#boardMenu").classList.toggle("open", o); $("#moreBtn").setAttribute("aria-expanded", String(o)); });
+$("#btabs").addEventListener("click", (e) => { const b = e.target.closest("[data-board]"); if (b) switchBoard(b.dataset.board); });
+$("#boardMenu").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const it = e.target.closest(".item[data-board]"); if (it) { closeMenu(); switchBoard(it.dataset.board); return; }
+  if (e.target.closest("[data-newb]")) { $("#nbForm").classList.add("open"); $('[data-nb="key"]').focus(); return; }
+  if (e.target.closest("[data-nbcancel]")) { $("#nbForm").classList.remove("open"); return; }
+  if (e.target.closest("[data-nbok]")) createBoard();
+});
+$("#boardMenu").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("[data-nb]")) { e.preventDefault(); createBoard(); } });
+function createBoard() {
+  const key = $('[data-nb="key"]').value.trim(), name = $('[data-nb="name"]').value.trim();
+  const msg = $("#nbForm .msg");
+  const bad = !/^[a-z0-9]{2,20}$/.test(key) ? "Use 2 to 20 lowercase letters or digits, no hyphen." : boards[key] ? "A board called " + key + " already exists." : "";
+  if (bad) { msg.textContent = bad; msg.classList.add("err"); return; }
+  boards[key] = { name: name || key, cards: [] };
+  closeMenu(); switchBoard(key);
+  toast("<span>Board <b>" + key + "</b> created. It is empty; add its first card with N.</span>");
+}
+document.addEventListener("click", closeMenu);
+function setDensity(d) {
+  document.body.classList.toggle("comfortable", d === "comfortable");
+  document.querySelectorAll("[data-density]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.density === d)));
+  try { localStorage.setItem("kaban.density", d); } catch (e) {}
+  updateEdges(); markInView();
+}
+function setTheme(t) {
+  if (t === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
+  document.querySelectorAll("[data-theme-btn]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeBtn === t)));
+  try { localStorage.setItem("kaban.theme", t); } catch (e) {}
+}
+document.querySelectorAll("[data-density]").forEach((b) => b.addEventListener("click", () => setDensity(b.dataset.density)));
+document.querySelectorAll("[data-theme-btn]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeBtn)));
+
+/* ---------- Boot ---------- */
+let d0 = "compact", t0 = "auto";
+try { d0 = localStorage.getItem("kaban.density") || d0; t0 = localStorage.getItem("kaban.theme") || t0; } catch (e) {}
+if (params.get("density")) d0 = params.get("density");
+if (params.get("theme")) t0 = params.get("theme");
+setTheme(t0); setDensity(d0); applyProto();
+if (params.get("archive") === "open") archiveOpen = true;
+render(); renderBoards(); setConn("live");
+
+/* Demo states for screenshots: ?demo=tour | drag | offline */
+const demo = params.get("demo");
+if (demo === "tour") {
+  fresh.set("task-0012", Date.now() + 120000);
+  byId("task-0012").updated = new Date().toISOString();
+  render();
+  openComposer("inbox");
+  cEl.querySelector("textarea").value = "Export job times out on large ledgers";
+  cEl.querySelector('[data-s="goal"]').value = "g2"; cVals.goal = "g2";
+  cEl.querySelector('[data-s="impact"]').value = "2"; cVals.impact = "2";
+  cEl.querySelector("textarea").blur();
+  showDeps("task-0022");
+  toast('<span class="k">LIVE 0012</span><span>urgency 2 → 3</span><button>Show</button>', { live: true, sticky: true });
+}
+if (demo === "drag") {
+  const el = board.querySelector('.card[data-id="task-0019"]');
+  const r = el.getBoundingClientRect();
+  startDrag(el, r.left + 40, r.top + 16);
+  const tl = board.querySelector('.lane[data-lane="implement"] .lane-b').getBoundingClientRect();
+  moveDrag(tl.left + 70, tl.top + 120);
+  moveDrag(tl.left + 60, tl.top + 190);
+  cancelAnimationFrame(drag.raf);
+  drag.ghost.style.transition = "none";
+}
+if (demo === "offline") { setConn("offline"); offlineNudge(board.querySelector('.card[data-id="task-0019"]')); }
+if (demo === "confirm") {
+  const el = board.querySelector('.card[data-id="task-0021"]');
+  const r = el.getBoundingClientRect();
+  startDrag(el, r.left + 40, r.top + 16);
+  const tl = board.querySelector('.lane[data-lane="implement"] .lane-b').getBoundingClientRect();
+  moveDrag(tl.left + 60, tl.top + 120);
+  endDrag(false);
+}
+if (demo === "more") { $("#moreBtn").click(); }
+if (demo === "nav") { const l = board.querySelector('.lane[data-lane="implement"]'); board.scrollLeft = l.offsetLeft - 220; updateEdges(); markInView(); }
+if (demo === "empty") { switchBoard("sandbox"); }
+if (demo === "archive") { archiveOpen = true; render(); board.scrollLeft = board.scrollWidth; updateEdges(); markInView(); }
+if (demo === "detail") openDrawer("task-0035");
+if (demo === "unblock") { simBlocker(); }
+})();
+</script>
+</body>
+</html>
