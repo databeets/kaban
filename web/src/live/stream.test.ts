@@ -389,6 +389,7 @@ describe("a silent stream counts as lost", () => {
     const { stream, sources } = setup();
     stream.start();
     sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
     vi.advanceTimersByTime(15_000);
     expect(sources[0]?.closed).toBe(true);
     expect(sources).toHaveLength(1);
@@ -420,14 +421,43 @@ describe("a silent stream counts as lost", () => {
     expect(sources[0]?.closed).toBe(false);
   });
 
-  test("a stream that opens and then says nothing counts from its open", () => {
+  test("a stream that pings once at its open and then says nothing counts from that ping", () => {
     const { stream, sources, states } = setup();
     stream.start();
     vi.advanceTimersByTime(30_000);
     sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
     vi.advanceTimersByTime(10_000);
     expect(states.at(-1)?.state).toBe("live");
     vi.advanceTimersByTime(10_000);
+    expect(states.at(-1)?.state).toBe("lost");
+  });
+
+  test("a source that opens and never pings stays live through a minute of silence", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    vi.advanceTimersByTime(60_000);
+    expect(states.at(-1)?.state).toBe("live");
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+  });
+
+  test("after a reconnect the rule is unarmed until that connection's first ping", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
+    vi.advanceTimersByTime(20_000);
+    expect(states.at(-1)?.state).toBe("lost");
+    vi.advanceTimersByTime(1_000);
+    expect(sources).toHaveLength(2);
+    sources[1]?.open();
+    vi.advanceTimersByTime(60_000);
+    expect(states.at(-1)?.state).toBe("live");
+    expect(sources).toHaveLength(2);
+    sources[1]?.send(PING, "stream.ping");
+    vi.advanceTimersByTime(20_000);
     expect(states.at(-1)?.state).toBe("lost");
   });
 

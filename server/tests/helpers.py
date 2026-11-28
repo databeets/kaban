@@ -4,14 +4,14 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from kaban.api import create_app
+from kaban.api import PING_SECONDS, create_app
 from kaban.board_service import BoardService
 from kaban.events import EventHub, EventIdGenerator
 from kaban.markdown_store import MarkdownStore
 
 
 def build_app_and_hub(
-    data_dir: Path, ping_seconds: float = 15.0, web_dir: Path | None = None
+    data_dir: Path, ping_seconds: float = PING_SECONDS, web_dir: Path | None = None
 ) -> tuple[FastAPI, EventHub]:
     hub = EventHub()
     service = BoardService(MarkdownStore(data_dir), hub, EventIdGenerator())
@@ -19,7 +19,7 @@ def build_app_and_hub(
 
 
 def build_app(
-    data_dir: Path, ping_seconds: float = 15.0, web_dir: Path | None = None
+    data_dir: Path, ping_seconds: float = PING_SECONDS, web_dir: Path | None = None
 ) -> FastAPI:
     return build_app_and_hub(data_dir, ping_seconds, web_dir)[0]
 

@@ -1,3 +1,4 @@
+import inspect
 import json
 import re
 import threading
@@ -7,7 +8,8 @@ from pathlib import Path
 
 import httpx
 
-from kaban.api import _ping_message
+from kaban.api import PING_SECONDS, _ping_message, create_app
+from tests.helpers import build_app_and_hub
 from tests.test_stream import OWNER, read_any_message, running_server
 
 INTERVAL = 0.3
@@ -171,3 +173,11 @@ def test_a_client_that_leaves_between_pings_ends_the_loop(tmp_path: Path) -> Non
         while server.hub.subscriber_count and time.monotonic() < deadline:
             time.sleep(0.02)
         assert server.hub.subscriber_count == 0
+
+
+def test_the_default_ping_period_is_five_seconds() -> None:
+    assert PING_SECONDS == 5.0
+    assert inspect.signature(create_app).parameters["ping_seconds"].default == 5.0
+    assert (
+        inspect.signature(build_app_and_hub).parameters["ping_seconds"].default == 5.0
+    )

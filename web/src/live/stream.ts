@@ -119,6 +119,8 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
   let connection: ConnectionInfo = { state: "connecting", lostAt: null };
   // When the last message of any kind arrived on the current stream (or when it was opened).
   let lastMessageAt = 0;
+  // Silence counts only on a connection that has pinged: an older server sends no pings.
+  let pinged = false;
   // Every listener added to a source must call this first: any message shows the stream is alive.
   const noteMessage = () => {
     lastMessageAt = deps.now();
@@ -159,6 +161,7 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
     timer = undefined;
     closeSource();
     noteMessage();
+    pinged = false;
     const current = deps.createSource(STREAM_URL);
     source = current;
     current.onopen = () => {
@@ -179,6 +182,7 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
     // A ping says nothing the page needs to read: that it arrived is the whole message.
     current.addEventListener("stream.ping", () => {
       if (source !== current) return;
+      pinged = true;
       noteMessage();
     });
     current.onerror = () => {
@@ -239,6 +243,7 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
         // A hidden page does not judge: becoming visible opens a fresh stream.
         if (
           visibleNow &&
+          pinged &&
           connection.state === "live" &&
           current - lastMessageAt >= SILENCE_LIMIT_MS
         ) {

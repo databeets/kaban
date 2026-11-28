@@ -28,7 +28,7 @@ class Running:
 
 @contextmanager
 def running_server(
-    data_dir: Path, ping_seconds: float = 15.0, web_dir: Path | None = None
+    data_dir: Path, ping_seconds: float = 5.0, web_dir: Path | None = None
 ) -> Iterator[Running]:
     """Run the app under uvicorn in a thread."""
     app, hub = build_app_and_hub(data_dir, ping_seconds, web_dir)

@@ -8,6 +8,7 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 - [x] 1.2 Replace the idle keep-alive in `EventStream._next_chunk` with a fixed 5-second ping schedule from the headers (deadline checked before taking from the queue, advanced by whole steps), and rename `keepalive_seconds` to `ping_seconds` with `PING_SECONDS = 5.0`; verify real-socket tests in `test_stream.py`, with `ping_seconds` shortened, for: the first ping after one interval and never before `: connected`; pings at the interval on an idle stream; pings while events are sent faster than the interval; pings on a `?board=` stream; no `: keep-alive` line
 - [x] 1.3 Verify with real-socket tests that pings leave events alone: events keep their ids and order between pings, exactly the card events carry an `id:` line, a subscriber that stops reading is still dropped and closed within the cap's bound, and a client that disconnects ends the loop
 - [x] 1.4 Run the server quality gate from `server/`; verify all four commands exit 0
+- [x] 1.5 Pin the production period: a test that the default ping period is 5 seconds, and the server test helpers default to it
 
 ## 2. Command-line client: confirm the ping is skipped
 
@@ -19,6 +20,7 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 - [x] 3.2 Add the `stream.ping` listener, `noteMessage()` called by every listener and by `onopen`, and the silence check (`SILENCE_LIMIT_MS = 15_000`) on the existing 5-second interval after the sleep check, only while visible and `live`; verify `stream.test.ts` cases with a fake source and clock: pings every 5 s keep it live for 60 s; 15 s without a message after a ping makes it lost between 15 and 20 s and closes the source; a `card.moved` message counts as activity; a malformed ping counts as activity; a silent hidden page stays live and opens nothing; becoming visible reopens; a clock jump after sleep reopens once without showing a loss
 - [x] 3.3 Verify in `live.test.tsx` that a silent stream shows `Reconnecting`, the banner with `Retry now`, the status entry containing `connection`, disabled move controls and no composer on `New card`, then reconnects by itself after the first retry delay and re-reads the board's cards
 - [x] 3.4 Run the web quality gate from `web/` (`npm run check`); verify every command exits 0
+- [x] 3.5 Arm the silence rule per connection by its first `stream.ping` (an older server sends none, so silence never counts there); verify `stream.test.ts` cases: no ping means live through a minute of silence, one ping then silence is lost at 15 to 20 s, unarmed again after a reconnect
 
 ## 4. Documentation and integration
 
