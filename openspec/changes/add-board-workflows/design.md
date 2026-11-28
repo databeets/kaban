@@ -92,12 +92,12 @@ Rejected:
 
 `boards/<key>/workflow.yaml` holds one YAML document: the definition in the request form. The server writes only mappings, lists and strings, and leaves out `display` when it is `column`, `skill` and `runner` when unset, and empty actor lists. It writes `yaml.safe_dump(..., sort_keys=False, allow_unicode=True, default_flow_style=False)` with a string representer that double-quotes every string that is not a safe plain scalar (below). PyYAML on its own would leave `y`, `n` and `a:b` plain.
 
-**The form, stated by syntax (first amendment).** A file is valid only if all of these hold, judged on the YAML node tree, not on what a reader resolves:
+**The form, stated by syntax (first amendment).** A file is valid only if all of these hold, judged on the YAML syntax (the kinds, anchors, tags and styles of what the file holds), not on what a reader resolves:
 
 - It is at most 262,144 bytes of UTF-8, holding one document.
 - It is made only of mappings, sequences and scalars, with no anchors, aliases, explicit tags or `<<` merge keys. Comments are allowed.
 - Every scalar, key or value, is quoted (single or double), or plain and safe.
-- A safe plain scalar starts with a letter; holds only letters, digits, spaces, `-`, `_` and `.`; does not end with a space; and is not, ignoring case, `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null`.
+- A safe plain scalar starts with a letter; holds only letters, digits, spaces, `-`, `_` and `.`; does not end with a space; and is not, ignoring case, `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null`. A letter is a character of Unicode general category L (Lu, Ll, Lt, Lm, Lo) and a digit one of category Nd (second amendment). So U+00BD (category No) and U+00B2, SUPERSCRIPT TWO (also No), are neither, although some languages' "is alphanumeric" tests accept them. A plain scalar written over several lines is judged on its folded value, the string YAML gives for it.
 
 YAML 1.1 and YAML 1.2 read such a file the same way, so the format is free of any one reader. A checker tests it with any YAML library that reports scalar styles.
 
@@ -118,13 +118,21 @@ Why YAML in a plain `.yaml` file:
 
 **Why only strings.** With no numbers, booleans, dates or nulls in the written file, YAML 1.1 readers (such as PyYAML) and YAML 1.2 readers (such as most libraries in other languages) read the same file the same way. So the format is free of anything specific to one language.
 
-**Reading.** The loader first checks the size. It then composes the node tree (`yaml.compose` with the loader below) and checks the form above: node kinds, no anchor, alias, tag or merge key, and scalar styles. Only then does it build plain data and apply exactly the validation of a request (decision 5). These are refused, and the message names the file and says why:
+**Reading (as built, `workflow_file.py`).** The loader never builds PyYAML's node or object tree.
 
-- A plain scalar that is not safe. An unquoted `no`, `y`, `12` or `2026-01-01` is refused with a message saying to quote it, whatever the reader would resolve it to.
-- A key that is not a string, such as `1:`.
-- `null` where the request form does not allow it.
-- A repeated mapping key. PyYAML keeps the last one silently, so the loader uses a small `SafeLoader` subclass that refuses duplicates, matching the API's "No repeated keys".
-- An unquoted `*`, which YAML reads as an alias, and any anchor or alias.
+1. It refuses a file over 262,144 bytes, and one that is not valid UTF-8.
+2. It reads YAML's event stream (`yaml.parse` with the safe loader) once, from start to end, keeping a stack of the mappings and lists it is building, and refuses by form as it goes, at the first event that breaks it. Each refusal names the line and the path reached, such as `workflow.lanes[2]`. These are refused:
+   - a second document;
+   - any alias or anchor (an alias can make a short file expand to billions of values, so it is refused before it is followed);
+   - any explicit tag;
+   - a block scalar (`|` or `>`), since it is neither quoted nor plain;
+   - a plain scalar that is not safe, or the plain key `<<`, with a message saying to quote it (an unquoted `no`, `y`, `12` or `2026-01-01` alike, whatever a reader would resolve it to);
+   - a key that is not a string, such as a mapping or list used as a key, or `1:`;
+   - a repeated key in one mapping, matching the API's "No repeated keys";
+   - nesting deeper than 16 levels (a workflow nests four), so every step stays bounded.
+3. What it has built is plain mappings, lists and strings. It goes through `parse_workflow`, exactly as a request does (decision 5). That judges everything about meaning, `null` where the request form does not allow it included.
+
+A YAML syntax error is reported with YAML's own message, plus a hint to quote `"*"` and `"@previous"` when one of them caused it. The time taken is proportional to the file's size. A checker of the written file may use any YAML library that reports anchors, tags and scalar styles; it need not read the file the same way.
 
 **Example workflows.** Both are written below exactly as the builder ships them, as `examples/workflows/document-review.yaml` and `examples/workflows/factory.yaml` at the repository root, and as JSON they are what the specs' scenarios send. A unit test loads both files through the file loader, so the files cannot drift from the rules.
 
@@ -248,14 +256,14 @@ The board object keeps its three keys (proposal, assumption 12), so board create
 - **`Workflow.actor_kind(name)`** returns `owner`, `dispatcher` or `agent`.
 - **`Workflow.check_move(lane, target, previous_lane, kind)`** returns one of `ALLOWED`, `NO_TRANSITION`, `WRONG_KIND`. It is a pure function. The 409-before-403 rule follows from it: `NO_TRANSITION` when no row matches the pair, `WRONG_KIND` when rows match but none lists the kind.
 
-**The HTTP layer.** `requests.py` gets strict Pydantic models that mirror the request form: `WorkflowIn`, `LaneIn`, `TransitionIn` (`from` through an alias) and `ActorsIn`. They serve two purposes: an exact OpenAPI description for the next web change, and early 400s. Correctness does not depend on them (first design, decision 21): the route converts the validated model back to plain data and calls `parse_workflow`.
+**The HTTP layer (as built, second amendment).** `requests.py` has models that mirror the request form, `WorkflowIn`, `LaneIn`, `TransitionIn` (`from` through an alias) and `ActorsIn`, and `WorkflowOut` for the full form. They only describe the form in the API description (decision 6). They validate nothing: the `workflow` field of `BoardCreate` and `WorkflowReplace` is passed through unvalidated, as the plain JSON the client sent. The route hands it to `parse_workflow`, the one parser that judges every definition, from a request or a file. So every refusal of a definition, whatever rule it breaks, comes from one place and names its path the same way. The strict request models still judge the rest of the body: `key`, `name`, `actor`, unknown keys.
 
 Two details:
 
-- `BoardCreate.workflow` is optional but must not take part in "null means unset" (proposal, assumption 27). `StrictModel._null_means_unset` therefore skips that field: `{"workflow": null}` keeps the `null` and is refused.
-- `display`, `skill`, `runner`, `actors` and its lists do take part, which is what the request form says.
+- A missing `workflow` in a board create means the default workflow. `{"workflow": null}` is not "missing": `BoardCreate` keeps the `null` (it takes no part in "null means unset"), and `parse_workflow` refuses it like any value that is not a definition (proposal, assumption 27).
+- Inside a definition, `parse_workflow` itself treats a `null` `display`, `skill`, `runner`, `actors` or actor list as left out, which is what the request form says.
 
-Rejected: validating only with Pydantic. The file loader must not import Pydantic (first design, decision 5, and its import test), and two rule sets would drift apart.
+Rejected: validating with Pydantic as well. The file loader must not import Pydantic (first design, decision 5, and its import test), and two rule sets would drift apart.
 
 ### 6. Where enforcement sits
 
@@ -295,10 +303,10 @@ A test in `test_api.py` checks these. No black-box scenario does, because the st
 **Paths in refusal messages (first amendment).** Every refusal of a definition carries the path of the first fault, with zero-based list positions: `lanes[2].kind`, `transitions[0].by`, `actors.owner[1]`. The path is the same whichever layer finds the fault:
 
 - `parse_workflow` builds it as it walks;
-- the request layer's messages for Pydantic errors render `loc` in the same form (`("workflow", "lanes", 2, "kind")` becomes `lanes[2].kind`, dropping the request's own `workflow` prefix);
+- the request layer does not judge definitions at all (decision 5), so no second path format exists; a message reads, for example, `workflow.lanes[2].kind ...`, which contains the path;
 - the file loader's start message includes the same path after the file name.
 
-A unit test sends the same faulty definition through the request model and through `parse_workflow` and compares the paths.
+A unit test sends the same faulty definition through the API and through the file loader and checks that both messages contain the same path.
 
 `Card.__post_init__` no longer checks membership in the seven lanes. It checks the slug pattern of `lane` and of `previous_lane` (when set), because the domain object does not know its board's workflow. Membership is checked by the service for writes and by the store for loads. So "the store can always load what it wrote" (first design, decision 21) still holds.
 

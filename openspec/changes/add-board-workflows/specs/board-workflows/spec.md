@@ -375,11 +375,16 @@ A workflow file SHALL be at most 262,144 bytes of UTF-8 holding one YAML documen
 - **THEN** each `workflow.yaml` is at most 262,144 bytes, and read as a YAML node tree it holds only mappings, sequences and scalars, no anchor, alias or tag, and every plain scalar follows "Plain scalars in a workflow file"
 
 ### Requirement: Plain scalars in a workflow file
-A plain (unquoted) scalar in a workflow file SHALL start with a letter, hold only letters, digits, spaces, hyphens, underscores and full stops, not end with a space, and not be, ignoring letter case, `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null`. Any other string SHALL be quoted. A file with a plain scalar that breaks this rule is invalid.
+A plain (unquoted) scalar in a workflow file SHALL start with a letter, hold only letters, digits, spaces, hyphens, underscores and full stops, not end with a space, and not be, ignoring letter case, `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null`. A letter is a character of Unicode general category L (Lu, Ll, Lt, Lm or Lo), a digit one of category Nd. A plain scalar over several lines is judged on its folded value. Any other string SHALL be quoted; a file breaking this is invalid.
 
 #### Scenario: Words that some readers take for booleans are quoted
 - **WHEN** a client creates board `docs` with the `document-review` example in which the lane `drafted` has the name `No` and the lane `revising` the runner `y`
 - **THEN** the response status is 201, and in `boards/docs/workflow.yaml` the scalars `No` and `y` are quoted
+
+#### Scenario: A character that is neither letter nor digit
+- **GIVEN** the server is stopped and `boards/docs/workflow.yaml` has been edited so that the lane `drafted` has as its name the plain scalar made of the word `Half` followed by the character U+00BD, VULGAR FRACTION ONE HALF (category No)
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, its standard error contains `workflow.yaml`, and every file in the data directory is byte-for-byte unchanged
 
 #### Scenario: Unquoted boolean word in a hand-written file
 - **GIVEN** the server is stopped and `boards/docs/workflow.yaml` has been edited so that the lane `drafted` has the plain scalar `off` as its name
