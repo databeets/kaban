@@ -46,10 +46,11 @@ Settings, all environment variables:
 | `KABAN_DATA_DIR` | `./data` | Where boards and cards are kept as Markdown files. Created if missing. |
 | `KABAN_STORAGE` | `markdown` | Storage backend. `markdown` is the only one. |
 | `KABAN_PORT` | `4100` | TCP port, 1 to 65535. |
+| `KABAN_WEB_DIR` | unset (no app) | Folder of built web app files to serve outside the API. Must exist, hold an `index.html` and not overlap `KABAN_DATA_DIR`. A relative path is taken from the working directory. |
 
 A bad value makes the server print one line to stderr and exit with status 2 without listening.
 
-The server listens on `127.0.0.1` only. The HTTP API is under `/api/v1`; every other path outside `/api/` answers 404 and is reserved for a web app. The server is ready when `GET /api/v1/boards` answers.
+The server listens on `127.0.0.1` only. The HTTP API is under `/api/v1`; the API space is `/api` and every path under `/api/`, and an unknown path there answers 404. Every other path is reserved for the web app: without `KABAN_WEB_DIR` it answers 404; with it, `GET` and `HEAD` are answered with a file from that folder or `index.html` (see "Serving the web app"), and other methods with 405. The server is ready when `GET /api/v1/boards` answers.
 
 Create the `factory` board:
 
@@ -60,6 +61,17 @@ curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d
 Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST with an `Origin` header needs a loopback origin (403); a POST must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400).
 
 The generated API description is at `http://127.0.0.1:4100/api/openapi.json` and a page to try it at `http://127.0.0.1:4100/api/docs`.
+
+### Serving the web app
+
+Build the app, then start the server with the built folder, from the repository root:
+
+```
+(cd web && npm run build)
+KABAN_WEB_DIR=web/dist uv run --project server kaban
+```
+
+Open `http://127.0.0.1:4100/`. The app's own addresses such as `/boards/factory` answer with `index.html`, so a reload works. A missing file under `/assets/` answers 404. Files are read on each request, so a rebuild is served without a restart. Files under `assets/` are sent with `Cache-Control: public, max-age=31536000, immutable`, so every file there must have a fingerprinted name (Vite does this); a file whose bytes change under the same name would stay stale in browsers for a year.
 
 Quality gate, run from `server/`:
 

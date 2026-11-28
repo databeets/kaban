@@ -28,10 +28,10 @@ class Running:
 
 @contextmanager
 def running_server(
-    data_dir: Path, keepalive_seconds: float = 15.0
+    data_dir: Path, keepalive_seconds: float = 15.0, web_dir: Path | None = None
 ) -> Iterator[Running]:
     """Run the app under uvicorn in a thread."""
-    app, hub = build_app_and_hub(data_dir, keepalive_seconds)
+    app, hub = build_app_and_hub(data_dir, keepalive_seconds, web_dir)
     config = uvicorn.Config(
         app,
         host="127.0.0.1",

@@ -112,6 +112,55 @@ def test_missing_data_dir_is_created_and_default_is_data_in_cwd(
             process.stderr.close()
 
 
+def test_bad_web_dir_exits_with_status_2_and_creates_nothing(tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for bad in (str(tmp_path / "missing"), "", str(empty)):
+        data = tmp_path / "data"
+        process = start(
+            {
+                "KABAN_DATA_DIR": str(data),
+                "KABAN_PORT": str(free_port()),
+                "KABAN_WEB_DIR": bad,
+            }
+        )
+        _, stderr = process.communicate(timeout=10)
+        assert process.returncode == 2
+        assert len(stderr.strip().splitlines()) == 1
+        assert not data.exists()
+    assert not (tmp_path / "missing").exists()
+
+
+def test_valid_web_dir_serves_the_app_and_the_api(tmp_path: Path) -> None:
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("kaban-test-index")
+    port = free_port()
+    process = start(
+        {
+            "KABAN_DATA_DIR": str(tmp_path / "d"),
+            "KABAN_PORT": str(port),
+            "KABAN_WEB_DIR": str(web),
+        }
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                api = httpx.get(f"http://127.0.0.1:{port}/api/v1/boards")
+                break
+            except httpx.TransportError:
+                assert time.monotonic() < deadline, "server did not start"
+                time.sleep(0.1)
+        assert api.status_code == 200
+        assert httpx.get(f"http://127.0.0.1:{port}/").text == "kaban-test-index"
+    finally:
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=10)
+        if process.stderr:
+            process.stderr.close()
+
+
 def test_ports_out_of_range_exit_with_status_2(tmp_path: Path) -> None:
     for port in ("0", "65536"):
         process = start({"KABAN_DATA_DIR": str(tmp_path / "d"), "KABAN_PORT": port})

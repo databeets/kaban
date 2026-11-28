@@ -12,6 +12,7 @@ from kaban.config import ConfigError, load_settings
 from kaban.events import EventHub, EventIdGenerator
 from kaban.models import StoreError
 from kaban.store import make_store
+from kaban.web import check_web_dir
 
 HOST = "127.0.0.1"
 CONFIG_ERROR_STATUS = 2
@@ -28,6 +29,11 @@ def main() -> None:
         settings = load_settings(os.environ)
     except ConfigError as error:
         _fail(str(error))
+    if settings.web_dir is not None:
+        try:
+            check_web_dir(settings.web_dir, settings.data_dir)
+        except ConfigError as error:
+            _fail(str(error))
     try:
         store = make_store(settings)
     except StoreError as error:
@@ -36,7 +42,7 @@ def main() -> None:
         _fail(f"cannot start the {settings.storage} storage: {error!r}")
     hub = EventHub()
     service = BoardService(store, hub, EventIdGenerator())
-    app = create_app(service, hub)
+    app = create_app(service, hub, web_dir=settings.web_dir)
     uvicorn.run(
         app,
         host=HOST,
