@@ -2,7 +2,10 @@
 
 Run it whenever the server's API changes, from `cli/`, with a server running:
 
-    uv run python scripts/snapshot_openapi.py [http://127.0.0.1:4100]
+    uv run python scripts/snapshot_openapi.py [http://127.0.0.1:4100 [file name]]
+
+The file name, in `tests/`, defaults to `openapi.snapshot.json`; the contract tests
+also read `openapi.identity.snapshot.json`, saved from a server with identity on.
 
 The address defaults to `KABAN_URL`, else `KABAN_PORT`, else port 4100. Only the
 standard library is used, like the client.
@@ -15,7 +18,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-SNAPSHOT = Path(__file__).parent.parent / "tests" / "openapi.snapshot.json"
+TESTS = Path(__file__).parent.parent / "tests"
+DEFAULT_NAME = "openapi.snapshot.json"
 
 
 def default_address() -> str:
@@ -25,6 +29,11 @@ def default_address() -> str:
 
 def main() -> int:
     address = (sys.argv[1] if len(sys.argv) > 1 else default_address()).rstrip("/")
+    name = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_NAME
+    if Path(name).name != name or not name.endswith(".json"):
+        print(f"snapshot_openapi: not a snapshot file name: {name}", file=sys.stderr)
+        return 2
+    snapshot = TESTS / name
     url = f"{address}/api/openapi.json"
     # No proxies: the server is on this machine (the client ignores them too).
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -37,10 +46,10 @@ def main() -> int:
     if not isinstance(document, dict) or "paths" not in document:
         print(f"snapshot_openapi: {url} is not an OpenAPI document", file=sys.stderr)
         return 1
-    SNAPSHOT.write_text(
+    snapshot.write_text(
         json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
-    print(f"saved {SNAPSHOT.name} from {url}")
+    print(f"saved {snapshot.name} from {url}")
     return 0
 
 

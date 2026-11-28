@@ -46,3 +46,24 @@ def check_line(value: str) -> str:
 def check_body(value: str) -> str:
     """A card body: clean, with tabs and line breaks allowed."""
     return check_text(value, multiline=True)
+
+
+# Characters that could rewrite a terminal or a log line, or the order of the text:
+# control characters (line breaks and ESC included), the direction embeddings,
+# overrides, isolates and marks, and the line and paragraph separators.
+_UNSAFE_OUTPUT = frozenset(range(0x20)) | frozenset(range(0x7F, 0xA0))
+_UNSAFE_OUTPUT |= frozenset(range(0x202A, 0x202F)) | frozenset(range(0x2066, 0x206A))
+_UNSAFE_OUTPUT |= frozenset({0x200E, 0x200F, 0x061C, 0x2028, 0x2029})
+
+
+def escape_for_output(text: str, keep: str = "") -> str:
+    """The text with each unsafe character, and each lone surrogate, written as a
+    backslash, `u` and four hexadecimal digits (an ESC becomes `\\u001b`), except
+    the characters in `keep`."""
+    return "".join(
+        f"\\u{ord(char):04x}"
+        if char not in keep
+        and (ord(char) in _UNSAFE_OUTPUT or 0xD800 <= ord(char) <= 0xDFFF)
+        else char
+        for char in text
+    )

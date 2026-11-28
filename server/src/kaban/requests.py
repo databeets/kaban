@@ -114,7 +114,15 @@ def _no_default(schema: JsonDict) -> None:
     schema.pop("default", None)
 
 
-class BoardCreate(StrictModel):
+# Each write body comes in two forms. The `...WithToken` form, for a server with
+# identity on, lets `actor` be left out or null: the token's actor stands in for
+# it. The plain form, for a server with identity off, requires `actor` as it
+# always has; it narrows only that field, which keeps its place, so its
+# refusals and its API description are exactly as before.
+
+
+class BoardCreateWithToken(StrictModel):
+    model_config = ConfigDict(title="BoardCreate")
     # A missing `workflow` means the default workflow. `null` is not "missing":
     # it is kept and refused by `parse_workflow`, like any value that is not an
     # object.
@@ -122,7 +130,7 @@ class BoardCreate(StrictModel):
 
     key: BoardKey
     name: SingleLine
-    actor: Actor
+    actor: Actor | None = None
     workflow: Definition = Field(default=None, json_schema_extra=_no_default)
 
     @property
@@ -131,9 +139,20 @@ class BoardCreate(StrictModel):
         return "workflow" in self.model_fields_set
 
 
-class WorkflowReplace(StrictModel):
+class BoardCreate(BoardCreateWithToken):
+    model_config = ConfigDict(title="BoardCreate")
     actor: Actor
+
+
+class WorkflowReplaceWithToken(StrictModel):
+    model_config = ConfigDict(title="WorkflowReplace")
+    actor: Actor | None = None
     workflow: Definition
+
+
+class WorkflowReplace(WorkflowReplaceWithToken):
+    model_config = ConfigDict(title="WorkflowReplace")
+    actor: Actor
 
 
 # The full form the API answers with: every key present.
@@ -168,9 +187,10 @@ class WorkflowOut(BaseModel):
     actors: ActorsOut
 
 
-class CardCreate(StrictModel):
+class CardCreateWithToken(StrictModel):
+    model_config = ConfigDict(title="CardCreate")
     title: SingleLine
-    actor: Actor
+    actor: Actor | None = None
     body: Body = ""
     type: CardType | None = None
     goal: Line | None = None
@@ -207,13 +227,19 @@ class CardCreate(StrictModel):
         )
 
 
-class CardMove(StrictModel):
+class CardCreate(CardCreateWithToken):
+    model_config = ConfigDict(title="CardCreate")
+    actor: Actor
+
+
+class CardMoveWithToken(StrictModel):
+    model_config = ConfigDict(title="CardMove")
     null_means_unset: ClassVar[bool] = False
 
     # Any string: which lanes exist is the board's workflow's to say (a 400 from
     # the service), not this model's.
     lane: str
-    actor: Actor
+    actor: Actor | None = None
     revision: Revision | None = None
 
     @model_validator(mode="after")
@@ -224,13 +250,19 @@ class CardMove(StrictModel):
         return self
 
 
-class CardEdit(StrictModel):
+class CardMove(CardMoveWithToken):
+    model_config = ConfigDict(title="CardMove")
+    actor: Actor
+
+
+class CardEditWithToken(StrictModel):
     """Each named field is replaced whole; `null` clears it (title cannot be)."""
 
+    model_config = ConfigDict(title="CardEdit")
     null_means_unset: ClassVar[bool] = False
 
     revision: Revision
-    actor: Actor
+    actor: Actor | None = None
     title: SingleLine | None = None
     body: Body | None = None
     type: CardType | None = None
@@ -270,3 +302,10 @@ class CardEdit(StrictModel):
                 value = tuple(value or ())
             changes[name] = value
         return cast(CardChanges, changes)
+
+
+class CardEdit(CardEditWithToken):
+    """Each named field is replaced whole; `null` clears it (title cannot be)."""
+
+    model_config = ConfigDict(title="CardEdit")
+    actor: Actor

@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ReactNode } from "react";
-import type { ApiResult } from "../api/client";
+import type { AccessTokenRefused, ApiResult } from "../api/client";
+import { forgetToken, getToken, saveToken } from "../api/token";
 import type { Board as BoardInfo, Card } from "../api/types";
 import { Board } from "../board/Board";
 import { cardSelector } from "../board/format";
@@ -17,14 +26,21 @@ import { SettingsProvider } from "../ui/settings";
 import { lanesOfKind } from "../workflow/rules";
 import { createWorkflowStore } from "../workflow/store";
 import type { LaneSlug } from "../workflow/types";
+import { AccessTokenDialog } from "./AccessTokenDialog";
 import { TopBar } from "./TopBar";
 import { DepsContext, addressAdvice, defaultDeps, useDeps } from "./deps";
 import type { Deps } from "./deps";
 import { boardPath, cardPath, parsePath, pushPath, replacePath, routeBoardKey } from "./router";
 import type { Route } from "./router";
 import { STORAGE_KEYS, readStored, writeStored } from "./storage";
+import { watchAccessToken } from "./tokenWatch";
 
 type Load = "loading" | "ready" | "unreachable" | "address";
+
+const TOKEN_NEEDED =
+  "Changes on this server need your access token. Enter it, then repeat the change.";
+const TOKEN_REFUSED =
+  "The server refused your saved access token. Enter a new one, then repeat the change.";
 
 function isTextField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -41,8 +57,38 @@ function Message({ children }: { children: ReactNode }) {
 }
 
 function Shell() {
-  const { client } = useDeps();
-  const { announce } = useFeedback();
+  const deps = useDeps();
+  const { client } = deps;
+  const { announce, notify } = useFeedback();
+  // Nothing about tokens shows until one is held or a write has been refused for the lack of one.
+  const [hasToken, setHasToken] = useState(() => getToken() !== null);
+  const [askedForToken, setAskedForToken] = useState(false);
+  const [tokenDialog, setTokenDialog] = useState(false);
+  // While the token dialog is open, everything behind it is inert: the board (through `.app`)
+  // and the card panel, which is drawn into its own root outside `.app`. A layout effect, so the
+  // panel is usable again before the dialog's own clean-up gives the focus back to it.
+  useLayoutEffect(() => {
+    const panelRoot = document.getElementById("panel-root");
+    if (panelRoot === null) return;
+    if (!tokenDialog) return;
+    panelRoot.setAttribute("inert", "");
+    return () => {
+      panelRoot.removeAttribute("inert");
+    };
+  }, [tokenDialog]);
+  const onTokenRefused = useCallback(
+    (refusal: AccessTokenRefused) => {
+      notify(refusal.hadToken ? TOKEN_REFUSED : TOKEN_NEEDED);
+      setAskedForToken(true);
+      setTokenDialog(true);
+    },
+    [notify],
+  );
+  // What the board, the composer and the board form write through: every 401 reaches the shell.
+  const watchedDeps = useMemo(
+    () => ({ ...deps, client: watchAccessToken(deps.client, onTokenRefused) }),
+    [deps, onTokenRefused],
+  );
   const [boards, setBoards] = useState<BoardInfo[]>([]);
   const [load, setLoad] = useState<Load>("loading");
   const [route, setRoute] = useState<Route>(() => parsePath(window.location.pathname));
@@ -356,10 +402,12 @@ function Shell() {
       if (event.key !== "n" && event.key !== "N") return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
       if (isTextField(event.target) || currentKeyRef.current === null || locked) return;
-      // Not while a card panel is open, nor while a confirmation or a move menu is: Escape would
-      // then close both.
+      // Not while a card panel is open, nor while a confirmation, the token dialog or a move menu
+      // is: Escape would then close both.
       if (routeRef.current.kind === "card") return;
-      if (document.querySelector("dialog.confirm, .move-menu") !== null) return;
+      if (document.querySelector("dialog.confirm, dialog.token-dialog, .move-menu") !== null) {
+        return;
+      }
       event.preventDefault();
       setComposer((value) => ({ board: currentKeyRef.current, seq: value.seq + 1 }));
     };
@@ -462,35 +510,67 @@ function Shell() {
 
   const showingBoard = load === "ready" && currentBoard !== undefined;
   return (
-    <div className="app" inert={openCardId !== null && currentBoard !== undefined}>
-      <TopBar
-        boards={load === "ready" ? boards : []}
-        recent={recent}
-        current={currentKey}
-        waiting={waiting}
-        connection={load === "ready" && streamEnabled ? live.info : null}
-        canAdd={showingBoard}
-        addDisabled={locked}
-        onNewCard={() => {
-          setComposer((value) => ({ board: currentKey, seq: value.seq + 1 }));
-        }}
-        onSelectBoard={(key) => {
-          show(key, "push");
-        }}
-        onMoreOpen={() => {
-          void refreshBoards();
-        }}
-        onBoardCreated={(board) => {
-          setBoards((list) =>
-            list.some((item) => item.key === board.key) ? list : [...list, board],
-          );
-          show(board.key, "push");
-          void refreshBoards();
-        }}
-      />
-      {showingBoard ? <OfflineBanner info={live.info} onRetry={live.retryNow} /> : null}
-      {content}
-    </div>
+    <DepsContext.Provider value={watchedDeps}>
+      <div
+        className="app"
+        inert={(openCardId !== null && currentBoard !== undefined) || tokenDialog}
+      >
+        <TopBar
+          boards={load === "ready" ? boards : []}
+          recent={recent}
+          current={currentKey}
+          waiting={waiting}
+          connection={load === "ready" && streamEnabled ? live.info : null}
+          canAdd={showingBoard}
+          addDisabled={locked}
+          onNewCard={() => {
+            setComposer((value) => ({ board: currentKey, seq: value.seq + 1 }));
+          }}
+          onSelectBoard={(key) => {
+            show(key, "push");
+          }}
+          onMoreOpen={() => {
+            void refreshBoards();
+          }}
+          onBoardCreated={(board) => {
+            setBoards((list) =>
+              list.some((item) => item.key === board.key) ? list : [...list, board],
+            );
+            show(board.key, "push");
+            void refreshBoards();
+          }}
+          showTokenControl={hasToken || askedForToken}
+          onTokenControl={() => {
+            setTokenDialog(true);
+          }}
+        />
+        {showingBoard ? <OfflineBanner info={live.info} onRetry={live.retryNow} /> : null}
+        {content}
+      </div>
+      {/* Outside the part of the page made inert while a card panel is open: the dialog may
+          open over the panel, when the panel's save is refused for want of a token. */}
+      {tokenDialog ? (
+        <AccessTokenDialog
+          hasSaved={hasToken}
+          onSave={(token) => {
+            saveToken(token);
+            setHasToken(getToken() !== null);
+            setTokenDialog(false);
+            announce("The access token is saved. Repeat the change.");
+          }}
+          onForget={() => {
+            forgetToken();
+            setHasToken(false);
+            setAskedForToken(true);
+            setTokenDialog(false);
+            announce("The access token is forgotten.");
+          }}
+          onClose={() => {
+            setTokenDialog(false);
+          }}
+        />
+      ) : null}
+    </DepsContext.Provider>
   );
 }
 

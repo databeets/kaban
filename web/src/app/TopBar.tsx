@@ -63,6 +63,8 @@ export function TopBar({
   onSelectBoard,
   onMoreOpen,
   onBoardCreated,
+  showTokenControl,
+  onTokenControl,
 }: {
   boards: readonly Board[];
   recent: readonly string[];
@@ -77,6 +79,9 @@ export function TopBar({
   onSelectBoard: (key: string) => void;
   onMoreOpen: () => void;
   onBoardCreated: (board: Board) => void;
+  /** A token is held, or a write was refused for want of one: show `Access token`. */
+  showTokenControl: boolean;
+  onTokenControl: () => void;
 }) {
   const settings = useSettings();
   const keys = boards.map((board) => board.key);
@@ -125,6 +130,11 @@ export function TopBar({
             <span className="kbd wide" aria-hidden="true">
               N
             </span>
+          </button>
+        ) : null}
+        {showTokenControl ? (
+          <button type="button" className="btn" onClick={onTokenControl}>
+            Access token
           </button>
         ) : null}
         <Segment

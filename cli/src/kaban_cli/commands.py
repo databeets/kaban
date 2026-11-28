@@ -9,12 +9,14 @@ import argparse
 import contextlib
 import signal
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from kaban_cli import output, settings
-from kaban_cli.errors import UsageError
+from kaban_cli.errors import TokenRefused, UsageError
+from kaban_cli.settings import Token
 from kaban_cli.wait import wait_for_lane
 from kaban_client.client import Client
+from kaban_client.errors import ApiRefused
 from kaban_client.lanes import normalise_lane
 from kaban_client.shapes import JsonObject
 
@@ -25,7 +27,46 @@ MAX_BODY_BYTES = 1_048_576
 
 
 def _client(args: argparse.Namespace, env: Environment) -> Client:
+    """A client for reads: it never looks at the token settings."""
     return Client(settings.server_address(args.url, env))
+
+
+def _write_actor(
+    args: argparse.Namespace, env: Environment, token: Token | None
+) -> str | None:
+    """The actor to send. Without a token one is needed; with a token it is
+    sent only when given, and the server otherwise takes the token's."""
+    if token is None:
+        return settings.actor_name(args.actor, env)
+    return settings.optional_actor(args.actor, env)
+
+
+def _write_client(
+    args: argparse.Namespace, env: Environment, token: Token | None
+) -> Client:
+    """A client for writes, carrying the token, which plain http may not take
+    to another machine."""
+    address = settings.server_address(args.url, env)
+    settings.check_token_transport(address, token)
+    return Client(address, token=None if token is None else token.value)
+
+
+@contextlib.contextmanager
+def _token_hint(token: Token | None) -> Iterator[None]:
+    """Give a 401 a hint about the token settings (shown in text output)."""
+    try:
+        yield
+    except ApiRefused as error:
+        if error.status != 401:
+            raise
+        if token is None:
+            hint = (
+                "this server needs an access token: set "
+                f"{settings.TOKEN_SETTING} or {settings.TOKEN_FILE_SETTING}"
+            )
+        else:
+            hint = f"the access token from {token.source} was refused"
+        raise TokenRefused(error, hint) from None
 
 
 def _stop_on_sigint() -> None:
@@ -46,8 +87,11 @@ def board_list(args: argparse.Namespace, env: Environment) -> None:
 
 
 def board_create(args: argparse.Namespace, env: Environment) -> None:
-    actor = settings.actor_name(args.actor, env)
-    board = _client(args, env).create_board(args.key, args.name, actor)
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        board = client.create_board(args.key, args.name, actor)
     output.print_result(board, args.json, output.board_line)
 
 
@@ -108,8 +152,11 @@ CARD_FIELDS = (
 
 def card_add(args: argparse.Namespace, env: Environment) -> None:
     board = settings.board_key(args.board, env)
-    actor = settings.actor_name(args.actor, env)
-    fields: JsonObject = {"title": args.title, "actor": actor}
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    fields: JsonObject = {"title": args.title}
+    if actor is not None:
+        fields["actor"] = actor
     # Only what was given is sent, so the server's own defaults apply.
     for field in CARD_FIELDS:
         value = getattr(args, field)
@@ -118,7 +165,9 @@ def card_add(args: argparse.Namespace, env: Environment) -> None:
     body = _body_text(args)
     if body is not None:
         fields["body"] = body
-    card = _client(args, env).create_card(board, fields)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        card = client.create_card(board, fields)
     output.print_result(card, args.json, output.card_line)
 
 
@@ -183,22 +232,28 @@ def _check_base(args: argparse.Namespace) -> None:
 def card_edit(args: argparse.Namespace, env: Environment) -> None:
     _check_base(args)
     board = settings.board_key(args.board, env)
-    actor = settings.actor_name(args.actor, env)
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
     changes = _edit_changes(args)
-    client = _client(args, env)
+    client = _write_client(args, env, token)
     revision: int = args.revision
     if args.latest:
         # Protects only against a change between this read and the write.
+        # A read: the client sends it without the token.
         revision = client.get_card(board, args.id)["revision"]
-    card = client.edit_card(board, args.id, revision, changes, actor)
+    with _token_hint(token):
+        card = client.edit_card(board, args.id, revision, changes, actor)
     output.print_result(card, args.json, lambda c: output.edited_line(c, revision))
 
 
 def card_move(args: argparse.Namespace, env: Environment) -> None:
     board = settings.board_key(args.board, env)
-    actor = settings.actor_name(args.actor, env)
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
     lane = normalise_lane(args.lane)
-    card = _client(args, env).move_card(board, args.id, lane, actor, args.revision)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        card = client.move_card(board, args.id, lane, actor, args.revision)
     output.print_result(card, args.json, output.moved_line)
 
 

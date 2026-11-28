@@ -14,6 +14,7 @@ from kaban.board_service import (
     StaleRevisionError,
 )
 from kaban.events import AnyEvent, Event, Subscription, WorkflowReplaced
+from kaban.identity import ActorClaim
 from kaban.models import Card, NewCard
 from kaban.workflow import DEFAULT_WORKFLOW, Workflow, parse_workflow
 from tests.test_board_service import Setup, run
@@ -46,13 +47,19 @@ Scenario = Callable[[Setup], Coroutine[Any, Any, None]]
 
 async def docs_card(s: Setup) -> Card:
     """Board `docs` with the document-review example and one new card on it."""
-    await s.service.create_board("docs", "Docs", DOCS)
-    return await s.service.create_card("docs", NewCard(title="Review"), "owner")
+    await s.service.create_board(
+        "docs", "Docs", DOCS, actor=ActorClaim.unproven("owner")
+    )
+    return await s.service.create_card(
+        "docs", NewCard(title="Review"), ActorClaim.unproven("owner")
+    )
 
 
 async def walk(s: Setup, card: Card, *steps: tuple[str, str]) -> Card:
     for lane, actor in steps:
-        card = await s.service.move_card(card.board, card.id, lane, actor)
+        card = await s.service.move_card(
+            card.board, card.id, lane, ActorClaim.unproven(actor)
+        )
     return card
 
 
@@ -63,7 +70,7 @@ async def refused_without_effect(
     listener = s.listen()
     saves = s.store.saves
     with pytest.raises(error):
-        await s.service.move_card(card.board, card.id, lane, actor)
+        await s.service.move_card(card.board, card.id, lane, ActorClaim.unproven(actor))
     assert s.store.saves == saves
     assert s.store.cards[(card.board, card.id)] == card
     assert drained(listener) == []
@@ -75,9 +82,15 @@ async def refused_without_effect(
 def test_boards_are_created_with_each_example() -> None:
     async def scenario(s: Setup) -> None:
         listener = s.listen()
-        await s.service.create_board("docs", "Docs", DOCS)
-        await s.service.create_board("build", "Build", FACTORY)
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "docs", "Docs", DOCS, actor=ActorClaim.unproven("owner")
+        )
+        await s.service.create_board(
+            "build", "Build", FACTORY, actor=ActorClaim.unproven("owner")
+        )
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         assert s.service.get_workflow("docs") == DOCS
         assert s.service.get_workflow("build") == FACTORY
         assert s.service.get_workflow("alpha") is DEFAULT_WORKFLOW
@@ -88,9 +101,13 @@ def test_boards_are_created_with_each_example() -> None:
 
 def test_a_card_starts_in_the_workflow_start_lane() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("docs", "Docs", DOCS)
+        await s.service.create_board(
+            "docs", "Docs", DOCS, actor=ActorClaim.unproven("owner")
+        )
         listener = s.listen()
-        card = await s.service.create_card("docs", NewCard(title="R"), "agent:writer")
+        card = await s.service.create_card(
+            "docs", NewCard(title="R"), ActorClaim.unproven("agent:writer")
+        )
         assert (card.lane, card.revision, card.lane_revision) == ("drafted", 1, 1)
         assert card.previous_lane is None
         [event] = drained(listener)
@@ -196,8 +213,12 @@ def test_a_listed_name_counts_as_its_kind() -> None:
     async def scenario(s: Setup) -> None:
         data = document_review()
         data["actors"]["owner"] = ["owner", "desk"]
-        await s.service.create_board("docs", "Docs", parse_workflow(data))
-        card = await s.service.create_card("docs", NewCard(title="R"), "owner")
+        await s.service.create_board(
+            "docs", "Docs", parse_workflow(data), actor=ActorClaim.unproven("owner")
+        )
+        card = await s.service.create_card(
+            "docs", NewCard(title="R"), ActorClaim.unproven("owner")
+        )
         moved = await walk(s, card, ("open-for-comment", "desk"))
         assert moved.lane == "open-for-comment"
 
@@ -205,8 +226,12 @@ def test_a_listed_name_counts_as_its_kind() -> None:
 
 
 async def factory_card(s: Setup, *steps: tuple[str, str]) -> Card:
-    await s.service.create_board("build", "Build", FACTORY)
-    card = await s.service.create_card("build", NewCard(title="Change"), "owner")
+    await s.service.create_board(
+        "build", "Build", FACTORY, actor=ActorClaim.unproven("owner")
+    )
+    card = await s.service.create_card(
+        "build", NewCard(title="Change"), ActorClaim.unproven("owner")
+    )
     return await walk(s, card, *steps)
 
 
@@ -255,8 +280,12 @@ def test_previous_lane_null_matches_no_way_back() -> None:
     async def scenario(s: Setup) -> None:
         data = factory()
         data["start"] = "needs-input"
-        await s.service.create_board("build", "Build", parse_workflow(data))
-        card = await s.service.create_card("build", NewCard(title="C"), "owner")
+        await s.service.create_board(
+            "build", "Build", parse_workflow(data), actor=ActorClaim.unproven("owner")
+        )
+        card = await s.service.create_card(
+            "build", NewCard(title="C"), ActorClaim.unproven("owner")
+        )
         assert card.previous_lane is None
         for lane in ("inbox", "propose", "implement"):
             await refused_without_effect(s, MoveNotAllowedError, card, lane, "owner")
@@ -269,7 +298,9 @@ def test_same_lane_move_on_a_strict_board_skips_the_rules() -> None:
         card = await docs_card(s)
         listener = s.listen()
         saves = s.store.saves
-        same = await s.service.move_card("docs", card.id, "drafted", "agent:writer")
+        same = await s.service.move_card(
+            "docs", card.id, "drafted", ActorClaim.unproven("agent:writer")
+        )
         assert same == card
         assert s.store.saves == saves and drained(listener) == []
 
@@ -290,11 +321,19 @@ def test_the_rules_come_before_a_stale_revision() -> None:
         card = await docs_card(s)
         with pytest.raises(ForbiddenError):
             await s.service.move_card(
-                "docs", card.id, "open-for-comment", "agent:writer", revision=7
+                "docs",
+                card.id,
+                "open-for-comment",
+                ActorClaim.unproven("agent:writer"),
+                revision=7,
             )
         with pytest.raises(StaleRevisionError):
             await s.service.move_card(
-                "docs", card.id, "open-for-comment", "owner", revision=7
+                "docs",
+                card.id,
+                "open-for-comment",
+                ActorClaim.unproven("owner"),
+                revision=7,
             )
 
     run(scenario)
@@ -305,9 +344,13 @@ def test_the_rules_come_before_a_hand_edited_card() -> None:
         card = await docs_card(s)
         s.store.hand_edited.add(card.id)
         with pytest.raises(MoveNotAllowedError):
-            await s.service.move_card("docs", card.id, "decided", "owner")
+            await s.service.move_card(
+                "docs", card.id, "decided", ActorClaim.unproven("owner")
+            )
         with pytest.raises(ConflictError) as refused:
-            await s.service.move_card("docs", card.id, "open-for-comment", "owner")
+            await s.service.move_card(
+                "docs", card.id, "open-for-comment", ActorClaim.unproven("owner")
+            )
         assert not isinstance(refused.value, MoveNotAllowedError)
 
     run(scenario)
@@ -316,8 +359,12 @@ def test_the_rules_come_before_a_hand_edited_card() -> None:
 @pytest.mark.parametrize("actor", ["owner", "dispatcher", "agent:anything", "Owner"])
 def test_any_actor_makes_any_move_on_a_default_board(actor: str) -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
-        card = await s.service.create_card("alpha", NewCard(title="T"), "owner")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
+        card = await s.service.create_card(
+            "alpha", NewCard(title="T"), ActorClaim.unproven("owner")
+        )
         for lane in ("archive", "inbox", "verify", "needs-input", "propose"):
             card = await walk(s, card, (lane, actor))
             assert card.lane == lane
@@ -331,7 +378,9 @@ def test_any_actor_makes_any_move_on_a_default_board(actor: str) -> None:
 def test_list_filter_uses_the_board_lanes() -> None:
     async def scenario(s: Setup) -> None:
         card = await docs_card(s)
-        await s.service.create_card("docs", NewCard(title="Other"), "owner")
+        await s.service.create_card(
+            "docs", NewCard(title="Other"), ActorClaim.unproven("owner")
+        )
         await walk(s, card, ("open-for-comment", "owner"))
         listed = s.service.list_cards("docs", "open-for-comment")
         assert [c.id for c in listed] == [card.id]
@@ -346,16 +395,22 @@ def test_list_filter_uses_the_board_lanes() -> None:
 
 
 async def replaced(s: Setup, board: str, workflow: Workflow, actor: str) -> Workflow:
-    return await s.service.replace_workflow(board, workflow, actor)
+    return await s.service.replace_workflow(board, workflow, ActorClaim.unproven(actor))
 
 
 def test_a_default_board_adopts_the_factory_example() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
-        first = await s.service.create_card("alpha", NewCard(title="A"), "owner")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
+        first = await s.service.create_card(
+            "alpha", NewCard(title="A"), ActorClaim.unproven("owner")
+        )
         second = await walk(
             s,
-            await s.service.create_card("alpha", NewCard(title="B"), "owner"),
+            await s.service.create_card(
+                "alpha", NewCard(title="B"), ActorClaim.unproven("owner")
+            ),
             ("propose", "owner"),
         )
         cards = dict(s.store.cards)
@@ -376,7 +431,9 @@ def test_a_default_board_adopts_the_factory_example() -> None:
 
 def test_only_an_owner_replaces_a_workflow() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("docs", "Docs", DOCS)
+        await s.service.create_board(
+            "docs", "Docs", DOCS, actor=ActorClaim.unproven("owner")
+        )
         listener = s.listen()
         saves = s.store.saves
         for actor in ("agent:writer", "dispatcher", "Owner"):
@@ -392,7 +449,9 @@ def test_owner_is_judged_by_the_current_workflow() -> None:
     async def scenario(s: Setup) -> None:
         data = document_review()
         data["actors"]["owner"] = ["desk"]
-        await s.service.create_board("docs", "Docs", parse_workflow(data))
+        await s.service.create_board(
+            "docs", "Docs", parse_workflow(data), actor=ActorClaim.unproven("owner")
+        )
         with pytest.raises(ForbiddenError):
             await replaced(s, "docs", DOCS, "owner")
         assert await replaced(s, "docs", DOCS, "desk") == DOCS
@@ -402,9 +461,13 @@ def test_owner_is_judged_by_the_current_workflow() -> None:
 
 def test_lanes_that_hold_cards_stay() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         for lane in ("verify", "implement", "inbox"):
-            card = await s.service.create_card("alpha", NewCard(title=lane), "owner")
+            card = await s.service.create_card(
+                "alpha", NewCard(title=lane), ActorClaim.unproven("owner")
+            )
             await walk(s, card, (lane, "owner"))
         listener = s.listen()
         saves = s.store.saves
@@ -434,8 +497,12 @@ def test_lanes_that_hold_cards_stay() -> None:
 
 def test_the_owner_check_comes_before_lanes_that_hold_cards() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
-        card = await s.service.create_card("alpha", NewCard(title="T"), "owner")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
+        card = await s.service.create_card(
+            "alpha", NewCard(title="T"), ActorClaim.unproven("owner")
+        )
         await walk(s, card, ("implement", "owner"))
         with pytest.raises(ForbiddenError):
             await replaced(s, "alpha", DOCS, "agent:writer")
@@ -457,14 +524,18 @@ def test_an_empty_lane_may_go() -> None:
 
 def test_a_replacement_that_changes_nothing() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("docs", "Docs", DOCS)
+        await s.service.create_board(
+            "docs", "Docs", DOCS, actor=ActorClaim.unproven("owner")
+        )
         listener = s.listen()
         saves = s.store.saves
         same = parse_workflow(document_review())
         assert await replaced(s, "docs", same, "owner") == DOCS
         assert s.store.saves == saves and drained(listener) == []
         # The default, given explicitly to a default board, also changes nothing.
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         assert await replaced(s, "alpha", DEFAULT_WORKFLOW, "owner") == (
             DEFAULT_WORKFLOW
         )
@@ -475,7 +546,9 @@ def test_a_replacement_that_changes_nothing() -> None:
 
 def test_a_changed_workflow_file_is_409_after_the_lane_check() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("docs", "Docs", DOCS)
+        await s.service.create_board(
+            "docs", "Docs", DOCS, actor=ActorClaim.unproven("owner")
+        )
         s.store.hand_edited_workflows.add("docs")
         listener = s.listen()
         for workflow in (FACTORY, DOCS):  # also a replacement that changes nothing
@@ -494,9 +567,13 @@ def test_a_changed_workflow_file_is_409_after_the_lane_check() -> None:
 
 def test_the_event_has_its_six_keys_and_sorts_after_earlier_events() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         listener = s.listen()
-        card = await s.service.create_card("alpha", NewCard(title="T"), "owner")
+        card = await s.service.create_card(
+            "alpha", NewCard(title="T"), ActorClaim.unproven("owner")
+        )
         s.clock.advance(5)
         await replaced(s, "alpha", FACTORY, "owner")
         moved = await walk(s, card, ("backlog", "owner"))
@@ -521,7 +598,9 @@ def test_no_event_from_card_writes_or_refusals() -> None:
         listener = s.listen()
         card = await docs_card(s)
         await walk(s, card, ("open-for-comment", "owner"))
-        await s.service.edit_card("docs", card.id, {"title": "New"}, 2, "owner")
+        await s.service.edit_card(
+            "docs", card.id, {"title": "New"}, 2, ActorClaim.unproven("owner")
+        )
         with pytest.raises(InvalidError):
             await replaced(s, "docs", DOCS, " ")
         kinds = [event.kind for event in drained(listener)]

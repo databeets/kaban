@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import identitySnapshot from "./openapi.identity.snapshot.json";
 import snapshot from "./openapi.snapshot.json";
 import type { JsonType } from "./types";
 import {
@@ -62,17 +63,24 @@ function checkBody(
   fields: Record<string, readonly JsonType[]>,
   required: readonly string[],
   unused: readonly string[] = [],
+  /** A server with identity on: `actor` may also be null there (null means left out). */
+  identityOn = false,
 ) {
   const properties = schema.properties ?? {};
   // Every key the app sends exists in the schema, with the same JSON types.
-  for (const [key, types] of Object.entries(fields)) {
+  for (const [key, sentTypes] of Object.entries(fields)) {
+    const types = identityOn && key === "actor" ? [...sentTypes, "null"] : sentTypes;
     const declared = properties[key];
     expect(declared, `${key} in the server's schema`).toBeDefined();
     expect(jsonTypes(declared as Schema).sort(), `JSON types of ${key}`).toEqual([...types].sort());
   }
   // The server accepts nothing else but the keys this app knowingly leaves unused.
   expect(Object.keys(properties).sort()).toEqual([...Object.keys(fields), ...unused].sort());
-  expect([...(schema.required ?? [])].sort()).toEqual([...required].sort());
+  // `actor` is required by a server with identity off and optional with identity on (the
+  // token's actor stands in); this app always sends it, so either form fits.
+  const declared = (schema.required ?? []).filter((key) => key !== "actor");
+  expect(declared.sort()).toEqual(required.filter((key) => key !== "actor").sort());
+  expect(Object.keys(fields)).toContain("actor");
   expect(schema.additionalProperties).toBe(false);
 }
 
@@ -106,6 +114,85 @@ test("the board create body matches", () => {
     boardCreateRequired,
     boardCreateUnused,
   );
+});
+
+// The same bodies against a server with identity on (KABAN_TOKENS_FILE set), saved by
+// `npm run api:snapshot openapi.identity.snapshot.json`: `actor` is optional there, and this app
+// still sends it.
+interface IdentityOperation extends Operation {
+  security?: Record<string, string[]>[];
+}
+const identityPaths = (
+  identitySnapshot as unknown as { paths: Record<string, Record<string, IdentityOperation>> }
+).paths;
+
+function identityOperation(path: string, method: string): IdentityOperation {
+  const found = identityPaths[path]?.[method];
+  if (found === undefined) throw new Error(`${method} ${path} is not in the identity snapshot`);
+  return found;
+}
+
+function identityBody(path: string, method: string): Schema {
+  const content = identityOperation(path, method).requestBody?.content["application/json"];
+  if (content === undefined) throw new Error(`no JSON request body for ${method} ${path}`);
+  return content.schema;
+}
+
+const WRITES: [string, string][] = [
+  ["/api/v1/boards", "post"],
+  ["/api/v1/boards/{board}/cards", "post"],
+  ["/api/v1/boards/{board}/cards/{card_id}/move", "post"],
+  ["/api/v1/boards/{board}/cards/{card_id}", "patch"],
+];
+
+test("the write bodies match a server with identity on, where actor is optional", () => {
+  checkBody(
+    identityBody("/api/v1/boards", "post"),
+    boardCreateFields,
+    boardCreateRequired,
+    boardCreateUnused,
+    true,
+  );
+  checkBody(
+    identityBody("/api/v1/boards/{board}/cards", "post"),
+    cardCreateFields,
+    cardCreateRequired,
+    cardCreateUnused,
+    true,
+  );
+  checkBody(
+    identityBody("/api/v1/boards/{board}/cards/{card_id}/move", "post"),
+    cardMoveFields,
+    cardMoveRequired,
+    [],
+    true,
+  );
+  checkBody(
+    identityBody("/api/v1/boards/{board}/cards/{card_id}", "patch"),
+    cardEditFields,
+    cardEditRequired,
+    [],
+    true,
+  );
+  for (const [path, method] of WRITES) {
+    expect(identityBody(path, method).required ?? [], `${method} ${path}`).not.toContain("actor");
+    expect(bodySchema(path, method).required, `${method} ${path}`).toContain("actor");
+  }
+});
+
+test("with identity on, every write the app makes declares the token and its refusals", () => {
+  for (const [path, method] of WRITES) {
+    const found = identityOperation(path, method);
+    expect(found.security, `${method} ${path}`).toEqual([{ bearer: [] }]);
+    expect(Object.keys(found.responses)).toEqual(expect.arrayContaining(["401", "403", "503"]));
+  }
+  for (const [path, method] of [
+    ["/api/v1/boards", "get"],
+    ["/api/v1/boards/{board}/cards", "get"],
+    ["/api/v1/boards/{board}/cards/{card_id}", "get"],
+  ] as const) {
+    expect(identityOperation(path, method).security, `${method} ${path}`).toBeUndefined();
+  }
 });
 
 test("the card create body matches", () => {

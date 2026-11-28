@@ -15,6 +15,7 @@ from kaban import store as store_module
 from kaban.board_service import BoardService, InvalidError
 from kaban.config import ConfigError, load_settings
 from kaban.events import EventHub, EventIdGenerator
+from kaban.identity import ActorClaim
 from kaban.markdown_store import MarkdownStore
 from kaban.models import Board, Card, InvalidValue, NewCard, StoreError
 from tests.helpers import (
@@ -224,11 +225,17 @@ def test_service_refuses_bad_cards_and_nothing_is_written(
     tmp_path: Path, fields: dict[str, Any]
 ) -> None:
     service = make_service(tmp_path)
-    asyncio.run(service.create_board("alpha", "Alpha"))
-    asyncio.run(service.create_card("alpha", NewCard(title="First"), "me"))
+    asyncio.run(
+        service.create_board("alpha", "Alpha", actor=ActorClaim.unproven("owner"))
+    )
+    asyncio.run(
+        service.create_card("alpha", NewCard(title="First"), ActorClaim.unproven("me"))
+    )
     before = snapshot(tmp_path)
     with pytest.raises(InvalidError):
-        asyncio.run(service.create_card("alpha", NewCard(**fields), "me"))
+        asyncio.run(
+            service.create_card("alpha", NewCard(**fields), ActorClaim.unproven("me"))
+        )
     assert snapshot(tmp_path) == before
     reloaded = MarkdownStore(tmp_path)
     assert [c.id for c in reloaded.list_cards("alpha")] == ["task-0001"]
@@ -237,13 +244,21 @@ def test_service_refuses_bad_cards_and_nothing_is_written(
 @pytest.mark.parametrize("actor", ["", "   ", "a\nb", "a\x00", "a b"])
 def test_service_refuses_bad_actors(tmp_path: Path, actor: str) -> None:
     service = make_service(tmp_path)
-    asyncio.run(service.create_board("alpha", "Alpha"))
-    card = asyncio.run(service.create_card("alpha", NewCard(title="T"), "me"))
+    asyncio.run(
+        service.create_board("alpha", "Alpha", actor=ActorClaim.unproven("owner"))
+    )
+    card = asyncio.run(
+        service.create_card("alpha", NewCard(title="T"), ActorClaim.unproven("me"))
+    )
     before = snapshot(tmp_path)
     with pytest.raises(InvalidError):
-        asyncio.run(service.create_card("alpha", NewCard(title="T"), actor))
+        asyncio.run(
+            service.create_card("alpha", NewCard(title="T"), ActorClaim.unproven(actor))
+        )
     with pytest.raises(InvalidError):
-        asyncio.run(service.move_card("alpha", card.id, "propose", actor))
+        asyncio.run(
+            service.move_card("alpha", card.id, "propose", ActorClaim.unproven(actor))
+        )
     assert snapshot(tmp_path) == before
 
 
@@ -252,11 +267,17 @@ def test_service_refuses_bad_lanes_and_the_data_directory_still_loads(
     tmp_path: Path, lane: str
 ) -> None:
     service = make_service(tmp_path)
-    asyncio.run(service.create_board("alpha", "Alpha"))
-    card = asyncio.run(service.create_card("alpha", NewCard(title="T"), "me"))
+    asyncio.run(
+        service.create_board("alpha", "Alpha", actor=ActorClaim.unproven("owner"))
+    )
+    card = asyncio.run(
+        service.create_card("alpha", NewCard(title="T"), ActorClaim.unproven("me"))
+    )
     before = snapshot(tmp_path)
     with pytest.raises(InvalidError):
-        asyncio.run(service.move_card("alpha", card.id, lane, "me"))
+        asyncio.run(
+            service.move_card("alpha", card.id, lane, ActorClaim.unproven("me"))
+        )
     assert snapshot(tmp_path) == before
     assert MarkdownStore(tmp_path).get_card("alpha", card.id) == card
 
@@ -266,10 +287,14 @@ def test_service_refuses_bad_board_keys(tmp_path: Path, key: str) -> None:
     service = make_service(tmp_path)
     before = snapshot(tmp_path)
     with pytest.raises(InvalidError):
-        asyncio.run(service.create_board(key, "Name"))
+        asyncio.run(
+            service.create_board(key, "Name", actor=ActorClaim.unproven("owner"))
+        )
     for name in ("", "  ", "a\nb", "\x00"):
         with pytest.raises(InvalidError):
-            asyncio.run(service.create_board("alpha", name))
+            asyncio.run(
+                service.create_board("alpha", name, actor=ActorClaim.unproven("owner"))
+            )
     assert snapshot(tmp_path) == before
 
 
@@ -286,9 +311,15 @@ def test_domain_objects_refuse_bad_values_on_construction() -> None:
 
 def test_every_field_at_its_limits_survives_a_reload(tmp_path: Path) -> None:
     service = make_service(tmp_path)
-    asyncio.run(service.create_board("a" + "b" * 19, "N" * 500))
+    asyncio.run(
+        service.create_board(
+            "a" + "b" * 19, "N" * 500, actor=ActorClaim.unproven("owner")
+        )
+    )
     board = "a" + "b" * 19
-    first = asyncio.run(service.create_card(board, NewCard(title="first"), "me"))
+    first = asyncio.run(
+        service.create_card(board, NewCard(title="first"), ActorClaim.unproven("me"))
+    )
     limits = [
         NewCard(title="T" * 1000, body="", impact=1, urgency=1, ai_budget_usd=0),
         NewCard(
@@ -310,9 +341,13 @@ def test_every_field_at_its_limits_survives_a_reload(tmp_path: Path) -> None:
     ]
     saved = [first]
     for new in limits:
-        saved.append(asyncio.run(service.create_card(board, new, "me")))
+        saved.append(
+            asyncio.run(service.create_card(board, new, ActorClaim.unproven("me")))
+        )
     for lane in ("propose", "approve", "implement", "verify", "needs-input", "archive"):
-        saved[-1] = asyncio.run(service.move_card(board, saved[-1].id, lane, "me"))
+        saved[-1] = asyncio.run(
+            service.move_card(board, saved[-1].id, lane, ActorClaim.unproven("me"))
+        )
     reloaded = MarkdownStore(tmp_path)
     assert reloaded.list_cards(board) == saved
     assert reloaded.get_board(board) == service.get_board(board)
@@ -392,10 +427,12 @@ def create_twenty(data_dir: Path, *, locked: bool) -> list[str]:
         service = YieldingService(MarkdownStore(data_dir), hub, EventIdGenerator())
         if not locked:
             service._lock = NoLock()  # type: ignore[assignment]
-        await service.create_board("alpha", "Alpha")
+        await service.create_board("alpha", "Alpha", actor=ActorClaim.unproven("owner"))
         cards = await asyncio.gather(
             *(
-                service.create_card("alpha", NewCard(title=f"C{n}"), "me")
+                service.create_card(
+                    "alpha", NewCard(title=f"C{n}"), ActorClaim.unproven("me")
+                )
                 for n in range(20)
             )
         )
@@ -424,12 +461,16 @@ def test_a_huge_integer_budget_is_a_domain_refusal(tmp_path: Path) -> None:
     with pytest.raises(InvalidValue):
         plain_card(ai_budget_usd=10**400)
     service = make_service(tmp_path)
-    asyncio.run(service.create_board("alpha", "Alpha"))
+    asyncio.run(
+        service.create_board("alpha", "Alpha", actor=ActorClaim.unproven("owner"))
+    )
     before = snapshot(tmp_path)
     with pytest.raises(InvalidError):
         asyncio.run(
             service.create_card(
-                "alpha", NewCard(title="A", ai_budget_usd=10**400), "me"
+                "alpha",
+                NewCard(title="A", ai_budget_usd=10**400),
+                ActorClaim.unproven("me"),
             )
         )
     assert snapshot(tmp_path) == before

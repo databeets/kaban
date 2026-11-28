@@ -2,6 +2,7 @@ import { parseWorkflow } from "../workflow/parse";
 import { isLaneSlug } from "../workflow/types";
 import type { LaneSlug, Workflow } from "../workflow/types";
 import { CARD_ID } from "./ids";
+import { getToken } from "./token";
 import type {
   Board,
   BoardCreate,
@@ -18,9 +19,21 @@ import { boardFields, cardCreatedFields, cardFields } from "./types";
 export const ACTOR = "owner";
 export const REQUEST_TIMEOUT_MS = 10_000;
 
+/** A write refused with 401: the server wants an access token. `hadToken`: one was sent. */
+export interface AccessTokenRefused {
+  hadToken: boolean;
+}
+
 export type ApiResult<T> =
   | { ok: true; value: T }
-  | { ok: false; kind: "refused"; status: number; error: string }
+  | {
+      ok: false;
+      kind: "refused";
+      status: number;
+      error: string;
+      /** Set for a write refused with 401; every other refusal leaves it out. */
+      accessToken?: AccessTokenRefused;
+    }
   | { ok: false; kind: "address"; status: number; error: string }
   /** An edit based on an old revision (`card` is the card as it is now), or on a card file changed by hand (`card` is null). */
   | { ok: false; kind: "conflict"; error: string; card: CardDetail | null }
@@ -29,6 +42,29 @@ export type ApiResult<T> =
 export type Failure = Exclude<ApiResult<never>, { ok: true }>;
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+type Method = "GET" | "POST" | "PATCH" | "PUT";
+
+/** The methods that change something; only they carry the access token. */
+const WRITE_METHODS: readonly Method[] = ["POST", "PATCH", "PUT"];
+
+/** The headers of a request: JSON for a body, and the token on a write when one is held. */
+export function requestHeaders(
+  method: Method,
+  hasBody: boolean,
+  token: string | null,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (hasBody) headers["Content-Type"] = "application/json";
+  if (token !== null && WRITE_METHODS.includes(method)) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+/** The access token part of a failure, for a write refused with 401; null otherwise. */
+export function accessTokenRefused(failure: Failure): AccessTokenRefused | null {
+  return failure.kind === "refused" ? (failure.accessToken ?? null) : null;
+}
 
 function jsonTypeOf(value: unknown): JsonType | "other" {
   if (value === null) return "null";
@@ -121,9 +157,11 @@ export interface Client {
 export function createClient(
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
   timeoutMs: number = REQUEST_TIMEOUT_MS,
+  /** The token to send on writes, read at each request; reads never send one. */
+  token: () => string | null = getToken,
 ): Client {
   async function request<T>(
-    method: "GET" | "POST" | "PATCH",
+    method: Method,
     path: string,
     body: object | undefined,
     parse: (json: unknown) => T | undefined,
@@ -142,10 +180,10 @@ export function createClient(
     const exchange = async (): Promise<ApiResult<T>> => {
       try {
         const init: RequestInit = { method, signal: controller.signal };
-        if (body !== undefined) {
-          init.headers = { "Content-Type": "application/json" };
-          init.body = JSON.stringify(body);
-        }
+        const sent = WRITE_METHODS.includes(method) ? token() : null;
+        const headers = requestHeaders(method, body !== undefined, sent);
+        if (Object.keys(headers).length > 0) init.headers = headers;
+        if (body !== undefined) init.body = JSON.stringify(body);
         const response = await fetchImpl(path, init);
         let json: unknown;
         try {
@@ -164,6 +202,15 @@ export function createClient(
         }
         // A gateway that cannot reach the server answers 502 or 504: that is no answer from it.
         if (response.status === 502 || response.status === 504) return UNREACHABLE;
+        if (response.status === 401 && WRITE_METHODS.includes(method)) {
+          return {
+            ok: false,
+            kind: "refused",
+            status: 401,
+            error: error !== "" ? error : "The server needs an access token for changes",
+            accessToken: { hadToken: sent !== null },
+          };
+        }
         if (response.status === 409 && conflictCard !== undefined) {
           return {
             ok: false,

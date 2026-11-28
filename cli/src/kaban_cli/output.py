@@ -188,11 +188,13 @@ def print_error(
     as_json: bool,
     multiline: bool = False,
     card: JsonObject | None = None,
+    hint: str | None = None,
 ) -> None:
     """One line on standard error: `kaban: <message>`, or with `--json` an
     object holding the message and the HTTP status (`null` when there was no
     HTTP answer). A conflict also passes the card as it is now: as a third key
-    in JSON, and as its revision at the end of the text line."""
+    in JSON, and as its revision at the end of the text line. A `hint` (for a
+    refused access token) ends the text line and is left out of JSON."""
     if as_json:
         error: JsonObject = {"error": message, "status": status}
         if card is not None:
@@ -202,5 +204,7 @@ def print_error(
         line = "kaban: " + safe(message, "\n" if multiline else "")
         if card is not None and "revision" in card:
             line += f" (the card is now at revision {safe(str(card['revision']))})"
+        if hint is not None:
+            line += f" ({safe(hint)})"
     sys.stderr.write(line + "\n")
     sys.stderr.flush()
