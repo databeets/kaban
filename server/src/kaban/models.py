@@ -1,0 +1,237 @@
+"""The domain: boards and cards as plain frozen dataclasses, and their API JSON."""
+
+import math
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from kaban.lanes import LANES
+from kaban.text import check_line, check_single_line, check_text
+
+CARD_ID_PATTERN = re.compile(r"^[a-z]{4}-([0-9]{4,})$")
+BOARD_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9]{1,19}$")
+TIMESTAMP_PATTERN = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+)
+
+
+class StoreError(Exception):
+    """The store cannot start or cannot read what it holds."""
+
+
+class InvalidValue(ValueError):
+    """A field of a board or card has a value the domain refuses."""
+
+
+def _check(name: str, check: Callable[[], object]) -> None:
+    """Run a check that raises ValueError; re-raise it naming the field."""
+    try:
+        check()
+    except ValueError as error:
+        raise InvalidValue(f"{name} {error}") from None
+
+
+def _string(name: str, value: object) -> str:
+    if not isinstance(value, str):
+        raise InvalidValue(f"{name} must be a string")
+    return value
+
+
+def _optional_line(name: str, value: str | None) -> None:
+    if value is not None:
+        _check(name, lambda: check_line(_string(name, value)))
+
+
+def _score(name: str, value: int | None) -> None:
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 3:
+        raise InvalidValue(f"{name} must be an integer from 1 to 3")
+
+
+def _check_budget(budget: float | None) -> None:
+    """A budget is a finite, non-negative number that fits a float."""
+    if budget is None:
+        return
+    if isinstance(budget, bool) or not isinstance(budget, int | float):
+        raise InvalidValue("ai_budget_usd must be a number")
+    try:
+        number = float(budget)  # an int above about 1e308 does not fit
+    except OverflowError:
+        raise InvalidValue("ai_budget_usd is too large") from None
+    if not math.isfinite(number) or number < 0:
+        raise InvalidValue("ai_budget_usd must be a finite number, not negative")
+
+
+def check_timestamp(name: str, value: str) -> None:
+    _string(name, value)
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise InvalidValue(f"{name} must be YYYY-MM-DDTHH:MM:SSZ") from None
+    if TIMESTAMP_PATTERN.fullmatch(value) is None:
+        raise InvalidValue(f"{name} must be YYYY-MM-DDTHH:MM:SSZ")
+
+
+def check_board_key(value: str) -> None:
+    if not isinstance(value, str) or BOARD_KEY_PATTERN.fullmatch(value) is None:
+        raise InvalidValue("key must be 2 to 20 lowercase letters or digits")
+
+
+def check_actor(value: str) -> None:
+    """The actor named in a write: a non-blank single line."""
+    _check("actor", lambda: check_single_line(_string("actor", value)))
+
+
+def check_card_type(value: str) -> None:
+    """`change`, `note`, or `duty:` and a name with no white space."""
+    is_duty = value.startswith("duty:") and len(value) > 5
+    if value not in ("change", "note") and not (
+        is_duty and not any(char.isspace() for char in value[5:])
+    ):
+        raise InvalidValue("type must be change, note or duty:<name>")
+
+
+def utc_now() -> datetime:
+    """The current time, in UTC."""
+    return datetime.now(UTC)
+
+
+def format_timestamp(moment: datetime) -> str:
+    """Format a time as `YYYY-MM-DDTHH:MM:SSZ`, in UTC with whole seconds."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def card_number(card_id: str) -> int:
+    """The number in a card id such as `task-0042`, as an integer."""
+    match = CARD_ID_PATTERN.fullmatch(card_id)
+    if match is None:
+        raise ValueError(f"not a card id: {card_id!r}")
+    return int(match.group(1))
+
+
+def format_card_id(number: int) -> str:
+    """The card id for a number: `task-` and at least four digits."""
+    return f"task-{number:04d}"
+
+
+@dataclass(frozen=True)
+class Board:
+    key: str
+    name: str
+    created: str
+
+    def __post_init__(self) -> None:
+        check_board_key(self.key)
+        _check("name", lambda: check_single_line(_string("name", self.name)))
+        check_timestamp("created", self.created)
+
+
+@dataclass(frozen=True)
+class NewCard:
+    """What a client may set when creating a card."""
+
+    title: str
+    body: str = ""
+    type: str | None = None
+    goal: str | None = None
+    impact: int | None = None
+    urgency: int | None = None
+    source: str | None = None
+    repo: str | None = None
+    change: str | None = None
+    depends_on: tuple[str, ...] = ()
+    ai_budget_usd: float | None = None
+    external_ref: str | None = None
+
+
+@dataclass(frozen=True)
+class Card:
+    id: str
+    board: str
+    title: str
+    lane: str
+    revision: int
+    created: str
+    updated: str
+    body: str = ""
+    type: str | None = None
+    goal: str | None = None
+    impact: int | None = None
+    urgency: int | None = None
+    source: str | None = None
+    repo: str | None = None
+    change: str | None = None
+    depends_on: tuple[str, ...] = ()
+    ai_budget_usd: float | None = None
+    external_ref: str | None = None
+
+    def __post_init__(self) -> None:
+        if CARD_ID_PATTERN.fullmatch(_string("id", self.id)) is None:
+            raise InvalidValue("id must look like task-0001")
+        check_board_key(self.board)
+        _check("title", lambda: check_single_line(_string("title", self.title)))
+        if self.lane not in LANES:
+            raise InvalidValue("lane must be one of the seven lanes")
+        if (
+            isinstance(self.revision, bool)
+            or not isinstance(self.revision, int)
+            or self.revision < 1
+        ):
+            raise InvalidValue("revision must be an integer from 1")
+        check_timestamp("created", self.created)
+        check_timestamp("updated", self.updated)
+        _check("body", lambda: check_text(_string("body", self.body), multiline=True))
+        if self.type is not None:
+            check_card_type(_string("type", self.type))
+            _check("type", lambda: check_line(self.type or ""))
+        for name in ("goal", "source", "repo", "change", "external_ref"):
+            _optional_line(name, getattr(self, name))
+        _score("impact", self.impact)
+        _score("urgency", self.urgency)
+        _check_budget(self.ai_budget_usd)
+        self._check_depends_on()
+
+    def _check_depends_on(self) -> None:
+        if not isinstance(self.depends_on, tuple):
+            raise InvalidValue("depends_on must be a tuple of card ids")
+        for card_id in self.depends_on:
+            if (
+                not isinstance(card_id, str)
+                or CARD_ID_PATTERN.fullmatch(card_id) is None
+            ):
+                raise InvalidValue("depends_on must hold card ids")
+        if len(set(self.depends_on)) != len(self.depends_on):
+            raise InvalidValue("depends_on must not repeat an id")
+
+
+def board_json(board: Board) -> dict[str, Any]:
+    return {"key": board.key, "name": board.name, "created": board.created}
+
+
+def card_json(card: Card, *, with_body: bool) -> dict[str, Any]:
+    """A card as the API returns it; unset optional fields are null."""
+    data: dict[str, Any] = {
+        "id": card.id,
+        "board": card.board,
+        "title": card.title,
+        "lane": card.lane,
+        "type": card.type,
+        "goal": card.goal,
+        "impact": card.impact,
+        "urgency": card.urgency,
+        "source": card.source,
+        "repo": card.repo,
+        "change": card.change,
+        "depends_on": list(card.depends_on),
+        "ai_budget_usd": card.ai_budget_usd,
+        "external_ref": card.external_ref,
+        "revision": card.revision,
+        "created": card.created,
+        "updated": card.updated,
+    }
+    if with_body:
+        data["body"] = card.body
+    return data

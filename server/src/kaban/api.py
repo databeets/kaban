@@ -1,0 +1,377 @@
+"""The HTTP layer: routes, error shapes and the event stream."""
+
+import asyncio
+import json
+import logging
+from collections.abc import Mapping
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
+from starlette.types import Receive, Scope, Send
+
+from kaban.board_service import (
+    BoardService,
+    ConflictError,
+    InvalidError,
+    NotFoundError,
+)
+from kaban.events import Event, EventHub, Subscription
+from kaban.lanes import Lane
+from kaban.models import board_json, card_json
+from kaban.requests import BoardCreate, CardCreate, CardMove
+from kaban.safety import (
+    ABORT_CONNECTION_KEY,
+    BAD_HOST_STATUS,
+    BAD_ORIGIN_STATUS,
+    BODY_TOO_LARGE_STATUS,
+    UNSUPPORTED_BODY_STATUS,
+    RequestGuard,
+)
+
+KEEPALIVE_SECONDS = 15.0
+DISCONNECT_WAIT_SECONDS = 1.0
+logger = logging.getLogger("uvicorn.error")
+_warned_about_abort = False
+API_PREFIX = "/api/v1"
+
+
+class ErrorBody(BaseModel):
+    error: str
+
+
+ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    UNSUPPORTED_BODY_STATUS: {
+        "model": ErrorBody,
+        "description": "The request body is not declared as JSON.",
+    },
+    BODY_TOO_LARGE_STATUS: {
+        "model": ErrorBody,
+        "description": "The request body is over the size limit.",
+    },
+    BAD_HOST_STATUS: {"model": ErrorBody, "description": "The Host is not loopback."},
+    BAD_ORIGIN_STATUS: {
+        "model": ErrorBody,
+        "description": "The Origin of a POST is not loopback.",
+    },
+    400: {"model": ErrorBody, "description": "The request is invalid."},
+    404: {"model": ErrorBody, "description": "The board or card does not exist."},
+    409: {"model": ErrorBody, "description": "The request clashes with existing data."},
+}
+
+
+class KabanApp(FastAPI):
+    """FastAPI with its default 422 validation entries left out of the OpenAPI."""
+
+    def openapi(self) -> dict[str, Any]:
+        schema = super().openapi()
+        for path_item in schema.get("paths", {}).values():
+            for operation in path_item.values():
+                operation.get("responses", {}).pop("422", None)
+        components = schema.get("components", {}).get("schemas", {})
+        components.pop("HTTPValidationError", None)
+        components.pop("ValidationError", None)
+        return schema
+
+
+def body_schema(model: type[BaseModel]) -> dict[str, Any]:
+    """The OpenAPI request body for a route that reads its body itself."""
+    schema = model.model_json_schema()
+    return {
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": schema}},
+        }
+    }
+
+
+class RepeatedKeyError(ValueError):
+    """A JSON object has the same key twice."""
+
+
+def _object_without_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise RepeatedKeyError
+    return dict(pairs)
+
+
+async def read_body[M: BaseModel](request: Request, model: type[M]) -> M:
+    """Read and validate the JSON body. This runs after the 404 lookups.
+
+    The body is not a FastAPI parameter: FastAPI would validate it (400) before the
+    handler could look up the board and card (404).
+    """
+    raw = await request.body()
+    try:
+        data = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_object_without_repeats
+        )
+    except UnicodeDecodeError:
+        raise InvalidError("body is not valid UTF-8") from None
+    except RepeatedKeyError:
+        raise InvalidError("body has a repeated key") from None
+    except ValueError, RecursionError:
+        raise InvalidError("body is not valid JSON") from None
+    try:
+        return model.model_validate(data, strict=True)
+    except ValidationError as error:
+        raise InvalidError(_message(error.errors()[0], skip=0)) from None
+
+
+def create_app(
+    service: BoardService,
+    hub: EventHub,
+    keepalive_seconds: float = KEEPALIVE_SECONDS,
+) -> FastAPI:
+    app = KabanApp(
+        title="Kaban",
+        version="0.1.0",
+        responses=ERROR_RESPONSES,
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+        redoc_url=None,
+        redirect_slashes=False,
+    )
+    app.add_middleware(RequestGuard)
+    _add_error_handlers(app)
+
+    async def known_board(board: str) -> str:
+        """Answer 404 for an unknown board before the body is looked at.
+
+        `async` keeps this on the event loop, the only thread that touches the store.
+        """
+        service.get_board(board)
+        return board
+
+    async def known_card(
+        board: Annotated[str, Depends(known_board)], card_id: str
+    ) -> str:
+        """Answer 404 for an unknown card before the body is looked at."""
+        service.get_card(board, card_id)
+        return card_id
+
+    CardIdInPath = Annotated[str, Depends(known_card)]
+    BoardKeyInPath = Annotated[str, Depends(known_board)]
+    api = APIRouter(prefix=API_PREFIX)
+
+    @api.post("/boards", status_code=201, openapi_extra=body_schema(BoardCreate))
+    async def create_board(request: Request) -> dict[str, Any]:
+        body = await read_body(request, BoardCreate)
+        board = await service.create_board(body.key, body.name)
+        return board_json(board)
+
+    @api.get("/boards")
+    async def list_boards() -> dict[str, Any]:
+        return {"boards": [board_json(board) for board in service.list_boards()]}
+
+    @api.post(
+        "/boards/{board}/cards",
+        status_code=201,
+        openapi_extra=body_schema(CardCreate),
+    )
+    async def create_card(board: BoardKeyInPath, request: Request) -> dict[str, Any]:
+        body = await read_body(request, CardCreate)
+        card = await service.create_card(board, body.to_new_card(), body.actor)
+        return card_json(card, with_body=True)
+
+    @api.get("/boards/{board}/cards")
+    async def list_cards(
+        board: BoardKeyInPath, lane: Lane | None = None
+    ) -> dict[str, Any]:
+        cards = service.list_cards(board, lane)
+        return {"cards": [card_json(card, with_body=False) for card in cards]}
+
+    @api.post(
+        "/boards/{board}/cards/{card_id}/move", openapi_extra=body_schema(CardMove)
+    )
+    async def move_card(
+        board: BoardKeyInPath, card_id: CardIdInPath, request: Request
+    ) -> dict[str, Any]:
+        body = await read_body(request, CardMove)
+        card = await service.move_card(board, card_id, body.lane, body.actor)
+        return card_json(card, with_body=False)
+
+    @api.get("/events/stream")
+    async def stream(board: str | None = None) -> Response:
+        if board is not None:
+            service.get_board(board)
+        return EventStream(hub, hub.subscribe(board), keepalive_seconds)
+
+    app.include_router(api)
+    return app
+
+
+class EventStream(Response):
+    """The server-sent events response for one subscriber.
+
+    It is written by hand, not with Starlette's StreamingResponse, because it has
+    to stop in the middle of a write: a subscriber the hub dropped may be blocked
+    on a full socket, and nothing else would close that connection.
+    """
+
+    media_type = "text/event-stream"
+
+    def __init__(
+        self, hub: EventHub, subscription: Subscription, keepalive_seconds: float
+    ) -> None:
+        super().__init__()
+        self._hub = hub
+        self._subscription = subscription
+        self._keepalive_seconds = keepalive_seconds
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        subscription = self._subscription
+        _warn_once_if_no_abort(scope)
+        watchers = [
+            asyncio.create_task(subscription.dropped.wait()),
+            asyncio.create_task(_wait_for_disconnect(receive)),
+        ]
+        try:
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [
+                        (b"content-type", b"text/event-stream; charset=utf-8"),
+                        (b"cache-control", b"no-cache"),
+                    ],
+                }
+            )
+            chunk: str | None = ": connected\n\n"
+            while chunk is not None and await _write(send, chunk, watchers):
+                chunk = await self._next_chunk(watchers)
+            if subscription.dropped.is_set():
+                abort = scope.get(ABORT_CONNECTION_KEY)
+                if abort is not None:
+                    abort()
+                    # Let the server see the disconnect before this app returns, so
+                    # it does not log an error for a response left unfinished.
+                    await asyncio.wait({watchers[1]}, timeout=DISCONNECT_WAIT_SECONDS)
+        finally:
+            self._hub.unsubscribe(subscription)
+            for watcher in watchers:
+                watcher.cancel()
+
+    async def _next_chunk(self, watchers: list[asyncio.Task[Any]]) -> str | None:
+        """The next message to write; a keep-alive comment when idle; None to stop."""
+        waiting = asyncio.create_task(self._subscription.queue.get())
+        done, _ = await asyncio.wait(
+            {waiting, *watchers},
+            timeout=self._keepalive_seconds,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if waiting in done:
+            return _sse_message(waiting.result())
+        waiting.cancel()
+        if any(watcher in done for watcher in watchers):
+            return None
+        return ": keep-alive\n\n"
+
+
+def _warn_once_if_no_abort(scope: Scope) -> None:
+    """Say, once, that dropped subscribers cannot be disconnected promptly."""
+    global _warned_about_abort
+    if ABORT_CONNECTION_KEY not in scope and not _warned_about_abort:
+        _warned_about_abort = True
+        logger.warning(
+            "kaban: cannot reach the connection to abort it; a subscriber that "
+            "stops reading will keep its connection until it reads again "
+            "(Uvicorn's internals may have changed)"
+        )
+
+
+async def _write(send: Send, text: str, watchers: list[asyncio.Task[Any]]) -> bool:
+    """Send one chunk, giving up if the subscriber is dropped or the client leaves.
+
+    Returns False when it gave up. A write blocked on a full socket is cancelled.
+    """
+
+    async def write() -> None:
+        await send(
+            {"type": "http.response.body", "body": text.encode(), "more_body": True}
+        )
+
+    writing = asyncio.create_task(write())
+    done, _ = await asyncio.wait(
+        {writing, *watchers}, return_when=asyncio.FIRST_COMPLETED
+    )
+    if writing in done:
+        writing.result()
+        return True
+    writing.cancel()
+    return False
+
+
+async def _wait_for_disconnect(receive: Receive) -> None:
+    while (await receive())["type"] != "http.disconnect":
+        pass
+
+
+def _sse_message(event: Event) -> str:
+    data = json.dumps(event.to_json(), separators=(",", ":"))
+    return f"event: card.moved\nid: {event.id}\ndata: {data}\n\n"
+
+
+def _error(
+    status: int, message: str, headers: Mapping[str, str] | None = None
+) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status, headers=headers)
+
+
+def _message(error: Mapping[str, Any], skip: int) -> str:
+    """A short message of our own for a validation error.
+
+    `skip` drops the first location part when FastAPI adds one ("query").
+    """
+    parts = [str(part) for part in error["loc"] if not isinstance(part, int)]
+    field = ".".join(parts[skip:])
+    kind = error["type"]
+    if kind in ("model_type", "model_attributes_type", "dict_type"):
+        return "body must be a JSON object"
+    if not field:
+        return str(error.get("ctx", {}).get("error", "body is invalid"))
+    if kind == "missing":
+        return f"{field} is required"
+    if kind == "extra_forbidden":
+        return f"{field} is not allowed"
+    if kind == "value_error":
+        return f"{field} {error['ctx']['error']}"
+    if kind == "literal_error":
+        return f"{field} is not an accepted value"
+    if kind in ("string_pattern_mismatch", "string_too_short"):
+        return f"{field} has an invalid form"
+    if kind in ("greater_than_equal", "less_than_equal"):
+        return f"{field} is out of range"
+    return f"{field} is invalid"
+
+
+def _add_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError) -> Any:
+        return _error(400, _message(exc.errors()[0], skip=1))
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException) -> Any:
+        messages = {404: "not found", 405: "method not allowed"}
+        message = messages.get(exc.status_code, str(exc.detail))
+        return _error(exc.status_code, message, exc.headers)
+
+    @app.exception_handler(NotFoundError)
+    async def not_found(request: Request, exc: NotFoundError) -> Any:
+        return _error(404, str(exc))
+
+    @app.exception_handler(ConflictError)
+    async def conflict(request: Request, exc: ConflictError) -> Any:
+        return _error(409, str(exc))
+
+    @app.exception_handler(InvalidError)
+    async def invalid(request: Request, exc: InvalidError) -> Any:
+        return _error(400, str(exc))
+
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, exc: Exception) -> Any:
+        return _error(500, "internal error")

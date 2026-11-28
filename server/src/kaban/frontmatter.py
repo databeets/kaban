@@ -1,0 +1,177 @@
+"""Board and card files: YAML frontmatter between `---` lines, then a body."""
+
+from typing import Any
+
+import yaml
+
+from kaban.models import Board, Card, InvalidValue, StoreError
+
+FrontmatterValue = str | int | float | list[str]
+
+
+class FileFormatError(StoreError):
+    """A file does not have the format this server writes."""
+
+
+def board_to_text(board: Board) -> str:
+    data: dict[str, FrontmatterValue] = {
+        "key": board.key,
+        "name": board.name,
+        "created": board.created,
+    }
+    return _join(data, "")
+
+
+def card_to_text(card: Card) -> str:
+    """Write a card: fixed key order, optional fields only when set."""
+    data: dict[str, FrontmatterValue] = {
+        "id": card.id,
+        "board": card.board,
+        "title": card.title,
+        "lane": card.lane,
+    }
+    optional: dict[str, FrontmatterValue | None] = {
+        "type": card.type,
+        "goal": card.goal,
+        "impact": card.impact,
+        "urgency": card.urgency,
+        "source": card.source,
+        "repo": card.repo,
+        "change": card.change,
+        "depends_on": list(card.depends_on) or None,
+        "ai_budget_usd": card.ai_budget_usd,
+        "external_ref": card.external_ref,
+    }
+    for key, value in optional.items():
+        if value is not None:
+            data[key] = value
+    data["revision"] = card.revision
+    data["created"] = card.created
+    data["updated"] = card.updated
+    return _join(data, card.body)
+
+
+def board_from_text(text: str) -> Board:
+    data, _ = _split(text)
+    try:
+        board = Board(
+            key=_required_str(data, "key"),
+            name=_required_str(data, "name"),
+            created=_required_str(data, "created"),
+        )
+    except InvalidValue as error:
+        raise FileFormatError(str(error)) from None
+    _refuse_leftovers(data)
+    return board
+
+
+def card_from_text(text: str) -> Card:
+    data, body = _split(text)
+    depends_on = data.pop("depends_on", [])
+    if not isinstance(depends_on, list) or not all(
+        isinstance(item, str) for item in depends_on
+    ):
+        raise FileFormatError("depends_on must be a list of strings")
+    try:
+        card = _card_from_data(data, depends_on, body)
+    except InvalidValue as error:
+        raise FileFormatError(str(error)) from None
+    _refuse_leftovers(data)
+    return card
+
+
+def _card_from_data(data: dict[str, Any], depends_on: list[str], body: str) -> Card:
+    return Card(
+        id=_required_str(data, "id"),
+        board=_required_str(data, "board"),
+        title=_required_str(data, "title"),
+        lane=_required_str(data, "lane"),
+        type=_optional_str(data, "type"),
+        goal=_optional_str(data, "goal"),
+        impact=_optional_int(data, "impact"),
+        urgency=_optional_int(data, "urgency"),
+        source=_optional_str(data, "source"),
+        repo=_optional_str(data, "repo"),
+        change=_optional_str(data, "change"),
+        depends_on=tuple(depends_on),
+        ai_budget_usd=_optional_number(data, "ai_budget_usd"),
+        external_ref=_optional_str(data, "external_ref"),
+        revision=_required_int(data, "revision"),
+        created=_required_str(data, "created"),
+        updated=_required_str(data, "updated"),
+        body=body,
+    )
+
+
+def _join(data: dict[str, FrontmatterValue], body: str) -> str:
+    frontmatter = yaml.safe_dump(
+        data,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+        width=10**9,
+    )
+    return f"---\n{frontmatter}---\n\n{body}\n"
+
+
+def _split(text: str) -> tuple[dict[str, Any], str]:
+    """Split a file into its frontmatter mapping and its body."""
+    lines = text.split("\n")
+    if lines[0] != "---":
+        raise FileFormatError("the file does not start with ---")
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        raise FileFormatError("the frontmatter has no closing ---") from None
+    try:
+        data = yaml.safe_load("\n".join(lines[1:end]))
+    except yaml.YAMLError as error:
+        raise FileFormatError(f"the frontmatter is not valid YAML: {error}") from error
+    if not isinstance(data, dict):
+        raise FileFormatError("the frontmatter is not a mapping")
+    body = "\n".join(lines[end + 1 :])
+    body = body.removeprefix("\n").removesuffix("\n")
+    return data, body
+
+
+def _required_str(data: dict[str, Any], key: str) -> str:
+    value = data.pop(key, None)
+    if not isinstance(value, str):
+        raise FileFormatError(f"{key} must be a string")
+    return value
+
+
+def _optional_str(data: dict[str, Any], key: str) -> str | None:
+    if key not in data:
+        return None
+    return _required_str(data, key)
+
+
+def _required_int(data: dict[str, Any], key: str) -> int:
+    value = data.pop(key, None)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise FileFormatError(f"{key} must be an integer")
+    return value
+
+
+def _optional_int(data: dict[str, Any], key: str) -> int | None:
+    if key not in data:
+        return None
+    return _required_int(data, key)
+
+
+def _optional_number(data: dict[str, Any], key: str) -> float | None:
+    if key not in data:
+        return None
+    value = data.pop(key)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise FileFormatError(f"{key} must be a number")
+    try:
+        return float(value)
+    except OverflowError:
+        raise FileFormatError(f"{key} is too large") from None
+
+
+def _refuse_leftovers(data: dict[str, Any]) -> None:
+    if data:
+        raise FileFormatError(f"unknown keys: {', '.join(sorted(map(str, data)))}")

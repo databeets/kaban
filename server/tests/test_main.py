@@ -1,0 +1,181 @@
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import httpx
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+        return port
+
+
+def start(env: dict[str, str]) -> subprocess.Popen[str]:
+    return subprocess.Popen(
+        [sys.executable, "-m", "kaban"],
+        env={**os.environ, **env},
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+def test_serves_on_configured_port_and_stops_on_sigterm(tmp_path: Path) -> None:
+    port = free_port()
+    process = start({"KABAN_DATA_DIR": str(tmp_path / "d"), "KABAN_PORT": str(port)})
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                response = httpx.get(f"http://127.0.0.1:{port}/api/v1/boards")
+                break
+            except httpx.TransportError:
+                assert time.monotonic() < deadline, "server did not start"
+                time.sleep(0.1)
+        assert response.status_code == 200
+        process.send_signal(signal.SIGTERM)
+        # Uvicorn finishes its shutdown, then re-raises the signal it caught.
+        assert process.wait(timeout=10) in (0, -signal.SIGTERM)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        if process.stderr:
+            process.stderr.close()
+
+
+def test_bad_config_exits_with_status_2_and_one_line(tmp_path: Path) -> None:
+    for bad in ({"KABAN_PORT": "notaport"}, {"KABAN_STORAGE": "sqlite"}):
+        process = start({"KABAN_DATA_DIR": str(tmp_path / "d"), **bad})
+        _, stderr = process.communicate(timeout=10)
+        assert process.returncode == 2
+        assert len(stderr.strip().splitlines()) == 1
+
+
+def test_unparsable_file_exits_with_status_2_and_leaves_it(tmp_path: Path) -> None:
+    board = tmp_path / "boards" / "alpha" / "board.md"
+    board.parent.mkdir(parents=True)
+    board.write_bytes(b"garbage")
+    process = start({"KABAN_DATA_DIR": str(tmp_path), "KABAN_PORT": str(free_port())})
+    _, stderr = process.communicate(timeout=10)
+    assert process.returncode == 2
+    assert "board.md" in stderr
+    assert board.read_bytes() == b"garbage"
+
+
+def test_data_dir_that_is_a_file_exits_with_status_2(tmp_path: Path) -> None:
+    blocked = tmp_path / "file"
+    blocked.write_text("x")
+    process = start({"KABAN_DATA_DIR": str(blocked), "KABAN_PORT": str(free_port())})
+    _, stderr = process.communicate(timeout=10)
+    assert process.returncode == 2
+    assert len(stderr.strip().splitlines()) == 1
+
+
+def test_missing_data_dir_is_created_and_default_is_data_in_cwd(
+    tmp_path: Path,
+) -> None:
+    port = free_port()
+    work = tmp_path / "work"
+    work.mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "KABAN_DATA_DIR"}
+    process = subprocess.Popen(
+        [sys.executable, "-m", "kaban"],
+        env={**env, "KABAN_PORT": str(port)},
+        cwd=work,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                response = httpx.post(
+                    f"http://127.0.0.1:{port}/api/v1/boards",
+                    json={"key": "alpha", "name": "A", "actor": "o"},
+                )
+                break
+            except httpx.TransportError:
+                assert time.monotonic() < deadline
+                time.sleep(0.1)
+        assert response.status_code == 201
+        assert (work / "data/boards/alpha/board.md").is_file()
+    finally:
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=10)
+        if process.stderr:
+            process.stderr.close()
+
+
+def test_ports_out_of_range_exit_with_status_2(tmp_path: Path) -> None:
+    for port in ("0", "65536"):
+        process = start({"KABAN_DATA_DIR": str(tmp_path / "d"), "KABAN_PORT": port})
+        process.communicate(timeout=10)
+        assert process.returncode == 2
+
+
+def test_sigterm_stops_the_server_even_with_readers_on_the_stream(
+    tmp_path: Path,
+) -> None:
+    port = free_port()
+    process = start({"KABAN_DATA_DIR": str(tmp_path / "d"), "KABAN_PORT": str(port)})
+    base = f"http://127.0.0.1:{port}"
+    stop = threading.Event()
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                httpx.post(
+                    f"{base}/api/v1/boards",
+                    json={"key": "alpha", "name": "A", "actor": "o"},
+                )
+                break
+            except httpx.TransportError:
+                assert time.monotonic() < deadline
+                time.sleep(0.1)
+
+        def read_forever() -> None:
+            try:
+                with (
+                    httpx.Client(timeout=None) as client,
+                    client.stream("GET", f"{base}/api/v1/events/stream") as stream,
+                ):
+                    for _ in stream.iter_lines():
+                        if stop.is_set():
+                            return
+            except httpx.HTTPError:
+                return
+
+        def create_cards() -> None:
+            while not stop.is_set():
+                try:
+                    httpx.post(
+                        f"{base}/api/v1/boards/alpha/cards",
+                        json={"title": "T", "actor": "o"},
+                        timeout=2,
+                    )
+                except httpx.HTTPError:
+                    return
+                time.sleep(0.05)
+
+        threads = [threading.Thread(target=read_forever, daemon=True) for _ in range(2)]
+        threads.append(threading.Thread(target=create_cards, daemon=True))
+        for thread in threads:
+            thread.start()
+        time.sleep(1)  # both readers are connected and receiving events
+        started = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=15)
+        # The grace period is 2 s; allow a margin, but it must not wait for clients.
+        assert time.monotonic() - started < 6
+    finally:
+        stop.set()
+        if process.poll() is None:
+            process.kill()
+        if process.stderr:
+            process.stderr.close()

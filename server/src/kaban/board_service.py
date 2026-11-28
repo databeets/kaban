@@ -1,0 +1,169 @@
+"""The operations on boards and cards. Every write runs under one lock."""
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
+
+from kaban.events import Event, EventHub, EventIdGenerator
+from kaban.models import (
+    Board,
+    Card,
+    InvalidValue,
+    NewCard,
+    check_actor,
+    format_timestamp,
+    utc_now,
+)
+from kaban.store import Store
+
+
+class ServiceError(Exception):
+    """A request the service refuses. The message is shown to the client."""
+
+
+class NotFoundError(ServiceError):
+    """A board or card does not exist."""
+
+
+class ConflictError(ServiceError):
+    """The request clashes with what exists."""
+
+
+class InvalidError(ServiceError):
+    """The request names something that is not valid."""
+
+
+class BoardService:
+    """One writer: check, build the new value, save, then publish, all under a lock."""
+
+    def __init__(
+        self,
+        store: Store,
+        hub: EventHub,
+        event_ids: EventIdGenerator,
+        now: Callable[[], datetime] = utc_now,
+    ) -> None:
+        self._store = store
+        self._hub = hub
+        self._event_ids = event_ids
+        self._now = now
+        self._lock = asyncio.Lock()
+
+    def list_boards(self) -> list[Board]:
+        return self._store.list_boards()
+
+    def get_board(self, key: str) -> Board:
+        board = self._store.get_board(key)
+        if board is None:
+            raise NotFoundError("board not found")
+        return board
+
+    def get_card(self, board: str, card_id: str) -> Card:
+        self.get_board(board)
+        card = self._store.get_card(board, card_id)
+        if card is None:
+            raise NotFoundError("card not found")
+        return card
+
+    def list_cards(self, board: str, lane: str | None = None) -> list[Card]:
+        self.get_board(board)
+        return self._store.list_cards(board, lane)
+
+    async def create_board(self, key: str, name: str) -> Board:
+        async with self._lock:
+            if self._store.get_board(key) is not None:
+                raise ConflictError("a board with that key already exists")
+            board = self._build(
+                lambda: Board(key=key, name=name, created=format_timestamp(self._now()))
+            )
+            await self._save_board(board)
+            return board
+
+    async def create_card(self, board: str, new: NewCard, actor: str) -> Card:
+        async with self._lock:
+            self._build(lambda: check_actor(actor))
+            self.get_board(board)
+            self._check_dependencies(board, new.depends_on)
+            stamp = format_timestamp(self._now())
+            card = self._build(
+                lambda: Card(
+                    id=self._store.next_card_id(),
+                    board=board,
+                    title=new.title,
+                    lane="inbox",
+                    revision=1,
+                    created=stamp,
+                    updated=stamp,
+                    body=new.body,
+                    type=new.type,
+                    goal=new.goal,
+                    impact=new.impact,
+                    urgency=new.urgency,
+                    source=new.source,
+                    repo=new.repo,
+                    change=new.change,
+                    depends_on=new.depends_on,
+                    ai_budget_usd=new.ai_budget_usd,
+                    external_ref=new.external_ref,
+                )
+            )
+            await self._save_card(card)
+            self._publish(card, from_lane=None, actor=actor)
+            return card
+
+    async def move_card(self, board: str, card_id: str, lane: str, actor: str) -> Card:
+        async with self._lock:
+            self._build(lambda: check_actor(actor))
+            card = self.get_card(board, card_id)
+            if card.lane == lane:
+                return card
+            moved = self._build(
+                lambda: replace(
+                    card,
+                    lane=lane,
+                    revision=card.revision + 1,
+                    updated=format_timestamp(self._now()),
+                )
+            )
+            await self._save_card(moved)
+            self._publish(moved, from_lane=card.lane, actor=actor)
+            return moved
+
+    @staticmethod
+    def _build[T](make: Callable[[], T]) -> T:
+        """Build a value; the domain's refusal becomes a 400-class error."""
+        try:
+            return make()
+        except InvalidValue as error:
+            raise InvalidError(str(error)) from None
+
+    # The two saves are async so that a store which waits (a database, or a file
+    # write moved to a thread) can be used inside the writer lock, which is what
+    # keeps the check, the id and the save together.
+    async def _save_board(self, board: Board) -> None:
+        self._store.save_board(board)
+
+    async def _save_card(self, card: Card) -> None:
+        self._store.save_card(card)
+
+    def _check_dependencies(self, board: str, depends_on: tuple[str, ...]) -> None:
+        # Also checked by the request model; kept here for callers that skip it.
+        if len(set(depends_on)) != len(depends_on):
+            raise InvalidError("depends_on must not repeat an id")
+        for card_id in depends_on:
+            if self._store.get_card(board, card_id) is None:
+                raise InvalidError("depends_on names a card that is not on this board")
+
+    def _publish(self, card: Card, from_lane: str | None, actor: str) -> None:
+        event = Event(
+            id=self._event_ids.next_id(),
+            at=card.updated,
+            board=card.board,
+            card=card.id,
+            lane=card.lane,
+            from_lane=from_lane,
+            revision=card.revision,
+            actor=actor,
+        )
+        self._hub.publish(event)

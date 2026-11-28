@@ -2,7 +2,7 @@
 
 Kaban is a kanban board that acts as the system of record for a personal "AI factory". Cards move through lanes (Inbox, Propose, Approve, Implement, Verify, Needs input, Archive), and moving a card triggers AI agent work.
 
-Status: design stage, nothing built yet (as of 2026-11-27).
+Status: first slice built (boards, cards, move events); see `openspec/changes/`.
 
 Stack: Python managed with `uv` (for now).
 
@@ -18,6 +18,7 @@ Stack: Python managed with `uv` (for now).
 
 - `server/`: the backend (first).
 - `web/`: the web frontend (later, same repo).
+- `design/`: the approved board mock-up (`design/board-mockup/`) and the Kaban logo (`design/logo/`), as references.
 - The macOS app will live in its own repo.
 
 ## Setup
@@ -29,6 +30,83 @@ Stack: Python managed with `uv` (for now).
 
 - Requirements live as OpenSpec changes in `openspec/`.
 - Checks are written from the scenarios before the implementation.
+
+## Running the server
+
+From the repository root:
+
+```
+KABAN_DATA_DIR=/absolute/path/to/data uv run --project server kaban
+```
+
+Settings, all environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KABAN_DATA_DIR` | `./data` | Where boards and cards are kept as Markdown files. Created if missing. |
+| `KABAN_STORAGE` | `markdown` | Storage backend. `markdown` is the only one. |
+| `KABAN_PORT` | `4100` | TCP port, 1 to 65535. |
+
+A bad value makes the server print one line to stderr and exit with status 2 without listening.
+
+The server listens on `127.0.0.1` only. The HTTP API is under `/api/v1`; every other path outside `/api/` answers 404 and is reserved for a web app. The server is ready when `GET /api/v1/boards` answers.
+
+Create the `factory` board:
+
+```
+curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"factory","name":"Factory","actor":"owner"}'
+```
+
+Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST with an `Origin` header needs a loopback origin (403); a POST must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400).
+
+The generated API description is at `http://127.0.0.1:4100/api/openapi.json` and a page to try it at `http://127.0.0.1:4100/api/docs`.
+
+Quality gate, run from `server/`:
+
+```
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy
+uv run pytest
+```
+
+## Web app
+
+The board is a single-page app in `web/` (React, TypeScript and Vite). Node 26 and npm 11 are needed for development only; the built app is static files. Everything below runs from `web/`.
+
+```
+npm ci
+```
+
+Start a Kaban server first (see above), then either of:
+
+| Command | Address | Use |
+| --- | --- | --- |
+| `npm run dev` | `http://127.0.0.1:5173/` | Day-to-day work, with live reload. |
+| `npm run build && npm run preview` | `http://127.0.0.1:4173/` | The built app, as the server will serve it. |
+
+Both forward `/api` to the Kaban server at `http://127.0.0.1:${KABAN_PORT:-4100}`; set `KABAN_PORT` when the server listens on another port, for example `KABAN_PORT=4111 npm run dev`.
+
+Open the app at `http://127.0.0.1:<port>` or `http://localhost:<port>`, never over `https`, a LAN address or another host name: the Kaban server refuses any other `Host` or `Origin` (421 and 403), and the app then tells you which address to use.
+
+The preview server sends the same `Content-Security-Policy` and `X-Content-Type-Options: nosniff` as the Kaban server will when it serves the app (the policy allows no inline scripts or styles, no `eval` and no form submission). The development server does not, because its live-reload code is injected inline, so check policy problems on the preview server. The server itself serves the built app only after the change `add-web-app-serving`; until then use the two commands above.
+
+The app's API types are written by hand in `src/api/types.ts` and checked against the server's OpenAPI document. With a server running, `npm run api:snapshot` saves that document to `src/api/openapi.snapshot.json` (it uses `KABAN_PORT` too); the contract test reads the saved file.
+
+Quality gate, all of which must exit 0 (`npm run check` runs them in this order):
+
+```
+npm ci
+npm run typecheck
+npm run lint
+npm run format:check
+npm test
+npm run build
+```
+
+`npm run build` also runs `npm run check:dist`, which fails when the build refers to another origin, holds inline code or a `data:` URL, or contains a file type the server does not serve. `npm run check:contrast` checks the colour pairs the app draws against WCAG AA in both themes.
+
+Dependencies are pinned to exact versions in `package.json` and `package-lock.json`, and `.npmrc` sets `min-release-age=14` (only versions published more than 14 days ago are resolved), `strict-allow-scripts=true` (a dependency install script nobody approved fails the install), `save-exact=true` and `engine-strict=true`. After any dependency change, check that `npm approve-scripts --allow-scripts-pending` lists nothing and that `npm audit signatures` passes. Install scripts are approved or denied with `npm approve-scripts`, recorded in `allowScripts` in `package.json`.
 
 ## Licence
 

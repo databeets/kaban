@@ -1,0 +1,304 @@
+import json
+import logging
+import re
+import socket
+import subprocess
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import uvicorn
+
+from kaban.events import EventHub
+from tests.helpers import build_app_and_hub
+
+OWNER = {"actor": "owner"}
+
+
+@dataclass(frozen=True)
+class Running:
+    url: str
+    hub: EventHub
+
+
+@contextmanager
+def running_server(
+    data_dir: Path, keepalive_seconds: float = 15.0
+) -> Iterator[Running]:
+    """Run the app under uvicorn in a thread."""
+    app, hub = build_app_and_hub(data_dir, keepalive_seconds)
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=0,
+        log_level="warning",
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 5
+        while not server.started:
+            assert time.monotonic() < deadline, "server did not start"
+            time.sleep(0.01)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        yield Running(f"http://127.0.0.1:{port}", hub)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+class Message:
+    """One parsed SSE message."""
+
+    def __init__(self) -> None:
+        self.fields: dict[str, str] = {}
+
+    @property
+    def data(self) -> dict[str, Any]:
+        loaded: dict[str, Any] = json.loads(self.fields["data"])
+        return loaded
+
+
+def read_message(lines: Iterator[str]) -> Message:
+    """Read lines up to the next message; comment lines are skipped."""
+    message = Message()
+    for line in lines:
+        if line.startswith(":"):
+            continue
+        if line == "":
+            if message.fields:
+                return message
+            continue
+        name, _, value = line.partition(": ")
+        message.fields[name] = value
+    raise AssertionError("stream ended")
+
+
+def test_events_arrive_framed_and_in_time(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        with api.stream("GET", "/api/v1/events/stream", timeout=5) as stream:
+            assert stream.status_code == 200
+            assert stream.headers["content-type"].startswith("text/event-stream")
+            assert stream.headers["cache-control"] == "no-cache"
+            lines = stream.iter_lines()
+
+            card = api.post(
+                "/api/v1/boards/alpha/cards", json={"title": "T", **OWNER}
+            ).json()
+            responded = time.monotonic()
+            created = read_message(lines)
+            assert time.monotonic() - responded < 1
+            assert created.fields["event"] == "card.moved"
+            assert created.fields["id"] == created.data["id"]
+            assert created.data["key"] == f"{card['id']}:inbox:1"
+            assert created.data["from"] is None
+
+            api.post(
+                f"/api/v1/boards/alpha/cards/{card['id']}/move",
+                json={"lane": "propose", "actor": "agent:triage"},
+            )
+            responded = time.monotonic()
+            moved = read_message(lines)
+            assert time.monotonic() - responded < 1
+            assert moved.data["key"] == f"{card['id']}:propose:2"
+            assert moved.data["from"] == "inbox"
+            assert moved.data["actor"] == "agent:triage"
+            assert moved.fields["id"] > created.fields["id"]
+
+
+def test_filtered_stream_skips_other_boards(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        for key in ("alpha", "beta"):
+            api.post("/api/v1/boards", json={"key": key, "name": key, **OWNER})
+        with api.stream(
+            "GET", "/api/v1/events/stream?board=alpha", timeout=5
+        ) as stream:
+            lines = stream.iter_lines()
+            api.post("/api/v1/boards/beta/cards", json={"title": "B", **OWNER})
+            alpha = api.post(
+                "/api/v1/boards/alpha/cards", json={"title": "A", **OWNER}
+            ).json()
+            first = read_message(lines)
+            assert first.data["board"] == "alpha"
+            assert first.data["card"] == alpha["id"]
+
+
+def test_stream_for_unknown_board_is_404(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server:
+        response = httpx.get(f"{server.url}/api/v1/events/stream?board=nosuch")
+        assert response.status_code == 404
+        assert response.json()["error"]
+
+
+def test_refused_requests_emit_nothing(tmp_path: Path) -> None:
+    with (
+        running_server(tmp_path, keepalive_seconds=0.2) as server,
+        httpx.Client(base_url=server.url) as api,
+    ):
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        card = api.post(
+            "/api/v1/boards/alpha/cards", json={"title": "T", **OWNER}
+        ).json()
+        with api.stream("GET", "/api/v1/events/stream", timeout=5) as stream:
+            lines = stream.iter_lines()
+            api.post(
+                f"/api/v1/boards/alpha/cards/{card['id']}/move",
+                json={"lane": "done", **OWNER},
+            )
+            api.post(
+                f"/api/v1/boards/alpha/cards/{card['id']}/move",
+                json={"lane": "inbox", **OWNER},
+            )
+            api.post("/api/v1/boards/alpha/cards", json={"actor": "owner"})
+            # Keep-alive comments prove the stream is alive and idle.
+            comments = 0
+            for line in lines:
+                assert not line.startswith(("event:", "data:"))
+                comments += line.startswith(": keep-alive")
+                if comments >= 2:
+                    break
+
+
+def test_every_subscriber_gets_each_event_once(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        with (
+            api.stream("GET", "/api/v1/events/stream", timeout=5) as one,
+            api.stream("GET", "/api/v1/events/stream", timeout=5) as two,
+        ):
+            api.post("/api/v1/boards/alpha/cards", json={"title": "T", **OWNER})
+            ids = [read_message(s.iter_lines()).data["id"] for s in (one, two)]
+            assert ids[0] == ids[1]
+
+
+def test_subscriber_is_removed_after_client_disconnects(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        assert server.hub.subscriber_count == 0
+        with api.stream("GET", "/api/v1/events/stream", timeout=5) as stream:
+            assert next(stream.iter_lines()) == ": connected"
+            assert server.hub.subscriber_count == 1
+        deadline = time.monotonic() + 5
+        while server.hub.subscriber_count and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert server.hub.subscriber_count == 0
+
+
+def server_side_established(server_port: int, client_port: int) -> bool:
+    """Whether the server's end of this connection is ESTABLISHED, per `lsof`."""
+    output = subprocess.run(
+        ["lsof", "-nP", f"-iTCP:{server_port}"], capture_output=True, text=True
+    ).stdout
+    server_end = rf"127\.0\.0\.1:{server_port}->127\.0\.0\.1:{client_port} "
+    return re.search(server_end + r"\(ESTABLISHED\)", output) is not None
+
+
+class Records(logging.Handler):
+    """Collects log records, to check what the server library logged."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def test_subscriber_that_stops_reading_is_dropped_and_others_are_not(
+    tmp_path: Path,
+) -> None:
+    total = 20_000
+    records = Records()
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        logging.getLogger("uvicorn.error").addHandler(records)
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        port = int(server.url.rsplit(":", 1)[1])
+
+        # Subscriber A connects and then never reads.
+        stalled = socket.socket()
+        stalled.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        stalled.connect(("127.0.0.1", port))
+        client_port = stalled.getsockname()[1]
+        stalled.sendall(
+            b"GET /api/v1/events/stream HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        )
+        deadline = time.monotonic() + 5
+        while server.hub.subscriber_count < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert server_side_established(port, client_port)
+
+        # Subscriber B reads everything in a thread.
+        seen: set[str] = set()
+
+        def read_all() -> None:
+            with (
+                httpx.Client(base_url=server.url, timeout=60) as reader,
+                reader.stream("GET", "/api/v1/events/stream") as stream,
+            ):
+                for line in stream.iter_lines():
+                    if line.startswith("id: "):
+                        seen.add(line[4:])
+                        if len(seen) == total:
+                            return
+
+        reader_thread = threading.Thread(target=read_all)
+        reader_thread.start()
+        deadline = time.monotonic() + 5
+        while server.hub.subscriber_count < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        statuses: set[int] = set()
+        dropped_at = 0.0
+        for _ in range(total):
+            response = api.post(
+                "/api/v1/boards/alpha/cards", json={"title": "T", **OWNER}
+            )
+            statuses.add(response.status_code)
+            if not dropped_at and server.hub.subscriber_count == 1:
+                dropped_at = time.monotonic()  # A was dropped; B is still there
+                # Without A reading anything, its connection must close within 1 s.
+                while server_side_established(port, client_port):
+                    assert time.monotonic() - dropped_at < 1, "still ESTABLISHED"
+                    time.sleep(0.02)
+        reader_thread.join(timeout=60)
+        assert statuses == {201}
+        assert len(seen) == total
+        assert dropped_at, "the stalled subscriber was never dropped"
+
+        # A resumes reading: some events, then the end of the connection.
+        stalled.settimeout(10)
+        received = b""
+        try:
+            while chunk := stalled.recv(65536):
+                received += chunk
+        except ConnectionResetError:
+            pass
+        stalled.close()
+        assert 0 < received.count(b"event: card.moved") < total
+    # An expected drop must not look like an error to whoever reads the log.
+    errors = [r.getMessage() for r in records.records if r.levelno >= logging.ERROR]
+    assert errors == []
+    logging.getLogger("uvicorn.error").removeHandler(records)
+
+
+def test_board_create_emits_nothing_and_ids_sort_across_boards(
+    tmp_path: Path,
+) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        api.post("/api/v1/boards", json={"key": "beta", "name": "B", **OWNER})
+        with api.stream("GET", "/api/v1/events/stream", timeout=5) as stream:
+            lines = stream.iter_lines()
+            api.post("/api/v1/boards", json={"key": "gamma", "name": "G", **OWNER})
+            for board in ("alpha", "beta", "alpha"):
+                api.post(f"/api/v1/boards/{board}/cards", json={"title": "T", **OWNER})
+            messages = [read_message(lines) for _ in range(3)]
+        assert [m.data["board"] for m in messages] == ["alpha", "beta", "alpha"]
+        ids = [m.fields["id"] for m in messages]
+        assert ids == sorted(set(ids))
