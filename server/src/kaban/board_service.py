@@ -223,21 +223,12 @@ class BoardService:
                 # can change in between, as nothing here awaits.
                 entry=partial(self.card_entry, card),
                 run=self.visit_run(card),
-                question_authors=self._question_authors(card),
             )
             for board in self._store.list_boards()
             for workflow in (self._store.get_workflow(board.key),)
             for card in self._store.list_cards(board.key)
         ]
         return compute_overview(held, self._now(), self._hub.last_id, group, limit)
-
-    def _question_authors(self, card: Card) -> tuple[str, ...]:
-        """The author of each of the card's open questions, in the order asked."""
-        thread = self.comment_thread(card)
-        if not thread.open_questions:
-            return ()
-        authors = {comment.id: comment.author for comment in thread.comments}
-        return tuple(authors[question] for question in thread.open_questions)
 
     async def create_board(
         self,

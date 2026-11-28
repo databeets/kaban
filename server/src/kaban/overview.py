@@ -46,7 +46,6 @@ class HeldCard:
     no body), which an overview entry carries as `card`. It is called only for
     the entries an answer returns, so a counts-only read builds none. `run` is
     the run of the card's current visit to its lane, open or ended, or None.
-    `question_authors` names the author of each of the card's open questions.
     """
 
     board: Board
@@ -54,7 +53,6 @@ class HeldCard:
     card: Card
     entry: Callable[[], dict[str, Any]]
     run: Run | None
-    question_authors: tuple[str, ...] = ()
 
 
 def seconds(timestamp: str) -> int:
@@ -146,17 +144,6 @@ def _is_open(item: _Computed) -> bool:
     return item.held.run is not None and item.held.run.state in _OPEN
 
 
-def _waits_on_me(item: _Computed) -> bool:
-    """In a gate lane, or, in any lane but a done one, with an open question
-    asked by someone who is not an owner of the card's board."""
-    if item.kind == "gate":
-        return True
-    workflow = item.held.workflow
-    return item.kind != "done" and any(
-        workflow.actor_kind(author) != "owner" for author in item.held.question_authors
-    )
-
-
 def _claimed(item: _Computed) -> int:
     run = item.held.run
     assert run is not None  # only open runs are in that group
@@ -168,7 +155,7 @@ def _claimed(item: _Computed) -> int:
 _RULES: dict[
     str, tuple[Callable[[_Computed, int], bool], Callable[[_Computed], int]]
 ] = {
-    "waiting-on-me": (lambda item, now: _waits_on_me(item), lambda i: i.entered),
+    "waiting-on-me": (lambda item, now: item.kind == "gate", lambda i: i.entered),
     "agents-working": (lambda item, now: _is_open(item), _claimed),
     "waiting-outside": (lambda item, now: item.kind == "waiting", lambda i: i.entered),
     "stuck": (lambda item, now: bool(item.reasons), lambda i: i.entered),

@@ -456,10 +456,17 @@ def test_two_thousand_cards_answer_within_a_second(
         started = time.perf_counter()
         response = client.get("/api/v1/overview")
         elapsed = time.perf_counter() - started
+        started = time.perf_counter()
+        badge = client.get("/api/v1/overview?group=waiting-on-me&limit=0")
+        badge_elapsed = time.perf_counter() - started
+    assert badge.status_code == 200 and badge_elapsed < 1.0
     assert response.status_code == 200
     body = response.json()
     with capsys.disabled():
-        print(f"\noverview of 2,000 cards answered in {elapsed * 1000:.1f} ms")
+        print(
+            f"\noverview of 2,000 cards answered in {elapsed * 1000:.1f} ms, "
+            f"the badge read in {badge_elapsed * 1000:.1f} ms"
+        )
     assert elapsed < 1.0
     assert (
         group(body, "waiting-on-me")["count"] + group(body, "agents-working")["count"]
@@ -607,45 +614,3 @@ def test_a_counts_only_read_builds_no_card_entry(
     full = service.overview()
     # Every entry the answer returns is built once per group it is in.
     assert len(built) == sum(len(g["entries"]) for g in full["groups"]) == 30
-
-
-# An open question waits for the owner
-
-
-def test_an_agents_question_in_the_inbox_waits_until_answered(
-    tmp_path: Path,
-) -> None:
-    client, hub, data_dir = build_client(tmp_path)
-    with client:
-        runs = Runs(client, hub, data_dir)
-        runs.board()
-        card = runs.card()
-        done = runs.card()
-        runs.moved(done, "archive")
-
-        def ask(card_id: str, actor: str) -> None:
-            response = client.post(
-                f"/api/v1/boards/alpha/cards/{card_id}/comments",
-                json={"actor": actor, "kind": "question", "text": "Which?"},
-            )
-            assert response.status_code == 201
-
-        ask(card, "owner")
-        assert membership(client.get("/api/v1/overview").json(), card) == []
-        ask(card, "agent:writer")
-        ask(done, "agent:writer")
-        body = client.get("/api/v1/overview").json()
-        assert membership(body, card) == ["waiting-on-me"]
-        assert membership(body, done) == ["recently-done"]
-        entry = group(body, "waiting-on-me")["entries"][0]
-        assert entry["lane_name"] == "Inbox"
-        assert entry["card"]["open_questions"] == ["c1", "c2"]
-        counts = client.get("/api/v1/overview?group=waiting-on-me&limit=0").json()
-        assert counts["groups"][0]["count"] == 1
-        answered = client.post(
-            f"/api/v1/boards/alpha/cards/{card}/comments",
-            json={**OWNER, "kind": "answer", "answers": "c2", "text": "This."},
-        )
-        assert answered.status_code == 201
-        # Only the owner's own question is open now.
-        assert membership(client.get("/api/v1/overview").json(), card) == []

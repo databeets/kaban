@@ -70,7 +70,6 @@ def held(
     entered: str | None = None,
     the_run: Run | None = None,
     title: str = "A card",
-    asked_by: tuple[str, ...] = (),
 ) -> HeldCard:
     card_id = f"task-{number:04d}"
     stamp = entered or ago(minutes=1)
@@ -92,7 +91,6 @@ def held(
         card=card,
         entry=lambda: dict(entry),
         run=the_run,
-        question_authors=asked_by,
     )
 
 
@@ -486,7 +484,6 @@ def counted(cards: list[HeldCard]) -> tuple[list[HeldCard], list[str]]:
             card=item.card,
             entry=entry,
             run=item.run,
-            question_authors=item.question_authors,
         )
 
     return [wrap(item) for item in cards], built
@@ -513,51 +510,3 @@ def test_one_group_and_a_limit_build_only_what_is_returned() -> None:
     built.clear()
     answer(cards, group="recently-done")
     assert built == ["task-0021"]
-
-
-# An open question waits for the owner, in any lane but a done one
-
-
-OWNERS = DEFAULT_WORKFLOW
-
-
-def test_an_agents_question_in_the_inbox_waits_on_me() -> None:
-    body = answer(
-        [held(1, "inbox", ALPHA, OWNERS, asked_by=("agent:writer",))], limit=100
-    )
-    assert membership(body, "task-0001") == ["waiting-on-me"]
-    entry = entry_of(body, "waiting-on-me", "task-0001")
-    assert entry["lane_name"] == "Inbox" and entry["reasons"] == []
-
-
-def test_an_answered_or_an_owners_question_does_not() -> None:
-    assert membership(answer([held(1, "inbox", ALPHA, OWNERS)]), "task-0001") == []
-    owners = answer([held(1, "inbox", ALPHA, OWNERS, asked_by=("owner",))])
-    assert membership(owners, "task-0001") == []
-    # A dispatcher is not an owner either.
-    mixed = answer(
-        [held(1, "propose", ALPHA, OWNERS, asked_by=("owner", "dispatcher"))]
-    )
-    assert membership(mixed, "task-0001") == ["waiting-on-me"]
-
-
-def test_a_question_in_a_done_lane_does_not_wait() -> None:
-    body = answer([held(1, "archive", ALPHA, OWNERS, asked_by=("agent:x",))])
-    assert membership(body, "task-0001") == ["recently-done"]
-
-
-def test_a_gate_card_with_a_question_is_listed_once() -> None:
-    body = answer([held(1, "approve", asked_by=("agent:planner",))])
-    assert ids(body, "waiting-on-me") == ["task-0001"]
-    assert group(body, "waiting-on-me")["count"] == 1
-
-
-def test_question_cards_count_order_and_cap_as_any_entry() -> None:
-    cards = [
-        held(1, "approve", entered=ago(days=1)),
-        held(2, "inbox", entered=ago(days=3), asked_by=("agent:a",)),
-        held(3, "propose", entered=ago(days=2), asked_by=("agent:b",)),
-    ]
-    body = answer(cards, group="waiting-on-me", limit=2)
-    assert group(body, "waiting-on-me")["count"] == 3
-    assert ids(body, "waiting-on-me") == ["task-0002", "task-0003"]

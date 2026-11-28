@@ -385,13 +385,13 @@ curl localhost:4100/api/v1/overview
 
 | Group | Holds every card | Ordered by |
 | --- | --- | --- |
-| `waiting-on-me` | in a lane of kind `gate`, or in any lane but a `done` one with an open question asked by someone who is not an owner of its board | `lane_entered`, oldest first |
+| `waiting-on-me` | in a lane of kind `gate` | `lane_entered`, oldest first |
 | `agents-working` | whose `run` is `claimed` or `running`, in any lane | the run's `claimed`, oldest first |
 | `waiting-outside` | in a lane of kind `waiting` | `lane_entered`, oldest first |
 | `stuck` | with at least one stuck reason | `lane_entered`, oldest first |
 | `recently-done` | in a lane of kind `done` it entered within the last 7 days | `lane_entered`, newest first |
 
-Ties are ordered by board key, then card number. An agent's question thus reaches the owner's count even on a board whose workflow moves no card to a gate for it; a card in a gate lane is listed once, and answering the question takes it out again. A card is in every group whose rule it meets, so a card that waits on the owner for too long is in both `waiting-on-me` and `stuck`, and each `count` counts its own group: do not add them up. A card in a `queue` lane, or in an `agent` lane with no open run, is in no group unless it is stuck. The stuck reasons, listed in `reasons` of every entry in this order (`[]` when there are none):
+Ties are ordered by board key, then card number. A card is in every group whose rule it meets, so a card that waits on the owner for too long is in both `waiting-on-me` and `stuck`, and each `count` counts its own group: do not add them up. A card in a `queue` lane, or in an `agent` lane with no open run, is in no group unless it is stuck. The stuck reasons, listed in `reasons` of every entry in this order (`[]` when there are none):
 
 - `run-failed`: the card's `run` (the run of its current visit to its lane) ended `failed`; it clears when the card leaves the lane;
 - `run-aged`: its run is still open, and the lane's `run_stuck_after` has passed since the run's `claimed`;
