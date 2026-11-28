@@ -6,6 +6,8 @@ source and, for the content of a file, the line and place.
 """
 
 import argparse
+import os
+import stat
 import sys
 
 from kaban_cli.errors import UsageError
@@ -46,13 +48,17 @@ def definition_from_options(
 
 def _read(source: str, name: str) -> bytes:
     """The source's bytes, at most one more than the limit: that is enough to
-    tell "at" from "over" without holding more, whatever the source is."""
+    tell "at" from "over" without holding more, whatever the source is.
+
+    A path must be a regular file. It is opened so that it cannot block (a
+    named pipe nothing writes to would otherwise wait for ever), and what was
+    opened is then looked at before anything is read.
+    """
     try:
         if source == STDIN:
             raw = sys.stdin.buffer.read(MAX_FILE_BYTES + 1)
         else:
-            with open(source, "rb") as file:
-                raw = file.read(MAX_FILE_BYTES + 1)
+            raw = _read_regular_file(source, name)
     except OSError as error:
         raise UsageError(f"cannot read {name}: {error.strerror}") from None
     if len(raw) > MAX_FILE_BYTES:
@@ -60,3 +66,16 @@ def _read(source: str, name: str) -> bytes:
             f"{name} is larger than {MAX_FILE_BYTES} bytes, which no workflow is"
         )
     return raw
+
+
+def _read_regular_file(path: str, name: str) -> bytes:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise UsageError(
+                f"{name} is not a regular file (a folder, a pipe or a device)"
+            )
+        with os.fdopen(descriptor, "rb", closefd=False) as file:
+            return file.read(MAX_FILE_BYTES + 1)
+    finally:
+        os.close(descriptor)

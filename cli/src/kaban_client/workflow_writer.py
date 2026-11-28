@@ -20,8 +20,10 @@ from typing import Any
 
 from kaban_client.workflow_form import (
     MAX_DEPTH,
+    MAX_KEY_CHARS,
     WorkflowFileError,
     child_path,
+    excerpt,
     item_path,
     may_be_plain,
 )
@@ -56,7 +58,7 @@ def _clean(value: Any, path: str, depth: int) -> dict[str, Any] | list[Any] | st
     if depth >= MAX_DEPTH:
         raise WorkflowFileError(
             f"the workflow is nested more than {MAX_DEPTH} levels deep at "
-            f"{path or 'the top'}"
+            f"{excerpt(path) or 'the top'}"
         )
     if isinstance(value, dict):
         return {
@@ -69,9 +71,10 @@ def _clean(value: Any, path: str, depth: int) -> dict[str, Any] | list[Any] | st
             _clean(item, item_path(path, index), depth + 1)
             for index, item in enumerate(value)
         ]
-    shown = json.dumps(value)
+    shown = excerpt(json.dumps(value))
     raise WorkflowFileError(
-        f"the workflow holds {path} = {shown}, which a workflow file cannot hold"
+        f"the workflow holds {excerpt(path)} = {shown}, which a workflow file "
+        "cannot hold"
     )
 
 
@@ -81,7 +84,7 @@ def _block(value: dict[str, Any] | list[Any], indent: int) -> list[str]:
     lines: list[str] = []
     if isinstance(value, dict):
         for key, item in value.items():
-            head = f"{pad}{_text(key)}:"
+            head = f"{pad}{_key(key)}:"
             if isinstance(item, str):
                 lines.append(f"{head} {_text(item)}")
             elif not item:
@@ -105,6 +108,20 @@ def _block(value: dict[str, Any] | list[Any], indent: int) -> list[str]:
 
 def _empty(value: dict[str, Any] | list[Any]) -> str:
     return "{}" if isinstance(value, dict) else "[]"
+
+
+def _key(value: str) -> str:
+    """A key as written. The YAML library does not read a simple key back once
+    it is longer than about 1,024 characters, so a longer one is refused here
+    rather than printed as text that `workflow replace` would then refuse."""
+    written = _text(value)
+    if len(written) > MAX_KEY_CHARS:
+        raise WorkflowFileError(
+            f"the workflow holds a key of {len(written)} characters (written), "
+            f"more than the {MAX_KEY_CHARS} a workflow file can hold: "
+            f"{excerpt(written)}"
+        )
+    return written
 
 
 def _text(value: str) -> str:

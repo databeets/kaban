@@ -3,6 +3,8 @@
 
 import io
 import json
+import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -365,7 +367,9 @@ def test_a_missing_file_a_folder_and_empty_stdin_are_usage(
     server = stand_in(Reply(200, DEFAULT))
     for path in (str(tmp_path / "nothing"), str(tmp_path), ""):
         result = replace(capsys, server, "--workflow-file", path)
-        assert (result.code, result.out) == (2, "") and "cannot read" in result.err
+        assert (result.code, result.out) == (2, "") and (
+            "cannot read" in result.err or "not a regular file" in result.err
+        )
     stdin(monkeypatch, b"")
     result = replace(capsys, server, "--workflow-file", "-")
     assert result.code == 2 and "standard input" in result.err
@@ -815,3 +819,124 @@ def test_a_refused_token_gets_its_hint_on_a_replacement(
         capsys, "workflow", "replace", "--example", "factory", url=server.url, env=env
     )
     assert result.code == 1 and "KABAN_TOKEN" in result.err
+
+
+def test_a_named_pipe_nothing_writes_to_is_refused_without_waiting(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn, tmp_path: Path
+) -> None:
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    server = stand_in(Reply(200, DEFAULT))
+    started = time.monotonic()
+    result = replace(capsys, server, "--workflow-file", str(pipe))
+    assert time.monotonic() - started < 5
+    assert (result.code, result.out) == (2, "")
+    assert "not a regular file" in result.err and server.seen == []
+
+
+def test_a_device_is_refused(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(Reply(200, DEFAULT))
+    result = replace(capsys, server, "--workflow-file", "/dev/zero")
+    assert (result.code, result.out) == (2, "")
+    assert "not a regular file" in result.err and server.seen == []
+
+
+def test_json_with_a_byte_order_mark_is_read_as_json(
+    capsys: pytest.CaptureFixture[str],
+    stand_in: MakeStandIn,
+    source: Callable[[str | bytes], str],
+) -> None:
+    server = stand_in(Reply(200, DEFAULT))
+    content = b"\xef\xbb\xbf" + b'{"start": "a", "lanes": [], "n": 3}'
+    assert replace(capsys, server, "--workflow-file", source(content)).code == 0
+    assert server.seen[0].json()["workflow"] == {"start": "a", "lanes": [], "n": 3}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"a": ' + "[" * 65 + "]" * 65 + "}",
+        '{"n": 1e400}',
+        '{"n": ' + "9" * 401 + "}",
+        '{"n": ' + "9" * 5000 + "}",
+    ],
+)
+def test_json_beyond_the_limits_is_usage_in_the_clients_own_words(
+    capsys: pytest.CaptureFixture[str],
+    stand_in: MakeStandIn,
+    source: Callable[[str | bytes], str],
+    text: str,
+) -> None:
+    server = stand_in(Reply(200, DEFAULT))
+    result = replace(capsys, server, "--workflow-file", source(text))
+    assert (result.code, result.out) == (2, "") and server.seen == []
+    assert result.err.count("\n") == 1 and "sys." not in result.err
+    assert "int" not in result.err.lower().replace("integer", "").replace("print", "")
+
+
+def test_json_at_the_limits_is_sent(
+    capsys: pytest.CaptureFixture[str],
+    stand_in: MakeStandIn,
+    source: Callable[[str | bytes], str],
+) -> None:
+    server = stand_in(Reply(200, DEFAULT))
+    text = '{"a": ' + "[" * 63 + "]" * 63 + ', "n": ' + "9" * 400 + ', "f": 1.5e300}'
+    assert replace(capsys, server, "--workflow-file", source(text)).code == 0
+    sent = server.seen[0].json()["workflow"]
+    assert sent["n"] == int("9" * 400) and sent["f"] == 1.5e300
+
+
+def test_a_key_too_long_for_the_file_form_is_refused_in_text_only(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    body = {**DEFAULT, "k" * 1100: "v"}
+    server = stand_in(Reply(200, body))
+    result = show(capsys, server)
+    assert (result.code, result.out) == (6, "") and "--json" in result.err
+    assert len(result.err) < 500
+    as_json = show(capsys, server, "--json")
+    assert as_json.code == 0 and json.loads(as_json.out) == body
+    fits = stand_in(Reply(200, {**DEFAULT, "k" * 1000: "v"}))
+    assert show(capsys, fits).code == 0
+
+
+def test_an_error_quotes_only_a_short_piece_of_the_text(
+    capsys: pytest.CaptureFixture[str],
+    stand_in: MakeStandIn,
+    source: Callable[[str | bytes], str],
+) -> None:
+    server = stand_in(Reply(200, DEFAULT))
+    for text in (
+        "a: " + "x+" * 130_000 + "\n",
+        "a: b\n" + "k" * 100_000 + ": v\n" + "k" * 100_000 + ": w\n",
+        "a: &" + "n" * 100_000 + " b\n",
+        '{"a": 1, "' + "k" * 100_000 + '": 1, "' + "k" * 100_000 + '": 2}',
+    ):
+        result = replace(capsys, server, "--workflow-file", source(text))
+        assert result.code == 2 and len(result.err) < 1000, result.err[:200]
+    unknown = replace(capsys, server, "--example", "z" * 100_000)
+    assert unknown.code == 2 and len(unknown.err) < 400
+
+
+def test_board_create_with_a_token_and_no_actor(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(Reply(201, BOARD_ALPHA))
+    env = {"KABAN_TOKEN": TOKEN}
+    result = run(
+        capsys,
+        "board",
+        "create",
+        "alpha",
+        "Alpha",
+        "--example",
+        "factory",
+        url=server.url,
+        env=env,
+    )
+    assert result.code == 0, result.err
+    (seen,) = server.seen
+    assert seen.headers["authorization"] == f"Bearer {TOKEN}"
+    assert list(seen.json()) == ["key", "name", "workflow"]

@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any, NoReturn
 
-from kaban_cli import commands, workflow_commands
+from kaban_cli import commands
 from kaban_cli.errors import UsageError
 
 COMMAND_LIST = """\
@@ -445,11 +445,11 @@ def _add_workflow_commands(
         "show",
         "print a board's workflow as YAML that workflow replace takes back",
     )
-    show.set_defaults(run=workflow_commands.workflow_show)
+    show.set_defaults(run=commands.workflow_show)
     replace = leaf(
         subcommands,
         "replace",
         "replace a board's workflow (needs --workflow-file or --example)",
     )
     _add_workflow_source_options(replace)
-    replace.set_defaults(run=workflow_commands.workflow_replace)
+    replace.set_defaults(run=commands.workflow_replace)

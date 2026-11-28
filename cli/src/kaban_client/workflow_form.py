@@ -12,6 +12,13 @@ import unicodedata
 MAX_FILE_BYTES = 262_144
 # A workflow nests four levels deep; anything much deeper is not one.
 MAX_DEPTH = 16
+# JSON is not walked by an event reader, so it gets a limit of its own.
+MAX_JSON_DEPTH = 64
+# A key the YAML library cannot read back as a simple key is longer than about
+# 1,024 characters; a key written longer than this is refused by the writer.
+MAX_KEY_CHARS = 1_000
+# How much of an offending text a message quotes.
+EXCERPT_CHARS = 80
 
 _PLAIN_OTHERS = frozenset(" -_.")
 # Words that some readers take for a boolean or a null.
@@ -25,6 +32,12 @@ class WorkflowFileError(Exception):
 
     The message says what and, when it is known, where (`line 4`, `lanes[0].name`).
     """
+
+
+def excerpt(text: str, limit: int = EXCERPT_CHARS) -> str:
+    """At most `limit` characters of `text`, then `...` if there was more, so
+    that no message repeats a whole file's worth of someone's text."""
+    return text if len(text) <= limit else text[:limit] + "..."
 
 
 def may_be_plain(value: str) -> bool:

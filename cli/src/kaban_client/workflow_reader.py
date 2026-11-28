@@ -22,6 +22,7 @@ from kaban_client.workflow_form import (
     MAX_DEPTH,
     WorkflowFileError,
     child_path,
+    excerpt,
     item_path,
     may_be_plain,
 )
@@ -73,7 +74,7 @@ class _Frame:
             assert isinstance(value, str)  # a key is checked when it is read
             if value in self.keys:
                 raise WorkflowFileError(
-                    f"{where}: {_named(self.path)} has the key {value} twice"
+                    f"{where}: {_named(self.path)} has the key {excerpt(value)} twice"
                 )
             self.keys.add(value)
             self.key = value
@@ -136,21 +137,24 @@ def _open_collection(event: yaml.NodeEvent, stack: list[_Frame], where: str) -> 
 def _refuse_features(event: yaml.NodeEvent, where: str) -> None:
     if isinstance(event, yaml.AliasEvent):
         raise WorkflowFileError(
-            f"{where}: a workflow file holds no aliases (*{event.anchor}); "
-            f"{_QUOTE_HINT}"
+            f"{where}: a workflow file holds no aliases "
+            f"(*{excerpt(str(event.anchor))}); {_QUOTE_HINT}"
         )
     if event.anchor is not None:
         raise WorkflowFileError(
-            f"{where}: a workflow file holds no anchors (&{event.anchor})"
+            f"{where}: a workflow file holds no anchors (&{excerpt(event.anchor)})"
         )
     tag = getattr(event, "tag", None)
     if tag is not None:
-        raise WorkflowFileError(f"{where}: a workflow file holds no tags ({tag})")
+        raise WorkflowFileError(
+            f"{where}: a workflow file holds no tags ({excerpt(tag)})"
+        )
 
 
 def _scalar(event: yaml.ScalarEvent, place: str, where: str) -> str:
     """Every scalar is text: quoted, or plain in the safe form. `place` says
     where it is, for the message."""
+    place = excerpt(place, 160)
     if event.style in ("'", '"'):
         return str(event.value)
     if event.style is not None:  # `|` or `>`
@@ -158,7 +162,7 @@ def _scalar(event: yaml.ScalarEvent, place: str, where: str) -> str:
     if event.value == "<<":
         raise WorkflowFileError(f"{where}: a workflow file holds no merge keys (<<)")
     if not may_be_plain(event.value):
-        shown = event.value or "an empty value"
+        shown = excerpt(event.value) or "an empty value"
         raise WorkflowFileError(
             f"{where}: {place} must be in quotes: {shown} is not plain text in a "
             "workflow file (a letter first, then letters, digits, spaces, - _ and "
@@ -168,7 +172,7 @@ def _scalar(event: yaml.ScalarEvent, place: str, where: str) -> str:
 
 
 def _named(path: str) -> str:
-    return path or "the top"
+    return excerpt(path, 160) or "the top"
 
 
 def _line(event: yaml.Event) -> str:
@@ -185,4 +189,4 @@ def _syntax_message(error: yaml.MarkedYAMLError) -> str:
 
 
 def _one_line(text: str) -> str:
-    return " ".join(text.split())
+    return excerpt(" ".join(text.split()), 400)

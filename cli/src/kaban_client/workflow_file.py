@@ -11,7 +11,12 @@ import json
 from importlib import resources
 from typing import Any
 
-from kaban_client.workflow_form import MAX_FILE_BYTES, WorkflowFileError
+from kaban_client.workflow_form import (
+    MAX_FILE_BYTES,
+    MAX_JSON_DEPTH,
+    WorkflowFileError,
+    excerpt,
+)
 from kaban_client.workflow_reader import read_yaml
 from kaban_client.workflow_writer import definition_to_text
 
@@ -28,6 +33,9 @@ __all__ = [
 EXAMPLES = ("factory", "document-review")
 
 _JSON_SPACE = " \t\r\n"
+_BYTE_ORDER_MARK = "\ufeff"
+# A JSON integer of more digits than this cannot be held exactly as written.
+MAX_JSON_INTEGER_DIGITS = 400
 
 
 class _RefusedJson(Exception):
@@ -49,8 +57,11 @@ def definition_from_bytes(raw: bytes) -> dict[str, Any]:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise WorkflowFileError("the file is not valid UTF-8 text") from None
-    if text.lstrip(_JSON_SPACE)[:1] == "{":
-        definition = _json_object(text)
+    # A byte order mark at the very start is not part of the text: JSON saved
+    # with one is still JSON.
+    unmarked = text.removeprefix(_BYTE_ORDER_MARK)
+    if unmarked.lstrip(_JSON_SPACE)[:1] == "{":
+        definition = _json_object(unmarked)
     else:
         definition = read_yaml(text)
     _check_sendable(definition)
@@ -63,6 +74,7 @@ def _json_object(text: str) -> dict[str, Any]:
         value = json.loads(
             text,
             object_pairs_hook=_no_repeats,
+            parse_int=_whole,
             parse_float=_finite,
             parse_constant=_no_constant,
         )
@@ -75,25 +87,52 @@ def _json_object(text: str) -> dict[str, Any]:
             f"not valid JSON ({error.msg} at line {error.lineno}, "
             f"column {error.colno}); a file that starts with {{ is read as JSON"
         ) from None
-    except ValueError as error:  # a number with too many digits
-        raise WorkflowFileError(f"not valid JSON ({error})") from None
+    except ValueError:
+        raise WorkflowFileError("not valid JSON") from None
     assert isinstance(value, dict)  # it starts with {
+    _check_depth(value)
     return value
+
+
+def _check_depth(root: dict[str, Any]) -> None:
+    """Nested more than `MAX_JSON_DEPTH` levels is refused. Walked with a list
+    rather than by recursion, so the walk itself cannot run out of stack."""
+    pending: list[tuple[Any, int]] = [(root, 1)]
+    while pending:
+        value, depth = pending.pop()
+        if not isinstance(value, dict | list):
+            continue
+        if depth > MAX_JSON_DEPTH:
+            raise WorkflowFileError(
+                f"the JSON is nested more than {MAX_JSON_DEPTH} levels deep, "
+                "which no workflow is"
+            )
+        children = value.values() if isinstance(value, dict) else value
+        pending.extend((child, depth + 1) for child in children)
 
 
 def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise _RefusedJson(f"the key {key} is given twice in one object")
+            raise _RefusedJson(f"the key {excerpt(key)} is given twice in one object")
         result[key] = value
     return result
+
+
+def _whole(text: str) -> int:
+    if len(text.lstrip("-")) > MAX_JSON_INTEGER_DIGITS:
+        raise _RefusedJson(
+            f"the integer {excerpt(text, 20)} has more than "
+            f"{MAX_JSON_INTEGER_DIGITS} digits"
+        )
+    return int(text)
 
 
 def _finite(text: str) -> float:
     value = float(text)
     if value in (float("inf"), float("-inf")):
-        raise _RefusedJson(f"{text} is too large to be JSON")
+        raise _RefusedJson(f"{excerpt(text, 20)} is outside the range of a number")
     return value
 
 
@@ -116,7 +155,8 @@ def example(name: str) -> dict[str, Any]:
     """The definition of a shipped example."""
     if name not in EXAMPLES:
         raise WorkflowFileError(
-            f"unknown example {name!r}; the examples are {' and '.join(EXAMPLES)}"
+            f"unknown example {excerpt(name)!r}; "
+            f"the examples are {' and '.join(EXAMPLES)}"
         )
     raw = resources.files("kaban_client").joinpath("examples", f"{name}.yaml")
     return definition_from_bytes(raw.read_bytes())
