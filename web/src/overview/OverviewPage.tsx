@@ -1,0 +1,374 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { OverviewEntry } from "../api/types";
+import { addressAdvice, useDeps } from "../app/deps";
+import { GateConfirm } from "../board/GateConfirm";
+import { asksFirst, movedText, moveOutcome, moveTargets } from "../board/moves";
+import type { EventBus } from "../live/bus";
+import type { ConnectionInfo } from "../live/stream";
+import { useNow } from "../ui/clock";
+import { useFeedback } from "../ui/notices";
+import type { WorkflowEntries, WorkflowStore } from "../workflow/store";
+import type { LaneSlug, Workflow } from "../workflow/types";
+import { Entry } from "./Entry";
+import { GROUP_NAMES, askedStillHolds, decisionBoards, entryKey, entrySelector } from "./model";
+import type { Asked } from "./model";
+import { useOverview } from "./useOverview";
+
+/** The element of the page's heading, which takes the focus when nothing else on the page can. */
+const HEADING = "[data-overview-heading]";
+
+/** Puts the focus on the card's first entry in the page's order, or on the page's heading. */
+function focusEntryOrHeading(board: string, id: string) {
+  (
+    document.querySelector<HTMLElement>(entrySelector(board, id)) ??
+    document.querySelector<HTMLElement>(HEADING)
+  )?.focus({ preventScroll: false });
+}
+
+function Decisions({
+  entry,
+  workflow,
+  disabled,
+  onDecide,
+}: {
+  entry: OverviewEntry;
+  workflow: Workflow | null;
+  disabled: boolean;
+  onDecide: (to: LaneSlug, button: HTMLElement) => void;
+}) {
+  // Until the board's workflow is held, the page cannot know which moves it allows.
+  if (workflow === null) return null;
+  const { card } = entry;
+  const targets = moveTargets(workflow, card.lane, card.previous_lane);
+  if (targets.length === 0) return <p className="ov-none">No moves allowed</p>;
+  return (
+    <div className="ov-decide" role="group" aria-label={`Decisions for ${card.id}`}>
+      {targets.map((slug) => {
+        const name = workflow.lanes.find((lane) => lane.slug === slug)?.name ?? slug;
+        return (
+          <button
+            key={slug}
+            type="button"
+            className="btn"
+            aria-label={`Move ${card.id} to ${name}`}
+            disabled={disabled}
+            onClick={(event) => {
+              onDecide(slug, event.currentTarget);
+            }}
+          >
+            <bdi>{name}</bdi>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The overview page: the five groups of `GET /api/v1/overview` across all boards, kept current by
+ * the reader, with the decisions out of `Waiting on me` in the list.
+ */
+export function OverviewPage({
+  live,
+  openSeq,
+  bus,
+  workflows,
+  workflowEntries,
+  locked,
+  writeSeq,
+  missingBoard,
+  panelFor,
+  onOpenCard,
+}: {
+  live: ConnectionInfo;
+  openSeq: number;
+  bus: EventBus;
+  /** The page's workflows: the decisions are judged by each board's own. */
+  workflows: WorkflowStore;
+  /** The store's entries as last drawn, so that a workflow read redraws the page. */
+  workflowEntries: WorkflowEntries;
+  /** Writes are disabled: the live connection is not up. */
+  locked: boolean;
+  /** Counts up after every successful write in the panel over the page. */
+  writeSeq: number;
+  /** The key of a board the address names and the page does not know. */
+  missingBoard: string | null;
+  /** The card whose panel lies over the page, if any. */
+  panelFor: { board: string; id: string } | null;
+  onOpenCard: (board: string, id: string) => void;
+}) {
+  const { client } = useDeps();
+  const { notify, announce } = useFeedback();
+  const now = useNow();
+  const { snapshot, request } = useOverview({ live, openSeq, bus });
+  const { answer, status, failure } = snapshot;
+  const [asked, setAsked] = useState<(Asked & { workflow: Workflow; button: HTMLElement }) | null>(
+    null,
+  );
+  /** Decisions in flight, by entry key. */
+  const [pending, setPending] = useState<Record<string, true>>({});
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  // The page's own writes in the panel: the entries behind it follow at once.
+  const seenWrites = useRef(writeSeq);
+  useEffect(() => {
+    if (writeSeq === seenWrites.current) return;
+    seenWrites.current = writeSeq;
+    request();
+  }, [writeSeq, request]);
+
+  // The workflow of every board with an entry in `Waiting on me`: read when the page holds none
+  // and none is being read; a failed read is tried again with the next answer.
+  useEffect(() => {
+    for (const key of decisionBoards(answer)) {
+      if (workflows.get(key).workflow === null && !workflows.reading(key)) void workflows.read(key);
+    }
+  }, [answer, workflows]);
+
+  // A confirmation applies to the card as it was, under the rules it was asked under: when the
+  // newest answer or the board's workflow says otherwise, it closes and nothing is sent.
+  const [voided, setVoided] = useState<{ seq: number; board: string; id: string } | null>(null);
+  if (
+    asked !== null &&
+    !(
+      askedStillHolds(asked, answer) &&
+      (workflowEntries[asked.board]?.workflow ?? null) === asked.workflow
+    )
+  ) {
+    setAsked(null);
+    setVoided({ seq: (voided?.seq ?? 0) + 1, board: asked.board, id: asked.id });
+  }
+  const voidedSeen = useRef(0);
+  useEffect(() => {
+    if (voided === null || voided.seq <= voidedSeen.current) return;
+    voidedSeen.current = voided.seq;
+    // The confirmation is gone: the focus it held fell to the page, and goes to the card.
+    const active = document.activeElement;
+    if (active === null || active === document.body) focusEntryOrHeading(voided.board, voided.id);
+    notify(
+      `${voided.id} changed while you were deciding, so the move was not sent. Check where it is now and try again.`,
+      voided.id,
+    );
+  }, [voided, notify]);
+
+  // The element that last held the focus on the page: when an answer takes it away (the card left
+  // its group), the focus goes to the card's first entry, else to the heading, never to nothing.
+  const focused = useRef<{ element: HTMLElement; board: string; id: string } | null>(null);
+  const focusedElsewhere = useRef<HTMLElement | null>(null);
+  const pageRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      const target = event.target;
+      focused.current = null;
+      focusedElsewhere.current = null;
+      if (!(target instanceof HTMLElement) || pageRef.current?.contains(target) !== true) return;
+      const key = target.closest<HTMLElement>("[data-entry]")?.dataset["entry"];
+      const slash = key?.indexOf("/") ?? -1;
+      if (key === undefined || slash < 0) focusedElsewhere.current = target;
+      else
+        focused.current = { element: target, board: key.slice(0, slash), id: key.slice(slash + 1) };
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const last = focused.current;
+    if (last !== null && !last.element.isConnected) {
+      focusEntryOrHeading(last.board, last.id);
+      return;
+    }
+    // `Retry`, gone with the message once an answer is shown.
+    const other = focusedElsewhere.current;
+    if (other !== null && !other.isConnected) {
+      document.querySelector<HTMLElement>(HEADING)?.focus();
+    }
+  }, [answer, status]);
+
+  // Closing the panel gives the focus to the card's first entry, or to the heading.
+  const panelBefore = useRef(panelFor);
+  useEffect(() => {
+    const before = panelBefore.current;
+    panelBefore.current = panelFor;
+    if (before === null || panelFor !== null) return;
+    focusEntryOrHeading(before.board, before.id);
+  }, [panelFor]);
+
+  const start = (entry: OverviewEntry, to: LaneSlug, workflow: Workflow) => {
+    const { card } = entry;
+    const key = entryKey(card.board, card.id);
+    if (locked || pending[key] === true) return;
+    setPending((current) => ({ ...current, [key]: true }));
+    void client.moveCard(card.board, card.id, to, card.revision).then((result) => {
+      if (!alive.current) return;
+      setPending((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      const outcome = moveOutcome(card.id, result, addressAdvice);
+      if (outcome.ok) {
+        const name = workflow.lanes.find((lane) => lane.slug === to)?.name ?? to;
+        announce(movedText(card.id, name));
+        request();
+        return;
+      }
+      notify(outcome.notice, card.id);
+      if (outcome.rereadCards) request();
+      if (outcome.rereadWorkflow) void workflows.read(card.board);
+    });
+  };
+
+  const decide = (entry: OverviewEntry, to: LaneSlug, button: HTMLElement) => {
+    const { card } = entry;
+    const workflow = workflows.get(card.board).workflow;
+    if (workflow === null || locked) return;
+    if (!moveTargets(workflow, card.lane, card.previous_lane).includes(to)) return;
+    if (asksFirst(workflow, card.lane)) {
+      setAsked({
+        board: card.board,
+        id: card.id,
+        from: card.lane,
+        to,
+        revision: card.revision,
+        workflow,
+        button,
+      });
+      return;
+    }
+    start(entry, to, workflow);
+  };
+
+  let confirm = null;
+  if (asked !== null) {
+    const entry = answer?.groups
+      .find((group) => group.group === "waiting-on-me")
+      ?.entries.find((item) => item.card.board === asked.board && item.card.id === asked.id);
+    const from = asked.workflow.lanes.find((lane) => lane.slug === asked.from);
+    const to = asked.workflow.lanes.find((lane) => lane.slug === asked.to);
+    if (entry !== undefined && from !== undefined && to !== undefined) {
+      const back = () => {
+        if (asked.button.isConnected && !asked.button.hasAttribute("disabled")) {
+          asked.button.focus();
+        } else {
+          focusEntryOrHeading(asked.board, asked.id);
+        }
+      };
+      confirm = (
+        <GateConfirm
+          card={entry.card}
+          from={from}
+          to={to}
+          waitsOn={[]}
+          nameOf={(slug) => asked.workflow.lanes.find((lane) => lane.slug === slug)?.name ?? slug}
+          locked={locked}
+          anchor={entrySelector(asked.board, asked.id)}
+          onConfirm={() => {
+            if (locked) return;
+            setAsked(null);
+            start(entry, asked.to, asked.workflow);
+            focusEntryOrHeading(asked.board, asked.id);
+          }}
+          onCancel={() => {
+            setAsked(null);
+            back();
+          }}
+        />
+      );
+    }
+  }
+
+  const failureMessage =
+    failure === null ? null : failure.kind === "unreachable" ? (
+      "Could not reach the Kaban server."
+    ) : (
+      <>
+        The server refused to give the overview:{" "}
+        {failure.error !== ""
+          ? failure.error
+          : `the server answered ${"status" in failure ? String(failure.status) : "409"}`}
+        {failure.kind === "address" ? ` ${addressAdvice()}` : ""}
+      </>
+    );
+
+  return (
+    <main className="overview" ref={pageRef} aria-labelledby="overview-heading">
+      <h1 id="overview-heading" tabIndex={-1} data-overview-heading="">
+        Overview
+      </h1>
+      {missingBoard !== null ? (
+        <p className="ov-message">
+          Board <bdi>{missingBoard}</bdi> not found
+        </p>
+      ) : null}
+      {status === "loading" && answer === null ? <p className="ov-message">Loading…</p> : null}
+      {status !== "shown" && failureMessage !== null ? (
+        <div className="ov-message ov-failure">
+          <p>{failureMessage}</p>
+          <button type="button" className="btn primary" onClick={request}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {answer !== null ? (
+        <div className="ov-groups">
+          {answer.groups.map((group) => {
+            const nameId = `ov-group-${group.group}`;
+            const more = group.count - group.entries.length;
+            return (
+              <section key={group.group} className="ov-group" aria-labelledby={nameId}>
+                <h2>
+                  <span id={nameId}>{GROUP_NAMES[group.group]}</span>{" "}
+                  <span className="cnt">{group.count}</span>
+                </h2>
+                {group.count === 0 ? (
+                  <p className="ov-empty">Nothing here</p>
+                ) : (
+                  <ul className="ov-list">
+                    {group.entries.map((entry) => {
+                      const { card } = entry;
+                      const key = entryKey(card.board, card.id);
+                      return (
+                        <Entry
+                          key={key}
+                          group={group.group}
+                          entry={entry}
+                          now={now}
+                          onOpen={() => {
+                            onOpenCard(card.board, card.id);
+                          }}
+                        >
+                          {group.group === "waiting-on-me" ? (
+                            <Decisions
+                              entry={entry}
+                              workflow={workflowEntries[card.board]?.workflow ?? null}
+                              disabled={locked || pending[key] === true}
+                              onDecide={(to, button) => {
+                                decide(entry, to, button);
+                              }}
+                            />
+                          ) : null}
+                        </Entry>
+                      );
+                    })}
+                  </ul>
+                )}
+                {more > 0 ? <p className="ov-more">{`${String(more)} more not shown`}</p> : null}
+              </section>
+            );
+          })}
+        </div>
+      ) : null}
+      {confirm}
+    </main>
+  );
+}

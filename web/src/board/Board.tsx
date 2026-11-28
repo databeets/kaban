@@ -57,6 +57,7 @@ export function Board({
   onOpenCard,
   onCloseCard,
   onDirtyChange,
+  panelOnly = false,
 }: {
   board: BoardInfo;
   /** The board's workflow, once the page holds it; the board is drawn only then. */
@@ -84,6 +85,11 @@ export function Board({
   onOpenCard: (id: string) => void;
   onCloseCard: () => void;
   onDirtyChange: (dirty: boolean) => void;
+  /**
+   * Over the overview: the board draws no lanes, only the open card's panel and its gate
+   * confirmation, while it reads and follows its cards and judges moves exactly as when shown.
+   */
+  panelOnly?: boolean;
 }) {
   const { client } = useDeps();
   const { notify, announce } = useFeedback();
@@ -629,6 +635,17 @@ export function Board({
       />
     );
 
+  if (panelOnly) {
+    // The confirmation of a move asked for in the panel lies over the panel, as on the board.
+    const gate = drawn ? gateConfirm() : null;
+    return (
+      <>
+        {panel}
+        {gate !== null ? createPortal(gate, panelRoot) : null}
+      </>
+    );
+  }
+
   if (!drawn) {
     return (
       <>
@@ -663,15 +680,15 @@ export function Board({
     );
   }
 
-  const fromLane =
-    confirm === null ? undefined : view.workflow.lanes.find((lane) => lane.slug === confirm.from);
-  const toLane =
-    confirm === null ? undefined : view.workflow.lanes.find((lane) => lane.slug === confirm.to);
-  const gate =
-    confirm !== null &&
-    confirmCard !== undefined &&
-    fromLane !== undefined &&
-    toLane !== undefined ? (
+  function gateConfirm() {
+    const fromLane =
+      confirm === null ? undefined : view.workflow.lanes.find((lane) => lane.slug === confirm.from);
+    const toLane =
+      confirm === null ? undefined : view.workflow.lanes.find((lane) => lane.slug === confirm.to);
+    return confirm !== null &&
+      confirmCard !== undefined &&
+      fromLane !== undefined &&
+      toLane !== undefined ? (
       <GateConfirm
         card={confirmCard}
         from={fromLane}
@@ -690,6 +707,8 @@ export function Board({
         }}
       />
     ) : null;
+  }
+  const gate = gateConfirm();
 
   const composer = composerOpen ? (
     <Composer
