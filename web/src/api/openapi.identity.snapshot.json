@@ -1787,7 +1787,7 @@
             }
           },
           "409": {
-            "description": "The board's workflow has no move from the card's lane to that lane, the revision or lane_revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file, or the runs file of a card whose open run the move would end, was changed on the disk.",
+            "description": "The board's workflow has no move from the card's lane to that lane, the revision or lane_revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file was changed on the disk, or the runs file of a card whose open run the move would end was (the body then holds `error` and `reason` `file-changed`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2467,9 +2467,6 @@
                   },
                   "cost_usd": {
                     "anyOf": [
-                      {
-                        "type": "integer"
-                      },
                       {
                         "type": "number"
                       },
@@ -3259,12 +3256,24 @@
               }
             ],
             "title": "Card"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "file-changed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "type": "object",
         "required": ["error"],
         "title": "StaleBody",
-        "description": "The body of a 409 on a route that takes a revision.\n\n`card`, the card as it is now, is present for a stale revision and absent when\nthe card's file was changed on the disk."
+        "description": "The body of a 409 on a route that takes a revision.\n\n`card`, the card as it is now, is present for a stale revision and absent when\nthe card's file was changed on the disk. `reason` is `file-changed` for a\nmove refused because the runs file of the card, whose open run it would\nend, was changed on the disk."
       },
       "TransitionOut": {
         "properties": {

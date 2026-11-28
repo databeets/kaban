@@ -14,7 +14,13 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kaban.access import check_access, refusal_response, set_actor
+from kaban.access import (
+    UNAUTHORIZED_MESSAGE,
+    WHOAMI_UNAUTHORIZED_MESSAGE,
+    check_access,
+    refusal_response,
+    set_actor,
+)
 from kaban.tokens import TokensPath
 
 MAX_BODY_BYTES = 1_048_576
@@ -91,7 +97,13 @@ class RequestGuard:
         if HOST_PATTERN.fullmatch(headers.get("host", "")) is None:
             return _refuse(BAD_HOST_STATUS, "Host must be localhost or 127.0.0.1")
         if self._tokens_file is not None and _asks_who_am_i(scope):
-            refused = self._token_refusal(scope, headers, self._tokens_file)
+            refused = self._token_refusal(
+                scope,
+                headers,
+                self._tokens_file,
+                what="request",
+                unauthorized=WHOAMI_UNAUTHORIZED_MESSAGE,
+            )
             if refused is not None:
                 return refused
         if scope["method"] in WRITE_METHODS:
@@ -114,11 +126,18 @@ class RequestGuard:
 
     @staticmethod
     def _token_refusal(
-        scope: Scope, headers: Headers, tokens_file: TokensPath
+        scope: Scope,
+        headers: Headers,
+        tokens_file: TokensPath,
+        what: str = "write",
+        unauthorized: str = UNAUTHORIZED_MESSAGE,
     ) -> JSONResponse | None:
-        """The access token check: a refusal, or None with the actor in the scope."""
+        """The access token check: a refusal, or None with the actor in the scope.
+
+        `what` names the request in the log line; `unauthorized` is the 401's text.
+        """
         verdict = check_access(headers, tokens_file)
-        refused = refusal_response(scope, verdict)
+        refused = refusal_response(scope, verdict, what, unauthorized)
         if refused is not None:
             return refused
         if verdict.actor is None:  # cannot happen; fail closed if it does

@@ -147,6 +147,8 @@ def check_cost(value: object) -> float:
         raise InvalidValue("cost_usd must be a finite number")
     if not 0 <= value <= MAX_COST_USD:
         raise InvalidValue(f"cost_usd must be from 0 to {MAX_COST_USD}")
+    if value == 0 and math.copysign(1.0, value) < 0:
+        return 0  # -0.0 is stored and answered as 0, never as -0.0
     return value
 
 

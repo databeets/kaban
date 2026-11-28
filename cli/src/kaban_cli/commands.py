@@ -12,7 +12,7 @@ import sys
 from collections.abc import Iterator, Mapping
 
 from kaban_cli import output, settings
-from kaban_cli.errors import TokenRefused, UsageError
+from kaban_cli.errors import TokenRefused, UsageError, VisitRefused
 from kaban_cli.settings import Token
 from kaban_cli.wait import wait_for_lane
 from kaban_client.client import Client
@@ -258,9 +258,14 @@ def card_move(args: argparse.Namespace, env: Environment) -> None:
     lane = normalise_lane(args.lane)
     client = _write_client(args, env, token)
     with _token_hint(token):
-        card = client.move_card(
-            board, args.id, lane, actor, args.revision, args.lane_revision
-        )
+        try:
+            card = client.move_card(
+                board, args.id, lane, actor, args.revision, args.lane_revision
+            )
+        except ApiRefused as error:
+            if args.lane_revision is not None and error.card is not None:
+                raise VisitRefused(error) from None
+            raise
     output.print_result(card, args.json, output.moved_line)
 
 

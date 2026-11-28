@@ -5,9 +5,11 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self, cast
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     SkipValidation,
+    WithJsonSchema,
     model_validator,
 )
 from pydantic import StringConstraints as Str
@@ -353,7 +355,13 @@ class CardEdit(CardEditWithToken):
 
 Reporter = Annotated[str, AfterValidator(check_reporter)]
 Note = Annotated[str, AfterValidator(check_note)]
-Cost = Annotated[int | float, AfterValidator(check_cost)]
+# Any JSON value reaches `check_cost`, so its message is the only one; the API
+# description says a number.
+Cost = Annotated[
+    SkipValidation[float],
+    BeforeValidator(check_cost),
+    WithJsonSchema({"type": "number"}),
+]
 QuestionId = Annotated[str, AfterValidator(check_question)]
 
 

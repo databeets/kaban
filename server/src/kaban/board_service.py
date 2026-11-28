@@ -328,7 +328,7 @@ class BoardService:
             ending = self._store.get_runs(board, card_id).end_for_move(name, stamp)
             if ending is not None:
                 # Both files are checked before either is written.
-                self._check_runs_file(board, card_id, with_reason=False)
+                self._check_runs_file(board, card_id)
             moved = self._build(
                 lambda: replace(
                     card,
@@ -358,7 +358,7 @@ class BoardService:
         still published before the error goes on.
         """
         history, run = ending
-        await self._save_runs(moved.board, moved.id, history, with_reason=False)
+        await self._save_runs(moved.board, moved.id, history)
         try:
             await self._save_card(moved)
         finally:
@@ -730,34 +730,19 @@ class BoardService:
                 return dependency
         return None
 
-    def _check_runs_file(
-        self, board: str, card_id: str, *, with_reason: bool = True
-    ) -> None:
-        """409 if a person changed the card's runs file; `file-changed` for a
-        claim or report, a plain conflict for a move."""
+    def _check_runs_file(self, board: str, card_id: str) -> None:
+        """409 `file-changed` if a person changed the card's runs file, for a
+        claim, a report and a move that would end the card's open run."""
         try:
             self._store.check_runs_file(board, card_id)
         except RunsFileChanged as error:
-            raise self._runs_file_conflict(error, with_reason) from None
+            raise RunConflict(FILE_CHANGED, str(error)) from None
 
-    async def _save_runs(
-        self,
-        board: str,
-        card_id: str,
-        history: RunHistory,
-        *,
-        with_reason: bool = True,
-    ) -> None:
+    async def _save_runs(self, board: str, card_id: str, history: RunHistory) -> None:
         try:
             self._store.save_runs(board, card_id, history)
         except RunsFileChanged as error:
-            raise self._runs_file_conflict(error, with_reason) from None
-
-    @staticmethod
-    def _runs_file_conflict(error: RunsFileChanged, with_reason: bool) -> ConflictError:
-        if with_reason:
-            return RunConflict(FILE_CHANGED, str(error))
-        return ConflictError(str(error))
+            raise RunConflict(FILE_CHANGED, str(error)) from None
 
     def _publish_run(self, run: Run, at: str, actor: str) -> None:
         self._hub.publish(

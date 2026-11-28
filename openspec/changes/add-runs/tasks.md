@@ -67,6 +67,8 @@ A separate verifier writes the external black-box checks from the scenarios in `
   Also verify that the next id after a hand-written file is the highest plus one, and that no file is written during a load.
 - [x] 4.3 Add `get_runs`, `check_runs_file` and `save_runs` to the store protocol and `MarkdownStore`, with the fingerprint check and whole-file replace or create, raising `RunsFileChanged` for a changed, deleted, replaced or newly appeared file. Verify unit tests for each of those cases, that nothing is written then, that the card's `.md` and `.comments.jsonl` files are byte-for-byte unchanged by every runs write, and that a restart after a hand edit loads it.
 - [x] 4.4 Make the start fail cleanly on a runs load error, as for an invalid card file: one line on standard error naming the file, a non-zero exit, nothing listening. Verify a test that starts the server on a data directory with a bad runs file, one with a runs file for a missing card, and one with an open run for a card whose file was moved to another lane.
+- [x] 4.5 Review fix: one server per data directory. At start, before any board is read, the server takes an exclusive lock, without waiting, on `.kaban.lock` in the data directory (created empty if missing, never written or deleted); a second server exits non-zero with one line naming the data directory, listens on nothing and changes no file. Verified with two real processes, also after the first was killed.
+- [x] 4.6 Review fix: a runs file with a run whose `lane_revision` is above the card's, or one at the card's `lane_revision` in another lane, stops the start naming the file; a line with a carriage return before its line feed, or spaces around the object, is accepted and rewritten in the server's form at the next write. Verified by load tests.
 
 ## 5. Server: API, events and moves
 
@@ -114,6 +116,11 @@ A separate verifier writes the external black-box checks from the scenarios in `
 
   Verify that the documented commands work when copied as written against a freshly started server.
 - [x] 5.10 Run the server gate; verify all four commands exit 0.
+- [x] 5.11 Review fix: every refusal of a claim or report names its field once, in plain words (`note must not be blank`, `cost_usd must be a number`). Verified by tests of each message.
+- [x] 5.12 Review fix: with identity on, a refused `whoami` logs the write's line with `request` in place of `write` (401 and 503), and its 401 has the write's `WWW-Authenticate` header and one text, without the word change, for every refused token; refused writes log as before. Verified by log and answer tests.
+- [x] 5.13 Review fix: a cost of `-0.0` is stored and answered as `0`. Verified by a test of the answer and the runs file.
+- [x] 5.14 Review fix: a move refused because the runs file of a card whose open run it would end was changed by hand answers 409 with exactly `error` and `reason` `file-changed`. Verified by API and service tests.
+- [x] 5.15 Review: a claim racing a move of the same card (both orders) and a claim racing a workflow replacement that makes the lane a gate, against a real server; an agent lane turned into another kind keeps its open run, which can still be started and reported. README: what a failed card write after an ended run leaves. Verified by the tests.
 
 ## 6. Client
 
@@ -155,6 +162,7 @@ A separate verifier writes the external black-box checks from the scenarios in `
   Verify the test passes, and is skipped with a stated reason only when `uv` is not on the `PATH`.
 - [x] 6.9 Document the six `run` commands, `whoami`, `card move --lane-revision` and the `watch` run line in the README's client section, with the note that a dispatcher passes the `lane_revision` from the `card.moved` event it acts on, to the claim and to the outcome move. Verify each example runs as written against a running server.
 - [x] 6.10 Run the client gate; verify all four commands exit 0 and that nothing under `server/` or `web/` changed in this group.
+- [x] 6.11 Review fix: a move given `--lane-revision` and refused with 409 names, in its one text line, the server's error, the card's `revision` and its `lane revision`. Verified by a stand-in test.
 
 ## 7. Integration
 

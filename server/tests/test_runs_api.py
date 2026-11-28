@@ -949,7 +949,9 @@ def test_a_move_that_would_end_a_run_after_a_hand_edit(b: Board) -> None:
     before = b.card_file(card).read_bytes()
     listener = b.listen()
     response = b.move(card, "inbox")
-    assert response.status_code == 409 and set(response.json()) == {"error"}
+    assert response.status_code == 409
+    assert set(response.json()) == {"error", "reason"}
+    assert response.json()["reason"] == "file-changed"
     assert b.card_file(card).read_bytes() == before
     assert not b.runs_file(card).exists() and events(listener) == []
     # A move that ends no run is not held up by the runs file.
@@ -1144,3 +1146,79 @@ def test_openapi_describes_the_run_routes(b: Board) -> None:
     move = paths["/api/v1/boards/{board}/cards/{card_id}/move"]["post"]
     move_body = move["requestBody"]["content"]["application/json"]["schema"]
     assert "lane_revision" in move_body["properties"]
+
+
+# Review items 3 and 5: plain error texts, and a cost of -0.0
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"note": " \n"}, "note must not be blank"),
+        ({"note": "a" * 4001}, "note must be at most 4000 characters"),
+        ({"note": 3}, "note must be a string"),
+        ({"cost_usd": "0.5"}, "cost_usd must be a number"),
+        ({"cost_usd": True}, "cost_usd must be a number"),
+        ({"cost_usd": -1}, "cost_usd must be from 0 to 100000"),
+        ({"question": "x"}, "question must be the id of a comment, such as c1"),
+        (
+            {"state": "claimed"},
+            "state must be one of running, done, needs-input or failed",
+        ),
+    ],
+)
+def test_a_report_refusal_names_its_field_once(
+    b: Board, body: dict[str, Any], message: str
+) -> None:
+    card = b.in_propose()
+    b.claimed(card)
+    response = b.report(card, "r1", **{"state": "failed", **body})
+    assert response.status_code == 400
+    assert response.json()["error"] == message
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"reporter": "r" * 101}, "reporter must be at most 100 characters"),
+        ({"reporter": "a\nb"}, "reporter must be a single line"),
+        ({"lane_revision": "2"}, "lane_revision must be a whole number"),
+        ({"lane_revision": 0}, "lane_revision must be at least 1"),
+    ],
+)
+def test_a_claim_refusal_names_its_field_once(
+    b: Board, body: dict[str, Any], message: str
+) -> None:
+    card = b.in_propose()
+    response = b.claim(card, **body)
+    assert response.status_code == 400
+    assert response.json()["error"] == message
+
+
+def test_a_cost_of_minus_zero_is_zero(b: Board) -> None:
+    card = b.in_propose()
+    b.claimed(card)
+    response = b.client.post(
+        f"/api/v1/boards/alpha/cards/{card}/runs/r1/report",
+        content=b'{"actor": "dispatcher", "state": "done", "cost_usd": -0.0}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 200
+    assert b'"cost_usd":0,' in response.content
+    assert b'"cost_usd":0,' in b.runs_file(card).read_bytes()
+    assert b"-0.0" not in b.runs_file(card).read_bytes()
+
+
+def test_an_agent_lane_turned_into_another_kind_keeps_its_open_run(b: Board) -> None:
+    card = b.in_propose()
+    b.claimed(card)
+    gate = b.client.get("/api/v1/boards/alpha/workflow").json()
+    gate["lanes"][1]["kind"] = "gate"
+    replaced = b.client.put(
+        "/api/v1/boards/alpha/workflow", json={"actor": "owner", "workflow": gate}
+    )
+    assert replaced.status_code == 200
+    assert b.reported(card, "r1", "running")["state"] == "running"
+    assert b.read(card)["run"]["state"] == "running"
+    assert b.reported(card, "r1", "done")["state"] == "done"
+    assert (b.read(card)["run"]["id"], b.read(card)["run"]["state"]) == ("r1", "done")

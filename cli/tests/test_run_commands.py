@@ -743,3 +743,28 @@ def test_a_run_event_does_not_end_a_wait(
     fake_kaban.move("task-0001", "approve")
     thread.join(5)
     assert result[0].code == 0 and result[0].out == "task-0001\tapprove\n"
+
+
+def test_a_stale_lane_revision_line_names_the_cards_lane_revision(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    card = {"id": "task-0001", "lane": "propose", "title": "A", "revision": 5,
+            "lane_revision": 4, "body": ""}  # fmt: skip
+    server = stand_in(Reply(409, {"error": "stale visit", "card": card}))
+    argv = ("card", "move", "task-0001", "approve", "--lane-revision", "2")
+    result = kaban(capsys, server, *argv)
+    assert (result.code, result.out) == (5, "")
+    (line,) = result.err.splitlines()
+    assert "stale visit" in line and "revision 5" in line
+    assert "lane revision 4" in line
+    # Without --lane-revision, the line is as before.
+    plain = kaban(
+        capsys, server, "card", "move", "task-0001", "approve", "--revision", "1"
+    )
+    assert "lane revision" not in plain.err and "revision 5" in plain.err
+    as_json = kaban(capsys, server, *argv, "--json")
+    assert json.loads(as_json.err) == {
+        "error": "stale visit",
+        "status": 409,
+        "card": card,
+    }

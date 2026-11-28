@@ -75,6 +75,7 @@ def runs_from_bytes(
                 f"line {number}: {run.id} has lane_revision {run.lane_revision}, as "
                 f"{visits[run.lane_revision]} has: a visit has at most one run"
             )
+        _check_visit(number, run, lane, lane_revision)
         visits[run.lane_revision] = run.id
         runs.append(run)
     try:
@@ -83,6 +84,21 @@ def runs_from_bytes(
     except InvalidValue as error:
         raise FileFormatError(str(error)) from None
     return history
+
+
+def _check_visit(number: int, run: Run, lane: str, lane_revision: int) -> None:
+    """A run belongs to a visit the card has made: none after its current one,
+    and the current one is in the card's lane."""
+    if run.lane_revision > lane_revision:
+        raise FileFormatError(
+            f"line {number}: {run.id} has lane_revision {run.lane_revision}, later "
+            f"than the card's {lane_revision}"
+        )
+    if run.lane_revision == lane_revision and run.lane != lane:
+        raise FileFormatError(
+            f"line {number}: {run.id} is in {run.lane} at the card's lane_revision "
+            f"{lane_revision}, but the card is in {lane}"
+        )
 
 
 def _parse_line(number: int, line: str, board: str, card: str) -> Run:

@@ -261,6 +261,7 @@ def print_error(
     card: JsonObject | None = None,
     hint: str | None = None,
     run: JsonObject | None = None,
+    lane_revision: bool = False,
 ) -> None:
     """One line on standard error: `kaban: <message>`, or with `--json` an
     object holding the message and the HTTP status (`null` when there was no
@@ -268,7 +269,9 @@ def print_error(
     in JSON, and as its revision at the end of the text line. A `hint` (for a
     refused access token) ends the text line and is left out of JSON. A claim
     refused because the visit already has a run passes that run: as the key
-    `run` in JSON, and as its id, state and claimer at the end of the line."""
+    `run` in JSON, and as its id, state and claimer at the end of the line. A
+    move refused for its `--lane-revision` (`lane_revision`) also names the
+    card's lane revision in the text line."""
     if as_json:
         error: JsonObject = {"error": message, "status": status}
         if card is not None:
@@ -279,7 +282,10 @@ def print_error(
     else:
         line = "kaban: " + safe(message, "\n" if multiline else "")
         if card is not None and "revision" in card:
-            line += f" (the card is now at revision {safe(str(card['revision']))})"
+            now = f"revision {safe(str(card['revision']))}"
+            if lane_revision and "lane_revision" in card:
+                now += f", lane revision {safe(str(card['lane_revision']))}"
+            line += f" (the card is now at {now})"
         if run is not None:
             line += (
                 f" (run {_run_value(run, 'id')} is {_run_value(run, 'state')}, "

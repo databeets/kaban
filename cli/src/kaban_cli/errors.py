@@ -18,6 +18,14 @@ class TimedOut(Exception):
     """`card wait` ran out of time."""
 
 
+class VisitRefused(ApiRefused):
+    """A move given `--lane-revision` refused with 409 and the card as it is now:
+    its text line also names the card's lane revision."""
+
+    def __init__(self, refusal: ApiRefused) -> None:
+        super().__init__(refusal.status or 409, refusal.message, refusal.card)
+
+
 class TokenRefused(ApiRefused):
     """A write refused with 401. `hint` says, for text output only, which token
     setting to look at; the JSON error object stays as for any refusal."""

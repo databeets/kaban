@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -82,11 +82,14 @@ class StaleBody(BaseModel):
     """The body of a 409 on a route that takes a revision.
 
     `card`, the card as it is now, is present for a stale revision and absent when
-    the card's file was changed on the disk.
+    the card's file was changed on the disk. `reason` is `file-changed` for a
+    move refused because the runs file of the card, whose open run it would
+    end, was changed on the disk.
     """
 
     error: str
     card: dict[str, Any] | None = None
+    reason: Literal["file-changed"] | None = None
 
 
 class LanesInUseBody(BaseModel):
@@ -110,9 +113,10 @@ MOVE_RESPONSES: dict[int | str, dict[str, Any]] = {
         "description": (
             "The board's workflow has no move from the card's lane to that lane, "
             "the revision or lane_revision sent is not the card's current one (the "
-            "body then holds `card`, the card as it is now), or the card's file, or "
-            "the runs file of a card whose open run the move would end, was changed "
-            "on the disk."
+            "body then holds `card`, the card as it is now), or the card's file was "
+            "changed on the disk, or the runs file of a card whose open run the move "
+            "would end was (the body then holds `error` and `reason` "
+            "`file-changed`)."
         ),
     },
 }
@@ -801,14 +805,34 @@ def _message(error: Mapping[str, Any], skip: int) -> str:
     if kind == "extra_forbidden":
         return f"{field} is not allowed"
     if kind == "value_error":
-        return f"{field} {error['ctx']['error']}"
+        # A rule of the domain may name its field itself; name it only once.
+        reason = str(error["ctx"]["error"])
+        return reason if reason.startswith(f"{field} ") else f"{field} {reason}"
     if kind == "literal_error":
+        expected = error.get("ctx", {}).get("expected")
+        if expected:
+            return f"{field} must be one of {str(expected).replace(chr(39), '')}"
         return f"{field} is not an accepted value"
     if kind in ("string_pattern_mismatch", "string_too_short"):
         return f"{field} has an invalid form"
-    if kind in ("greater_than_equal", "less_than_equal"):
-        return f"{field} is out of range"
+    if kind == "greater_than_equal":
+        return f"{field} must be at least {error.get('ctx', {}).get('ge')}"
+    if kind == "less_than_equal":
+        return f"{field} must be at most {error.get('ctx', {}).get('le')}"
+    if kind in _TYPE_WORDS:
+        return f"{field} must be {_TYPE_WORDS[kind]}"
     return f"{field} is invalid"
+
+
+# What a value of the wrong JSON type should have been, in plain words.
+_TYPE_WORDS = {
+    "string_type": "a string",
+    "int_type": "a whole number",
+    "int_from_float": "a whole number",
+    "float_type": "a number",
+    "bool_type": "true or false",
+    "list_type": "a list",
+}
 
 
 def _add_error_handlers(app: FastAPI) -> None:

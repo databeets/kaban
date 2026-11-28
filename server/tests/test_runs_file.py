@@ -344,3 +344,49 @@ def test_server_start_fails_on_an_open_run_of_a_moved_card(tmp_path: Path) -> No
     card_file = data_dir / "boards/alpha/cards/task-0001.md"
     card_file.write_text(card_file.read_text().replace("lane: propose", "lane: inbox"))
     assert "task-0001.runs.jsonl" in bad_start(data_dir)
+
+
+# Review item 2: runs of visits the card has not made
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        line(lane_revision=3, **FAILED).encode(),  # later than the card's visit 2
+        line(lane="implement", **FAILED).encode(),  # the card's visit, another lane
+        line(id="r1", lane_revision=9, **FAILED).encode(),
+    ],
+    ids=["later visit", "current visit in another lane", "far later visit"],
+)
+def test_runs_of_visits_the_card_has_not_made_stop_the_load(
+    tmp_path: Path, content: bytes
+) -> None:
+    assert "line 1" in start_with(tmp_path, content)
+
+
+def test_an_ended_run_of_an_earlier_visit_in_another_lane_is_accepted(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    store_with_card(data_dir, card_in_propose(4))
+    runs_path(data_dir).write_text(line(lane="implement", **FAILED))
+    assert MarkdownStore(data_dir).get_runs("alpha", "task-0001").runs[0].lane == (
+        "implement"
+    )
+
+
+def test_hand_written_line_ends_and_spaces_are_accepted_and_rewritten(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    store_with_card(data_dir, card_in_propose(4))
+    first = line(**FAILED).removesuffix("\n")
+    second = line(id="r2", lane_revision=4).removesuffix("\n")
+    runs_path(data_dir).write_bytes(f"  {first}  \r\n\t{second}\r\n".encode())
+    store = MarkdownStore(data_dir)
+    history = store.get_runs("alpha", "task-0001")
+    assert [run.id for run in history.runs] == ["r1", "r2"]
+    after = history.report("r2", "running", actor="dispatcher", at=LATER)[0]
+    store.save_runs("alpha", "task-0001", after)
+    assert runs_path(data_dir).read_bytes() == runs_to_bytes(after)
+    assert b"\r" not in runs_path(data_dir).read_bytes()

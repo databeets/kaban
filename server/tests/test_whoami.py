@@ -41,14 +41,43 @@ def test_asking_changes_nothing(ident: Identity) -> None:
     assert ident.tokens_file.read_bytes() == tokens
 
 
-def test_no_token_is_refused_as_a_write_is(ident: Identity) -> None:
+def test_no_token_is_refused_with_one_answer_that_speaks_of_no_change(
+    ident: Identity,
+) -> None:
     write = ident.client.post("/api/v1/boards/alpha/cards", json={"title": "A"})
     assert write.status_code == 401
+    bodies = set()
     for headers in ({}, bearer(unknown_token()), {"Authorization": "Bearer x"}):
         response = ident.client.get("/api/v1/whoami", headers=headers)
         assert response.status_code == 401
-        assert response.content == write.content
         assert response.headers["www-authenticate"] == write.headers["www-authenticate"]
+        assert set(response.json()) == {"error"}
+        assert "change" not in response.json()["error"].lower()
+        bodies.add(response.content)
+    assert len(bodies) == 1
+    # A refused write keeps its own text.
+    assert "changes" in write.json()["error"]
+
+
+def test_refused_whoami_logs_a_request_line_and_writes_keep_theirs(
+    ident: Identity, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("INFO", logger="kaban"):
+        ident.client.get("/api/v1/whoami")
+        ident.client.get("/api/v1/whoami", headers=bearer(unknown_token()))
+        ident.client.post("/api/v1/boards/alpha/cards", json={"title": "A"})
+        ident.tokens_file.rename(ident.tokens_file.with_name("moved.json"))
+        ident.client.get("/api/v1/whoami", headers=ident.o)
+        ident.client.post("/api/v1/boards/alpha/cards", json={"title": "A"})
+    lines = [r.getMessage() for r in caplog.records if r.name == "kaban"]
+    assert lines[:3] == [
+        "kaban: request refused: no valid access token (missing) GET /api/v1/whoami",
+        "kaban: request refused: no valid access token (unknown) GET /api/v1/whoami",
+        "kaban: write refused: no valid access token (missing) POST "
+        "/api/v1/boards/alpha/cards",
+    ]
+    assert lines[3].startswith("kaban: request refused with 503: ")
+    assert lines[4].startswith("kaban: write refused with 503: ")
 
 
 def test_tokens_file_gone(ident: Identity) -> None:
@@ -140,7 +169,8 @@ def test_whoami_against_a_real_server(tmp_path: Path) -> None:
             f"{server.url}/api/v1/boards", json={"key": "alpha", "name": "A"}
         )
         assert refused.status_code == write.status_code == 401
-        assert refused.content == write.content
+        assert refused.headers["www-authenticate"] == write.headers["www-authenticate"]
+        assert "change" not in refused.json()["error"].lower()
     env = base_env(KABAN_DATA_DIR=data_dir)
     with running_server(tmp_path, env) as server:
         for headers in ({}, bearer(dispatcher)):

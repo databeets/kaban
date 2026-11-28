@@ -1,6 +1,7 @@
 """Runs against a real server socket: the stream, the board filter, and claims
 sent at the same moment."""
 
+import copy
 import threading
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ import httpx
 import pytest
 
 from kaban.events import RunChanged
+from kaban.workflow import DEFAULT_WORKFLOW_DATA
 from tests.test_stream import read_message, running_server
 
 OWNER = {"actor": "owner"}
@@ -147,3 +149,116 @@ def test_a_subscriber_gets_no_event_for_a_repeated_start(tmp_path: Path) -> None
         assert again.status_code == 200 and again.json() == first
         assert subscription.queue.empty()
         server.hub.unsubscribe(subscription)
+
+
+# Races the review ran by hand, against a real server socket
+
+
+def at_once(*calls: Any) -> list[Any]:
+    """Send the calls from threads released together; their answers in order."""
+    start = threading.Barrier(len(calls))
+    answers: list[Any] = [None] * len(calls)
+
+    def send(index: int) -> None:
+        start.wait(timeout=10)
+        answers[index] = calls[index]()
+
+    threads = [threading.Thread(target=send, args=(n,)) for n in range(len(calls))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    return answers
+
+
+def test_a_claim_racing_a_move_never_leaves_an_open_run(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        board(api, "alpha")
+        for round_number in range(24):
+            card = setup_card(api)
+            url = f"/api/v1/boards/alpha/cards/{card}"
+            api.post(f"{url}/move", json={"lane": "propose", **OWNER})
+            claim_first = round_number % 2 == 0
+
+            def claim(url: str = url) -> httpx.Response:
+                with httpx.Client(base_url=server.url) as client:
+                    body = {**DISPATCHER, "lane_revision": 2}
+                    return client.post(f"{url}/runs", json=body)
+
+            def move(url: str = url) -> httpx.Response:
+                with httpx.Client(base_url=server.url) as client:
+                    return client.post(f"{url}/move", json={"lane": "inbox", **OWNER})
+
+            calls = (claim, move) if claim_first else (move, claim)
+            answers = dict(zip(("claim", "move") if claim_first else ("move", "claim"),
+                               at_once(*calls), strict=True))  # fmt: skip
+            assert answers["move"].status_code == 200
+            runs = api.get(f"{url}/runs").json()["runs"]
+            if answers["claim"].status_code == 201:
+                (only,) = runs
+                assert (only["state"], only["end_reason"]) == ("failed", "card-moved")
+            else:
+                assert answers["claim"].status_code == 409 and runs == []
+                assert answers["claim"].json()["reason"] in (
+                    "not-agent-lane",
+                    "lane-revision",
+                )
+            assert api.get(url).json()["lane"] == "inbox"
+        assert api.get("/api/v1/boards/alpha/open-runs").json() == {"runs": []}
+        # Both orders, one after the other, so each is seen at least once.
+        for first in ("claim", "move"):
+            card = setup_card(api)
+            url = f"/api/v1/boards/alpha/cards/{card}"
+            api.post(f"{url}/move", json={"lane": "propose", **OWNER})
+            steps = {
+                "claim": lambda url=url: api.post(
+                    f"{url}/runs", json={**DISPATCHER, "lane_revision": 2}
+                ),
+                "move": lambda url=url: api.post(
+                    f"{url}/move", json={"lane": "inbox", **OWNER}
+                ),
+            }
+            order = [first, "move" if first == "claim" else "claim"]
+            answers = {name: steps[name]() for name in order}
+            runs = api.get(f"{url}/runs").json()["runs"]
+            if first == "claim":
+                assert answers["claim"].status_code == 201
+                assert runs[0]["state"] == "failed"
+            else:
+                assert answers["claim"].status_code == 409 and runs == []
+        assert api.get("/api/v1/boards/alpha/open-runs").json() == {"runs": []}
+
+
+def test_a_claim_racing_a_workflow_replacement(tmp_path: Path) -> None:
+    gate_propose = copy.deepcopy(DEFAULT_WORKFLOW_DATA)
+    gate_propose["lanes"][1]["kind"] = "gate"
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        for round_number in range(12):
+            key = f"race{round_number}"
+            board(api, key)
+            card = setup_card(api, key)
+            url = f"/api/v1/boards/{key}/cards/{card}"
+            api.post(f"{url}/move", json={"lane": "propose", **OWNER})
+
+            def claim(url: str = url) -> httpx.Response:
+                with httpx.Client(base_url=server.url) as client:
+                    body = {**DISPATCHER, "lane_revision": 2}
+                    return client.post(f"{url}/runs", json=body)
+
+            def replace(key: str = key) -> httpx.Response:
+                with httpx.Client(base_url=server.url) as client:
+                    return client.put(
+                        f"/api/v1/boards/{key}/workflow",
+                        json={**OWNER, "workflow": gate_propose},
+                    )
+
+            claimed, replaced = at_once(claim, replace)
+            assert replaced.status_code == 200
+            runs = api.get(f"{url}/runs").json()["runs"]
+            if claimed.status_code == 201:
+                (only,) = runs
+                assert only["state"] == "claimed"
+                assert api.get(url).json()["run"]["id"] == "r1"
+            else:
+                assert claimed.status_code == 409
+                assert claimed.json()["reason"] == "not-agent-lane" and runs == []

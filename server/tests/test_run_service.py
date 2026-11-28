@@ -10,7 +10,6 @@ import pytest
 
 from kaban.board_service import (
     BoardService,
-    ConflictError,
     ForbiddenError,
     InvalidError,
     NotFoundError,
@@ -264,9 +263,9 @@ def test_a_hand_edited_runs_file_refuses_a_move_that_would_end_a_run() -> None:
     setup.store.hand_edited_runs.add(card.id)
     saves = setup.store.saves
     listener = setup.listen()
-    with pytest.raises(ConflictError) as caught:
+    with pytest.raises(RunConflict) as caught:
         run(setup.service.move_card("alpha", card.id, "inbox", OWNER))
-    assert not isinstance(caught.value, RunConflict)
+    assert caught.value.reason == "file-changed" and caught.value.run is None
     assert setup.store.saves == saves and drain(listener) == []
     assert setup.service.get_card("alpha", card.id).lane == "propose"
 

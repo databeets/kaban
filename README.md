@@ -225,7 +225,7 @@ Switching identity on, before anything runs unattended:
 
 Switching it off: start the server without `KABAN_TOKENS_FILE`. The tokens and the file stay for later. The server never writes a token it receives into a response, an event, a card, the tokens file or its log, and it hides any token-shaped text (64 hexadecimal characters) in its log.
 
-Ask which actor a token acts as with `GET /api/v1/whoami`. With identity off it answers `{"identity":false,"actor":null}` whatever it is sent. With identity on it is the one read that needs a token: it answers `{"identity":true,"actor":"dispatcher"}` for the dispatcher's token, and refuses a missing or unknown token exactly as a write is refused (the same 401, or 503 while the tokens file cannot be used), so a program can check its token before its first write:
+Ask which actor a token acts as with `GET /api/v1/whoami`. With identity off it answers `{"identity":false,"actor":null}` whatever it is sent. With identity on it is the one read that needs a token: it answers `{"identity":true,"actor":"dispatcher"}` for the dispatcher's token, and refuses a missing or unknown token as a write is refused (401 with the same `WWW-Authenticate` header and one error text for every refused token, or 503 while the tokens file cannot be used; the log line says `request refused` where a write's says `write refused`), so a program can check its token before its first write:
 
 ```
 curl localhost:4100/api/v1/whoami -H "Authorization: Bearer $(cat ~/.config/kaban/owner-cli-token)"
@@ -274,7 +274,7 @@ After the outcome, the dispatcher reads `outcomes` from the board's workflow and
 curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/move -H 'Content-Type: application/json' -d '{"lane":"approve","actor":"dispatcher","lane_revision":2}'
 ```
 
-A move that takes a card with an open run out of its lane ends that run as `failed` with `end_reason` `card-moved` and `ended_by` the mover, in the same step; a move within the lane, an edit and a workflow replacement leave runs alone. The server never ends a run because of its age.
+A move that takes a card with an open run out of its lane ends that run as `failed` with `end_reason` `card-moved` and `ended_by` the mover, in the same step; a move within the lane, an edit and a workflow replacement leave runs alone. The server writes the ended run before the moved card, so if the card's file cannot be written, the move answers with the error and the card stays where it was, but its run stays ended (`failed`, `card-moved`, announced by `run.changed`) and that visit has had its run. The server never ends a run because of its age.
 
 Read a card's runs (newest first), one run, and a board's open runs (by card number, so a restarting dispatcher finds what it had claimed):
 
@@ -305,9 +305,9 @@ A claim refused by the state of the card answers 409 with `{"error", "reason"}`,
 
 A report is refused with 409 and `reason` `run-ended` for a run that has ended, or `file-changed`. An unknown run is 404, like an unknown card, before the body is looked at. Each claim, start and end of a run emits one `run.changed` event on the stream, with the run's values and never its note; a move that ends a run emits its `run.changed` and then its `card.moved`.
 
-A card's runs live in `boards/<key>/cards/<id>.runs.jsonl`, beside its card file, created with its first claim: one JSON object per line, oldest first, each the run as the API returns it. The server replaces the whole file in one step on each change and never touches the card's own file for a run. Like a card file, a runs file changed by hand (or deleted, or made for a card with no runs) while the server runs is never overwritten: claims and reports on that card answer 409 `file-changed`, and so does a move that would end its open run, until a restart. The server keeps answering from what it last read or wrote, reads the file again at the next start, and refuses to start, naming the file, when it is invalid, belongs to no card, holds two runs for one `lane_revision`, or holds an open run whose lane or lane revision is not the card's. Runs open when the server stops are still open after a start.
+A card's runs live in `boards/<key>/cards/<id>.runs.jsonl`, beside its card file, created with its first claim: one JSON object per line, oldest first, each the run as the API returns it. The server replaces the whole file in one step on each change and never touches the card's own file for a run. Like a card file, a runs file changed by hand (or deleted, or made for a card with no runs) while the server runs is never overwritten: claims and reports on that card answer 409 with `reason` `file-changed`, and so does a move that would end its open run (its body then holds exactly `error` and `reason`), until a restart. The server keeps answering from what it last read or wrote, reads the file again at the next start, and refuses to start, naming the file, when it is invalid, belongs to no card, holds two runs for one `lane_revision`, or holds an open run whose lane or lane revision is not the card's. Runs open when the server stops are still open after a start.
 
-One data directory is served by one server process: two processes on the same directory could both accept a claim of the same visit, as they could both write the same card.
+One data directory is served by one server process, and the server makes sure of it: at start, before it reads any board, it locks the file `.kaban.lock` in the data directory (created empty if missing, never written to or deleted, and not part of any board) and holds the lock until it exits. A second server on a directory in use stops at once, with one line on standard error naming the data directory, and listens on nothing; the lock goes away with the first process, also when it is killed.
 
 ### Serving the web app
 

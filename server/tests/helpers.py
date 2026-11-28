@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from kaban.api import create_app
 from kaban.board_service import BoardService
+from kaban.data_lock import LOCK_FILE
 from kaban.events import EventHub, EventIdGenerator
 from kaban.markdown_store import MarkdownStore
 
@@ -25,11 +26,15 @@ def build_app(
 
 
 def snapshot(directory: Path) -> dict[str, bytes]:
-    """Every file under a directory, by relative path, with its bytes."""
+    """Every file under a directory, by relative path, with its bytes.
+
+    The data directory's lock file (`.kaban.lock`, empty, made by the first
+    start and never removed) is left out: it holds no data.
+    """
     return {
         str(path.relative_to(directory)): path.read_bytes()
         for path in sorted(directory.rglob("*"))
-        if path.is_file()
+        if path.is_file() and path.relative_to(directory) != Path(LOCK_FILE)
     }
 
 
