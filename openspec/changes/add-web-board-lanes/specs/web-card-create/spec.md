@@ -82,7 +82,7 @@ When the create is sent, the composer SHALL stay open with its fields cleared an
 ## ADDED Requirements
 
 ### Requirement: Composer in a start lane shown as a rail
-When the composer opens, and when a replacement of the board's workflow changes the start lane or how it is drawn while the composer is open, a start lane shown as a rail SHALL be open and SHALL show the composer with what was typed in it. Keyboard focus that was in the composer SHALL stay in the same field.
+When the composer opens, and when a replacement of the board's workflow changes the start lane or how it is drawn while the composer is open, a start lane shown as a rail SHALL be open and SHALL show the composer with what was typed in it. Keyboard focus that was in the composer SHALL stay in the same field; focus that was elsewhere SHALL NOT be moved into the composer.
 
 #### Scenario: Start lane becomes a rail while typing
 - **GIVEN** the composer is open on `/boards/docs` with the title `Half typed`, and keyboard focus is in its `Title` field
@@ -93,3 +93,17 @@ When the composer opens, and when a replacement of the board's workflow changes 
 - **GIVEN** the composer is open on `/boards/docs` with the title `Half typed`, and keyboard focus is in its `Title` field
 - **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which `start` is `"open-for-comment"` and the lane `open-for-comment` has the display `rail`
 - **THEN** within two seconds of the API's response, the `Open for comment` rail is open and shows the composer, whose `Title` contains `Half typed` and has keyboard focus
+
+#### Scenario: Focus elsewhere is not taken
+- **GIVEN** the composer is open on `/boards/docs` with the title `Half typed`, and the user has then moved keyboard focus to card `<a>` in `drafted`
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which `start` is `"open-for-comment"`
+- **THEN** within two seconds of the API's response, lane `Open for comment` shows the composer, whose `Title` contains `Half typed`, and `<a>` still has keyboard focus
+
+### Requirement: Closing the start rail closes the composer
+When the user activates the close control of a start lane shown as a rail while the composer is open, the composer SHALL close as it does on Escape, without sending a request, the rail SHALL close, and keyboard focus SHALL be on that rail's open control.
+
+#### Scenario: Close the rail that holds the composer
+- **GIVEN** board `docs` was created with the `document-review` example in which the lane `drafted` has the display `rail`, and the user on `/boards/docs` has opened the composer, which opened the `Drafted` rail, and typed the title `Half typed`
+- **WHEN** the user activates the control `Close Drafted`
+- **THEN** no composer is shown, the `Drafted` rail is closed, and the control named `Open Drafted, 0` has keyboard focus
+- **AND** the API has received no request to create a card
