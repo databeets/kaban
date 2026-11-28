@@ -1,7 +1,7 @@
 """Checks made on every request before routing, in a fixed order.
 
-Host 421, then Origin 403 (POST only), then content type 415 (POST only), then
-body size 413. They run before the app, so a refused request reaches no route.
+Host 421, then Origin 403 and content type 415 (POST and PATCH only), then body
+size 413. They run before the app, so a refused request reaches no route.
 """
 
 import asyncio
@@ -28,6 +28,8 @@ UNSUPPORTED_BODY_STATUS = 415
 BODY_TOO_LARGE_STATUS = 413
 
 _LOOPBACK = r"(127\.0\.0\.1|localhost)(:[0-9]{1,5})?"
+# The methods that change something; the JSON-only and Origin rules cover all of them.
+WRITE_METHODS = frozenset({"POST", "PATCH"})
 HOST_PATTERN = re.compile(_LOOPBACK, re.IGNORECASE)
 ORIGIN_PATTERN = re.compile(rf"http://{_LOOPBACK}", re.IGNORECASE)
 
@@ -65,7 +67,7 @@ class RequestGuard:
     ) -> JSONResponse | None:
         if HOST_PATTERN.fullmatch(headers.get("host", "")) is None:
             return _refuse(BAD_HOST_STATUS, "Host must be localhost or 127.0.0.1")
-        if method == "POST":
+        if method in WRITE_METHODS:
             origin = headers.get("origin")
             if origin is not None and ORIGIN_PATTERN.fullmatch(origin) is None:
                 return _refuse(BAD_ORIGIN_STATUS, "Origin is not allowed")

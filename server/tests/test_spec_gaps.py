@@ -22,7 +22,7 @@ JSON = {"Content-Type": "application/json"}
 CARD_KEYS = {
     "id", "board", "title", "lane", "type", "goal", "impact", "urgency", "source",
     "repo", "change", "depends_on", "ai_budget_usd", "external_ref", "revision",
-    "created", "updated",
+    "lane_revision", "created", "updated",
 }  # fmt: skip
 EVERY_FIELD: dict[str, Any] = {
     "body": "text",
@@ -218,7 +218,8 @@ def test_unset_fields_are_absent_and_budget_is_a_number(
     make_card(client, ai_budget_usd=2.5)
     cards = tmp_path / "data/boards/alpha/cards"
     assert set(frontmatter(cards / "task-0001.md")) == {
-        "id", "board", "title", "lane", "revision", "created", "updated",
+        "id", "board", "title", "lane", "revision", "lane_revision", "created",
+        "updated",
     }  # fmt: skip
     budget = frontmatter(cards / "task-0002.md")["ai_budget_usd"]
     assert budget == 2.5 and isinstance(budget, float)

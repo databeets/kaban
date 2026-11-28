@@ -27,10 +27,27 @@ class Store(Protocol):
     def get_card(self, board: str, card_id: str) -> Card | None: ...
 
     def next_card_id(self) -> str:
-        """The id the next saved card must have. Call under the writer lock."""
+        """The id the next saved card must have. Call under the writer lock.
+
+        An id whose file already exists on the disk (made by hand) is skipped.
+        """
         ...
 
-    def save_card(self, card: Card) -> None: ...
+    def check_card_file(self, board: str, card_id: str) -> None:
+        """Raise `CardFileChanged` if the card's file is not as the store left it.
+
+        The service calls this before it decides whether a request changes
+        anything, so a hand-edited card is refused even by an edit that would
+        have changed nothing. A store with nothing outside itself that can change
+        does nothing.
+        """
+        ...
+
+    def save_card(self, card: Card) -> None:
+        """Write the card. Raises `CardFileChanged` rather than overwrite a file
+        that was changed from outside, and `CardIdTaken` rather than overwrite a
+        file that exists for a new card's id; nothing is written then."""
+        ...
 
 
 BACKENDS: dict[str, Callable[[Path], Store]] = {"markdown": MarkdownStore}

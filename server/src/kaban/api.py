@@ -20,11 +20,12 @@ from kaban.board_service import (
     ConflictError,
     InvalidError,
     NotFoundError,
+    StaleRevisionError,
 )
-from kaban.events import Event, EventHub, Subscription
+from kaban.events import AnyEvent, EventHub, Subscription
 from kaban.lanes import Lane
 from kaban.models import board_json, card_json
-from kaban.requests import BoardCreate, CardCreate, CardMove
+from kaban.requests import BoardCreate, CardCreate, CardEdit, CardMove
 from kaban.safety import (
     ABORT_CONNECTION_KEY,
     BAD_HOST_STATUS,
@@ -46,6 +47,30 @@ class ErrorBody(BaseModel):
     error: str
 
 
+class StaleBody(BaseModel):
+    """The body of a 409 on a route that takes a revision.
+
+    `card`, the card as it is now, is present for a stale revision and absent when
+    the card's file was changed on the disk.
+    """
+
+    error: str
+    card: dict[str, Any] | None = None
+
+
+# For the routes that take a `revision`: a 409 may carry the current card.
+STALE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    409: {
+        "model": StaleBody,
+        "description": (
+            "The revision sent is not the card's current one (the body then holds "
+            "`card`, the card as it is now), or the card's file was changed on "
+            "the disk (the body then holds only `error`)."
+        ),
+    }
+}
+
+
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     UNSUPPORTED_BODY_STATUS: {
         "model": ErrorBody,
@@ -58,7 +83,7 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     BAD_HOST_STATUS: {"model": ErrorBody, "description": "The Host is not loopback."},
     BAD_ORIGIN_STATUS: {
         "model": ErrorBody,
-        "description": "The Origin of a POST is not loopback.",
+        "description": "The Origin of a POST or PATCH is not loopback.",
     },
     400: {"model": ErrorBody, "description": "The request is invalid."},
     404: {"model": ErrorBody, "description": "The board or card does not exist."},
@@ -188,14 +213,36 @@ def create_app(
         cards = service.list_cards(board, lane)
         return {"cards": [card_json(card, with_body=False) for card in cards]}
 
+    @api.get("/boards/{board}/cards/{card_id}")
+    async def read_card(board: BoardKeyInPath, card_id: CardIdInPath) -> dict[str, Any]:
+        return card_json(service.get_card(board, card_id), with_body=True)
+
+    @api.patch(
+        "/boards/{board}/cards/{card_id}",
+        openapi_extra=body_schema(CardEdit),
+        responses=STALE_RESPONSES,
+    )
+    async def edit_card(
+        board: BoardKeyInPath, card_id: CardIdInPath, request: Request
+    ) -> dict[str, Any]:
+        body = await read_body(request, CardEdit)
+        card = await service.edit_card(
+            board, card_id, body.to_changes(), body.revision, body.actor
+        )
+        return card_json(card, with_body=True)
+
     @api.post(
-        "/boards/{board}/cards/{card_id}/move", openapi_extra=body_schema(CardMove)
+        "/boards/{board}/cards/{card_id}/move",
+        openapi_extra=body_schema(CardMove),
+        responses=STALE_RESPONSES,
     )
     async def move_card(
         board: BoardKeyInPath, card_id: CardIdInPath, request: Request
     ) -> dict[str, Any]:
         body = await read_body(request, CardMove)
-        card = await service.move_card(board, card_id, body.lane, body.actor)
+        card = await service.move_card(
+            board, card_id, body.lane, body.actor, body.revision
+        )
         return card_json(card, with_body=False)
 
     @api.get("/events/stream")
@@ -318,9 +365,9 @@ async def _wait_for_disconnect(receive: Receive) -> None:
         pass
 
 
-def _sse_message(event: Event) -> str:
+def _sse_message(event: AnyEvent) -> str:
     data = json.dumps(event.to_json(), separators=(",", ":"))
-    return f"event: card.moved\nid: {event.id}\ndata: {data}\n\n"
+    return f"event: {event.kind}\nid: {event.id}\ndata: {data}\n\n"
 
 
 def _error(
@@ -370,6 +417,11 @@ def _add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(NotFoundError)
     async def not_found(request: Request, exc: NotFoundError) -> Any:
         return _error(404, str(exc))
+
+    @app.exception_handler(StaleRevisionError)
+    async def stale(request: Request, exc: StaleRevisionError) -> Any:
+        body = {"error": str(exc), "card": card_json(exc.card, with_body=True)}
+        return JSONResponse(body, status_code=409)
 
     @app.exception_handler(ConflictError)
     async def conflict(request: Request, exc: ConflictError) -> Any:

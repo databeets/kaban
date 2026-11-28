@@ -1,10 +1,10 @@
-"""The `card.moved` event, its ids, and fan-out to live subscribers."""
+"""The card events (`card.moved`, `card.updated`), their ids, and fan-out."""
 
 import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,8 @@ class Event:
     revision: int
     actor: str
 
+    kind: ClassVar[str] = "card.moved"
+
     @property
     def key(self) -> str:
         return f"{self.card}:{self.lane}:{self.revision}"
@@ -27,7 +29,7 @@ class Event:
             "id": self.id,
             "at": self.at,
             "source": "board",
-            "kind": "card.moved",
+            "kind": self.kind,
             "board": self.board,
             "card": self.card,
             "lane": self.lane,
@@ -36,6 +38,50 @@ class Event:
             "key": self.key,
             "actor": self.actor,
         }
+
+
+@dataclass(frozen=True)
+class UpdatedEvent:
+    """An edit that changed at least one value. It names the fields, not their values.
+
+    A listener that needs the values reads the card; this keeps card bodies, which
+    can be large, off the stream.
+    """
+
+    id: str
+    at: str
+    board: str
+    card: str
+    lane: str
+    revision: int
+    fields: tuple[str, ...]  # the names of the changed fields, alphabetical
+    actor: str
+
+    kind: ClassVar[str] = "card.updated"
+
+    @property
+    def key(self) -> str:
+        # No lane is called `updated`, so this cannot collide with a move's key.
+        return f"{self.card}:updated:{self.revision}"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "at": self.at,
+            "source": "board",
+            "kind": self.kind,
+            "board": self.board,
+            "card": self.card,
+            "lane": self.lane,
+            "revision": self.revision,
+            "fields": list(self.fields),
+            "key": self.key,
+            "actor": self.actor,
+        }
+
+
+AnyEvent = Event | UpdatedEvent
+"""Every kind of event the hub carries; both share one id sequence."""
 
 
 def _clock_ms() -> int:
@@ -70,7 +116,7 @@ class Subscription:
     `dropped` is set when the hub removes the subscriber for falling behind.
     """
 
-    queue: asyncio.Queue[Event]
+    queue: asyncio.Queue[AnyEvent]
     board: str | None
     dropped: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -97,7 +143,7 @@ class EventHub:
     def subscriber_count(self) -> int:
         return len(self._subscriptions)
 
-    def publish(self, event: Event) -> None:
+    def publish(self, event: AnyEvent) -> None:
         """Queue the event for each matching subscriber.
 
         A subscriber whose queue is full (events not yet written to its

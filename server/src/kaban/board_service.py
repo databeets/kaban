@@ -5,10 +5,14 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 
-from kaban.events import Event, EventHub, EventIdGenerator
+from kaban.events import Event, EventHub, EventIdGenerator, UpdatedEvent
 from kaban.models import (
+    EDITABLE_FIELDS,
     Board,
     Card,
+    CardChanges,
+    CardFileChanged,
+    CardIdTaken,
     InvalidValue,
     NewCard,
     check_actor,
@@ -28,6 +32,19 @@ class NotFoundError(ServiceError):
 
 class ConflictError(ServiceError):
     """The request clashes with what exists."""
+
+
+class StaleRevisionError(ConflictError):
+    """The request is based on a revision that is not the card's current one.
+
+    It carries the card as it is now, so the client can show it and merge.
+    """
+
+    def __init__(self, card: Card) -> None:
+        super().__init__(
+            f"the card is at revision {card.revision}, not the revision sent"
+        )
+        self.card = card
 
 
 class InvalidError(ServiceError):
@@ -86,36 +103,108 @@ class BoardService:
             self.get_board(board)
             self._check_dependencies(board, new.depends_on)
             stamp = format_timestamp(self._now())
-            card = self._build(
-                lambda: Card(
-                    id=self._store.next_card_id(),
-                    board=board,
-                    title=new.title,
-                    lane="inbox",
-                    revision=1,
-                    created=stamp,
-                    updated=stamp,
-                    body=new.body,
-                    type=new.type,
-                    goal=new.goal,
-                    impact=new.impact,
-                    urgency=new.urgency,
-                    source=new.source,
-                    repo=new.repo,
-                    change=new.change,
-                    depends_on=new.depends_on,
-                    ai_budget_usd=new.ai_budget_usd,
-                    external_ref=new.external_ref,
-                )
-            )
-            await self._save_card(card)
+            while True:
+                card = self._new_card(board, new, stamp)
+                try:
+                    await self._save_card(card)
+                    break
+                except CardIdTaken:
+                    continue  # a file appeared for that id; the store skips it now
             self._publish(card, from_lane=None, actor=actor)
             return card
 
-    async def move_card(self, board: str, card_id: str, lane: str, actor: str) -> Card:
+    def _new_card(self, board: str, new: NewCard, stamp: str) -> Card:
+        return self._build(
+            lambda: Card(
+                id=self._store.next_card_id(),
+                board=board,
+                title=new.title,
+                lane="inbox",
+                revision=1,
+                created=stamp,
+                updated=stamp,
+                lane_revision=1,
+                body=new.body,
+                type=new.type,
+                goal=new.goal,
+                impact=new.impact,
+                urgency=new.urgency,
+                source=new.source,
+                repo=new.repo,
+                change=new.change,
+                depends_on=new.depends_on,
+                ai_budget_usd=new.ai_budget_usd,
+                external_ref=new.external_ref,
+            )
+        )
+
+    async def edit_card(
+        self,
+        board: str,
+        card_id: str,
+        changes: CardChanges,
+        revision: int,
+        actor: str,
+    ) -> Card:
+        """Replace the named fields of a card, if `revision` is still current.
+
+        The order of the checks is the order of the "Order of checks" spec: a
+        malformed edit is a 400 before it can be a 409, so a client can fix it
+        without first refreshing.
+        """
         async with self._lock:
             self._build(lambda: check_actor(actor))
             card = self.get_card(board, card_id)
+            self._check_changes(changes)
+            # Building the edited card runs every field rule a create applies.
+            edited = self._build(
+                lambda: replace(
+                    card,
+                    **changes,
+                    revision=card.revision + 1,
+                    updated=format_timestamp(self._now()),
+                )
+            )
+            if "depends_on" in changes:
+                self._check_dependencies(board, edited.depends_on, edited_card=card_id)
+            self._check_revision(card, revision)
+            self._check_card_file(board, card_id)
+            changed = sorted(
+                name for name, value in changes.items() if getattr(card, name) != value
+            )
+            if not changed:
+                return card
+            await self._save_card(edited)
+            self._hub.publish(
+                UpdatedEvent(
+                    id=self._event_ids.next_id(),
+                    at=edited.updated,
+                    board=board,
+                    card=card_id,
+                    lane=edited.lane,
+                    revision=edited.revision,
+                    fields=tuple(changed),
+                    actor=actor,
+                )
+            )
+            return edited
+
+    async def move_card(
+        self,
+        board: str,
+        card_id: str,
+        lane: str,
+        actor: str,
+        revision: int | None = None,
+    ) -> Card:
+        async with self._lock:
+            self._build(lambda: check_actor(actor))
+            card = self.get_card(board, card_id)
+            if revision is not None:
+                self._check_revision(card, revision)
+            # Before the no-op: a hand-edited card blocks every move, even one
+            # that would change nothing.
+            self._check_card_file(board, card_id)
             if card.lane == lane:
                 return card
             moved = self._build(
@@ -123,6 +212,7 @@ class BoardService:
                     card,
                     lane=lane,
                     revision=card.revision + 1,
+                    lane_revision=card.revision + 1,
                     updated=format_timestamp(self._now()),
                 )
             )
@@ -145,15 +235,71 @@ class BoardService:
         self._store.save_board(board)
 
     async def _save_card(self, card: Card) -> None:
-        self._store.save_card(card)
+        try:
+            self._store.save_card(card)
+        except CardFileChanged as error:
+            raise ConflictError(str(error)) from None
 
-    def _check_dependencies(self, board: str, depends_on: tuple[str, ...]) -> None:
+    def _check_card_file(self, board: str, card_id: str) -> None:
+        """Refuse before anything is decided if a person changed the card's file."""
+        try:
+            self._store.check_card_file(board, card_id)
+        except CardFileChanged as error:
+            raise ConflictError(str(error)) from None
+
+    @staticmethod
+    def _check_changes(changes: CardChanges) -> None:
+        """Only the editable fields, and at least one: a TypedDict is not enforced.
+
+        Without this, a caller that skips the request model could move a card by
+        naming `lane`, or break `replace` with `revision`.
+        """
+        unknown = sorted(set(changes) - set(EDITABLE_FIELDS))
+        if unknown:
+            raise InvalidError(f"{', '.join(unknown)} cannot be edited")
+        if not changes:
+            raise InvalidError("an edit must name at least one field to change")
+
+    @staticmethod
+    def _check_revision(card: Card, revision: int) -> None:
+        """A revision that is not the current one, older or newer, is stale."""
+        if revision != card.revision:
+            raise StaleRevisionError(card)
+
+    def _check_dependencies(
+        self,
+        board: str,
+        depends_on: tuple[str, ...],
+        edited_card: str | None = None,
+    ) -> None:
+        """The dependency rules; `edited_card` adds the two only an edit can break."""
         # Also checked by the request model; kept here for callers that skip it.
         if len(set(depends_on)) != len(depends_on):
             raise InvalidError("depends_on must not repeat an id")
         for card_id in depends_on:
             if self._store.get_card(board, card_id) is None:
                 raise InvalidError("depends_on names a card that is not on this board")
+        if edited_card is not None:
+            if edited_card in depends_on:
+                raise InvalidError("a card cannot depend on itself")
+            if self._leads_back_to(board, depends_on, edited_card):
+                raise InvalidError("depends_on would make a cycle")
+
+    def _leads_back_to(self, board: str, start: tuple[str, ...], target: str) -> bool:
+        """True if following stored dependencies from `start` reaches `target`."""
+        seen: set[str] = set()
+        pending = list(start)
+        while pending:
+            card_id = pending.pop()
+            if card_id == target:
+                return True
+            if card_id in seen:
+                continue
+            seen.add(card_id)
+            card = self._store.get_card(board, card_id)
+            if card is not None:
+                pending.extend(card.depends_on)
+        return False
 
     def _publish(self, card: Card, from_lane: str | None, actor: str) -> None:
         event = Event(

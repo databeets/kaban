@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from kaban.lanes import LANES
 from kaban.text import check_line, check_single_line, check_text
@@ -21,6 +21,22 @@ class StoreError(Exception):
     """The store cannot start or cannot read what it holds."""
 
 
+class CardFileChanged(StoreError):
+    """A card's file on disk is not what the store last read or wrote.
+
+    A person edited it (or removed it) while the server was running. The store
+    refuses to write over it, so the person's change is not lost.
+    """
+
+
+class CardIdTaken(StoreError):
+    """A file for the new card's id appeared on the disk before it was written.
+
+    The store has skipped that id for good; the caller builds the card again with
+    the next one.
+    """
+
+
 class InvalidValue(ValueError):
     """A field of a board or card has a value the domain refuses."""
 
@@ -29,6 +45,8 @@ def _check(name: str, check: Callable[[], object]) -> None:
     """Run a check that raises ValueError; re-raise it naming the field."""
     try:
         check()
+    except InvalidValue:
+        raise  # already names its field
     except ValueError as error:
         raise InvalidValue(f"{name} {error}") from None
 
@@ -147,7 +165,46 @@ class NewCard:
     external_ref: str | None = None
 
 
-@dataclass(frozen=True)
+# The card fields an edit may name. `CardChanges` and the HTTP edit model must hold
+# exactly these (a test fails if they drift apart).
+EDITABLE_FIELDS = (
+    "title",
+    "body",
+    "type",
+    "goal",
+    "impact",
+    "urgency",
+    "source",
+    "repo",
+    "change",
+    "depends_on",
+    "ai_budget_usd",
+    "external_ref",
+)
+
+
+class CardChanges(TypedDict, total=False):
+    """The fields an edit names, with their new values.
+
+    A key that is present is replaced; a key that is absent is left alone. `None`
+    clears an optional field, so presence cannot be told from the value.
+    """
+
+    title: str
+    body: str
+    type: str | None
+    goal: str | None
+    impact: int | None
+    urgency: int | None
+    source: str | None
+    repo: str | None
+    change: str | None
+    depends_on: tuple[str, ...]
+    ai_budget_usd: float | None
+    external_ref: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
 class Card:
     id: str
     board: str
@@ -156,6 +213,9 @@ class Card:
     revision: int
     created: str
     updated: str
+    # The revision at which the card entered its current lane: 1 on create, the
+    # move's new revision on a lane change, never touched by an edit.
+    lane_revision: int
     body: str = ""
     type: str | None = None
     goal: str | None = None
@@ -181,6 +241,12 @@ class Card:
             or self.revision < 1
         ):
             raise InvalidValue("revision must be an integer from 1")
+        if (
+            isinstance(self.lane_revision, bool)
+            or not isinstance(self.lane_revision, int)
+            or not 1 <= self.lane_revision <= self.revision
+        ):
+            raise InvalidValue("lane_revision must be an integer from 1 to revision")
         check_timestamp("created", self.created)
         check_timestamp("updated", self.updated)
         _check("body", lambda: check_text(_string("body", self.body), multiline=True))
@@ -229,6 +295,7 @@ def card_json(card: Card, *, with_body: bool) -> dict[str, Any]:
         "ai_budget_usd": card.ai_budget_usd,
         "external_ref": card.external_ref,
         "revision": card.revision,
+        "lane_revision": card.lane_revision,
         "created": card.created,
         "updated": card.updated,
     }

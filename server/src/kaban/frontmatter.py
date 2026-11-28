@@ -46,6 +46,7 @@ def card_to_text(card: Card) -> str:
         if value is not None:
             data[key] = value
     data["revision"] = card.revision
+    data["lane_revision"] = card.lane_revision
     data["created"] = card.created
     data["updated"] = card.updated
     return _join(data, card.body)
@@ -81,6 +82,11 @@ def card_from_text(text: str) -> Card:
 
 
 def _card_from_data(data: dict[str, Any], depends_on: list[str], body: str) -> Card:
+    revision = _required_int(data, "revision")
+    # A file written before `lane_revision` existed: every write was then a create
+    # or a move, so the two numbers were equal. The file is not rewritten.
+    stored = _optional_int(data, "lane_revision")
+    lane_revision = revision if stored is None else stored
     return Card(
         id=_required_str(data, "id"),
         board=_required_str(data, "board"),
@@ -96,7 +102,8 @@ def _card_from_data(data: dict[str, Any], depends_on: list[str], body: str) -> C
         depends_on=tuple(depends_on),
         ai_budget_usd=_optional_number(data, "ai_budget_usd"),
         external_ref=_optional_str(data, "external_ref"),
-        revision=_required_int(data, "revision"),
+        revision=revision,
+        lane_revision=lane_revision,
         created=_required_str(data, "created"),
         updated=_required_str(data, "updated"),
         body=body,

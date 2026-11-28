@@ -302,3 +302,118 @@ def test_board_create_emits_nothing_and_ids_sort_across_boards(
         assert [m.data["board"] for m in messages] == ["alpha", "beta", "alpha"]
         ids = [m.fields["id"] for m in messages]
         assert ids == sorted(set(ids))
+
+
+def test_a_move_then_an_edit_arrive_in_order_with_their_event_types(
+    tmp_path: Path,
+) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        card = api.post(
+            "/api/v1/boards/alpha/cards", json={"title": "T", **OWNER}
+        ).json()
+        url = f"/api/v1/boards/alpha/cards/{card['id']}"
+        with api.stream("GET", "/api/v1/events/stream", timeout=5) as stream:
+            lines = stream.iter_lines()
+            api.post(f"{url}/move", json={"lane": "propose", **OWNER})
+            moved = read_message(lines)
+
+            patch = {"revision": 2, "actor": "agent:orchestrator", "title": "New"}
+            api.patch(url, json={**patch, "goal": "g1"})
+            responded = time.monotonic()
+            updated = read_message(lines)
+            assert time.monotonic() - responded < 1
+
+            assert moved.fields["event"] == "card.moved"
+            assert updated.fields["event"] == "card.updated"
+            assert updated.fields["id"] == updated.data["id"]
+            assert updated.fields["id"] > moved.fields["id"]
+            assert updated.data["kind"] == "card.updated"
+            assert updated.data["fields"] == ["goal", "title"]
+            assert updated.data["key"] == f"{card['id']}:updated:3"
+            assert updated.data["actor"] == "agent:orchestrator"
+            assert "title" not in updated.data
+
+
+def test_a_filtered_stream_gets_only_its_boards_edits(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        cards = {}
+        for key in ("alpha", "beta"):
+            api.post("/api/v1/boards", json={"key": key, "name": key, **OWNER})
+            cards[key] = api.post(
+                f"/api/v1/boards/{key}/cards", json={"title": key, **OWNER}
+            ).json()
+        with api.stream(
+            "GET", "/api/v1/events/stream?board=alpha", timeout=5
+        ) as stream:
+            lines = stream.iter_lines()
+            for key in ("beta", "alpha"):
+                card = cards[key]
+                api.patch(
+                    f"/api/v1/boards/{key}/cards/{card['id']}",
+                    json={"revision": 1, "title": "Edited", **OWNER},
+                )
+            first = read_message(lines)
+            assert first.fields["event"] == "card.updated"
+            assert first.data["board"] == "alpha"
+            assert first.data["card"] == cards["alpha"]["id"]
+
+
+def test_refused_and_unchanged_edits_emit_nothing_on_the_stream(
+    tmp_path: Path,
+) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        card = api.post(
+            "/api/v1/boards/alpha/cards", json={"title": "Same", **OWNER}
+        ).json()
+        url = f"/api/v1/boards/alpha/cards/{card['id']}"
+        subscription = server.hub.subscribe()
+        assert (
+            api.patch(url, json={"revision": 1, "title": "Same", **OWNER}).status_code
+            == 200
+        )
+        assert (
+            api.patch(url, json={"revision": 5, "title": "X", **OWNER}).status_code
+            == 409
+        )
+        assert (
+            api.patch(url, json={"revision": 1, "impact": 4, **OWNER}).status_code
+            == 400
+        )
+        time.sleep(0.3)
+        assert subscription.queue.empty()
+        server.hub.unsubscribe(subscription)
+
+
+def test_simultaneous_edits_of_one_revision_let_exactly_one_through(
+    tmp_path: Path,
+) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        card = api.post(
+            "/api/v1/boards/alpha/cards", json={"title": "T", **OWNER}
+        ).json()
+        url = f"/api/v1/boards/alpha/cards/{card['id']}"
+        subscription = server.hub.subscribe()
+        start = threading.Barrier(30)
+        statuses: list[int] = []
+
+        def attempt(number: int) -> None:
+            with httpx.Client(base_url=server.url) as client:
+                start.wait()
+                response = client.patch(
+                    url, json={"revision": 1, "title": f"T{number}", **OWNER}
+                )
+                statuses.append(response.status_code)
+
+        threads = [threading.Thread(target=attempt, args=(n,)) for n in range(30)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        assert sorted(statuses) == [200] + [409] * 29
+        final = api.get(url).json()
+        assert final["revision"] == 2
+        assert subscription.queue.qsize() == 1
+        server.hub.unsubscribe(subscription)
