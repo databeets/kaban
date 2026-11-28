@@ -7,6 +7,7 @@ disagree about what is valid. No Pydantic here: the storage layer uses this too.
 """
 
 import enum
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
@@ -84,6 +85,69 @@ class LaneOutcomes:
         )
 
 
+# Aging limits (the `overview` spec): a duration is a whole number from 1,
+# without leading zeros, and one unit; at most 365 days.
+DURATION_UNITS: dict[str, int] = {"m": 60, "h": 3_600, "d": 86_400}
+MAX_DURATION_SECONDS = 365 * 86_400
+_DURATION = re.compile(r"^[1-9][0-9]*[mhd]$")
+AGING_NAMES: tuple[str, ...] = ("stuck_after", "run_stuck_after")
+
+
+def duration_seconds(text: str) -> int:
+    """The seconds of a duration that `parse_duration` accepted."""
+    return int(text[:-1]) * DURATION_UNITS[text[-1]]
+
+
+def parse_duration(path: str, data: object) -> str:
+    """A duration such as `2d`, `4h` or `90m`, returned exactly as given.
+
+    Raises `InvalidValue` naming `path` for anything else: a number, another
+    unit, a leading zero, a space, or more than 365 days.
+    """
+    if (
+        not isinstance(data, str)
+        or _DURATION.fullmatch(data) is None
+        # A huge number of digits is refused before it is turned into an int.
+        or len(data) > 10
+        or duration_seconds(data) > MAX_DURATION_SECONDS
+    ):
+        raise InvalidValue(
+            f"{path} must be a whole number from 1 followed by m, h or d (minutes, "
+            'hours or days), at most 365 days, as in "2d"'
+        )
+    return data
+
+
+@dataclass(frozen=True)
+class LaneAging:
+    """For one lane: how long a card may stay in it, and (for an `agent` lane)
+    how long a run may stay open in it, before the overview counts it stuck.
+
+    Each is a duration as given (`"2d"`) or None. Stored, validated and
+    returned; nothing but the overview reads it.
+    """
+
+    stuck_after: str | None = None
+    run_stuck_after: str | None = None
+
+    @property
+    def stuck_after_seconds(self) -> int | None:
+        return None if self.stuck_after is None else duration_seconds(self.stuck_after)
+
+    @property
+    def run_stuck_after_seconds(self) -> int | None:
+        if self.run_stuck_after is None:
+            return None
+        return duration_seconds(self.run_stuck_after)
+
+    def limits(self) -> tuple[tuple[str, str | None], ...]:
+        """Each limit's name with its duration, in the contract's order."""
+        return (
+            ("stuck_after", self.stuck_after),
+            ("run_stuck_after", self.run_stuck_after),
+        )
+
+
 class MoveCheck(enum.Enum):
     """What the workflow says about a move from one lane to another."""
 
@@ -103,6 +167,8 @@ class Workflow:
     dispatchers: tuple[str, ...] = ()
     # Per `agent` lane, in the order given: where each outcome of a run leads.
     outcomes: tuple[tuple[str, LaneOutcomes], ...] = ()
+    # Per lane, in the order given: its aging limits. A lane with none is left out.
+    aging: tuple[tuple[str, LaneAging], ...] = ()
 
     @property
     def slugs(self) -> tuple[str, ...]:
@@ -114,6 +180,10 @@ class Workflow:
     def lane(self, slug: str) -> LaneDef | None:
         """The definition of the lane with this slug, if the workflow has one."""
         return next((lane for lane in self.lanes if lane.slug == slug), None)
+
+    def aging_for(self, slug: str) -> LaneAging | None:
+        """The aging limits of the lane with this slug, if it has any."""
+        return next((limits for lane, limits in self.aging if lane == slug), None)
 
     def actor_kind(self, actor: str) -> ActorKind:
         """The kind an actor name counts as: listed names exactly, else `agent`.
@@ -168,7 +238,11 @@ def parse_workflow(data: object) -> Workflow:
     that judges a definition.
     """
     top = _mapping("workflow", data, required=("start", "lanes", "transitions"))
-    _only_keys("workflow", top, ("start", "lanes", "transitions", "actors", "outcomes"))
+    _only_keys(
+        "workflow",
+        top,
+        ("start", "lanes", "transitions", "actors", "outcomes", "aging"),
+    )
     lanes = _parse_lanes(top["lanes"])
     slugs = tuple(lane.slug for lane in lanes)
     start = _string("workflow.start", top["start"])
@@ -185,8 +259,13 @@ def parse_workflow(data: object) -> Workflow:
         owners=owners,
         dispatchers=dispatchers,
     )
-    # Last: an outcome's target is judged by the lanes and transitions above.
-    return replace(workflow, outcomes=_parse_outcomes(top.get("outcomes"), workflow))
+    # Last: an outcome's target is judged by the lanes and transitions above,
+    # and an aging limit by the lanes' kinds.
+    return replace(
+        workflow,
+        outcomes=_parse_outcomes(top.get("outcomes"), workflow),
+        aging=_parse_aging(top.get("aging"), workflow),
+    )
 
 
 def _parse_lanes(data: object) -> tuple[LaneDef, ...]:
@@ -335,6 +414,44 @@ def _parse_outcomes(
     return tuple(parsed)
 
 
+def _parse_aging(data: object, workflow: Workflow) -> tuple[tuple[str, LaneAging], ...]:
+    """Per lane, its aging limits; left out or null is none.
+
+    The lane must exist; `stuck_after` is not for a `done` lane and
+    `run_stuck_after` only for an `agent` lane. A lane whose limits are both
+    unset is left out, so the request form and the full form say the same.
+    """
+    if data is None:
+        return ()
+    aging = _mapping("workflow.aging", data, required=())
+    parsed: list[tuple[str, LaneAging]] = []
+    for slug, value in aging.items():
+        path = f"workflow.aging.{slug}"
+        lane = workflow.lane(slug)
+        if lane is None:
+            raise InvalidValue(f"{path} must name a lane of the workflow")
+        limits = _mapping(path, value, required=())
+        _only_keys(path, limits, AGING_NAMES)
+        durations = {
+            name: None
+            if limits.get(name) is None
+            else parse_duration(f"{path}.{name}", limits[name])
+            for name in AGING_NAMES
+        }
+        if durations["stuck_after"] is not None and lane.kind == "done":
+            raise InvalidValue(
+                f"{path}.stuck_after must not be set for a lane of kind done"
+            )
+        if durations["run_stuck_after"] is not None and lane.kind != "agent":
+            raise InvalidValue(
+                f"{path}.run_stuck_after may be set only for a lane of kind agent"
+            )
+        lane_aging = LaneAging(**durations)
+        if any(duration is not None for _, duration in lane_aging.limits()):
+            parsed.append((slug, lane_aging))
+    return tuple(parsed)
+
+
 def _check_outcome_target(
     path: str, data: object, lane: str, workflow: Workflow
 ) -> None:
@@ -464,6 +581,7 @@ def workflow_json(workflow: Workflow) -> dict[str, Any]:
             slug: dict(lane_outcomes.targets())
             for slug, lane_outcomes in workflow.outcomes
         },
+        "aging": {slug: dict(limits.limits()) for slug, limits in workflow.aging},
     }
 
 
@@ -472,7 +590,7 @@ def workflow_data(workflow: Workflow) -> dict[str, Any]:
 
     `display` is left out when it is `column`, `skill` and `runner` when unset,
     and empty actor lists (and `actors` itself when both are empty); unset
-    outcomes, and `outcomes` itself when there are none.
+    outcomes, and `outcomes` itself when there are none; the same for `aging`.
     """
     lanes: list[dict[str, Any]] = []
     for lane in workflow.lanes:
@@ -505,6 +623,12 @@ def workflow_data(workflow: Workflow) -> dict[str, Any]:
     }
     if outcomes:
         data["outcomes"] = outcomes
+    aging = {
+        slug: {name: value for name, value in limits.limits() if value is not None}
+        for slug, limits in workflow.aging
+    }
+    if aging:
+        data["aging"] = aging
     return data
 
 

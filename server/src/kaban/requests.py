@@ -118,12 +118,27 @@ class LaneOutcomesIn(StrictModel):
 OutcomesIn = dict[str, LaneOutcomesIn]
 
 
+class LaneAgingIn(StrictModel):
+    """For one lane: how long a card may stay in it (`stuck_after`), and for an
+    `agent` lane how long a run may stay open (`run_stuck_after`), before the
+    overview counts it stuck. A duration is `<n>m`, `<n>h` or `<n>d`."""
+
+    model_config = ConfigDict(title="LaneAging")
+    stuck_after: str | None = None
+    run_stuck_after: str | None = None
+
+
+# Keyed by lane slug.
+AgingIn = dict[str, LaneAgingIn]
+
+
 class WorkflowIn(StrictModel):
     start: str
     lanes: list[LaneIn]
     transitions: list[TransitionIn]
     actors: ActorsIn | None = None
     outcomes: OutcomesIn | None = None
+    aging: AgingIn | None = None
 
 
 # A field holding a definition: Pydantic describes it as `WorkflowIn` and passes
@@ -212,6 +227,13 @@ class LaneOutcomesOut(BaseModel):
     failed: str | None
 
 
+class LaneAgingOut(BaseModel):
+    """Both aging limits of one lane; `null` where the workflow names none."""
+
+    stuck_after: str | None
+    run_stuck_after: str | None
+
+
 class WorkflowOut(BaseModel):
     """A board's workflow as `GET` and a successful `PUT` answer it."""
 
@@ -221,6 +243,8 @@ class WorkflowOut(BaseModel):
     actors: ActorsOut
     # Keyed by `agent` lane slug; `{}` when the workflow names no outcomes.
     outcomes: dict[str, LaneOutcomesOut]
+    # Keyed by lane slug; `{}` when the workflow names no aging limits.
+    aging: dict[str, LaneAgingOut]
 
 
 class CardCreateWithToken(StrictModel):
