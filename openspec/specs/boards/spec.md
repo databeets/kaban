@@ -18,7 +18,7 @@ A board SHALL have a `key` and a `name`. The key SHALL match `^[a-z][a-z0-9]{1,1
 - **THEN** its `created` matches `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`
 
 ### Requirement: Create a board
-`POST /api/v1/boards` with a JSON body `{"key": <string>, "name": <string>, "actor": <string>}` SHALL create the board and answer 201 with it. The body SHALL contain no other keys. A new board has no cards.
+`POST /api/v1/boards` with a JSON body `{"key": <string>, "name": <string>, "actor": <string>}` SHALL create the board and answer 201 with it. The body MAY also contain `workflow`, a workflow definition as the `board-workflows` spec describes, which becomes the board's workflow; without it the board has the default workflow. The body SHALL contain no other keys. A new board has no cards.
 
 #### Scenario: Create a board
 - **GIVEN** no board `alpha` exists
@@ -26,8 +26,14 @@ A board SHALL have a `key` and a `name`. The key SHALL match `^[a-z][a-z0-9]{1,1
 - **THEN** the response status is 201
 - **AND** `GET /api/v1/boards/alpha/cards` answers 200 with `{"cards": []}`
 
+#### Scenario: Create a board with a workflow
+- **GIVEN** no board `docs` exists
+- **WHEN** a client sends `POST /api/v1/boards` with `{"key": "docs", "name": "Design reviews", "actor": "owner", "workflow": <the document-review example of the board-workflows spec>}`
+- **THEN** the response status is 201 and the body has exactly the keys `key`, `name` and `created`
+- **AND** `GET /api/v1/boards/docs/workflow` answers 200 with `start` `"drafted"` and `GET /api/v1/boards/docs/cards` with `{"cards": []}`
+
 ### Requirement: Invalid board create is refused without effect
-A board create SHALL be refused with 400 when the body is not a JSON object, `key` is missing or does not match the key pattern, `name` is missing, empty, only whitespace or contains a line break, `actor` is missing, empty or only whitespace, or the body has another key (whatever its value, `null` included); and with 409 when a board with that key already exists. A refused create SHALL change no board and write nothing.
+A board create SHALL be refused with 400 when the body is not a JSON object, `key` is missing or does not match the key pattern, `name` is missing, empty, only whitespace or contains a line break, `actor` is missing, empty or only whitespace, `workflow` is given but is not a valid workflow definition, or the body has another key (whatever its value, `null` included); and with 409 when a board with that key already exists. A refused create SHALL change no board and write nothing.
 
 #### Scenario: Invalid key
 - **WHEN** a client sends `POST /api/v1/boards` with `{"key": "Alpha-1", "name": "A", "actor": "owner"}`
@@ -77,6 +83,16 @@ A board create SHALL be refused with 400 when the body is not a JSON object, `ke
 
 #### Scenario: Whitespace-only actor on board create
 - **WHEN** a client sends `POST /api/v1/boards` with `{"key": "other", "name": "Other", "actor": "   "}`
+- **THEN** the response status is 400 with a JSON `error` body
+- **AND** `GET /api/v1/boards` returns the same boards as before and the data directory's `boards/` folder has the same entries as before
+
+#### Scenario: Null workflow on board create
+- **WHEN** a client sends `POST /api/v1/boards` with `{"key": "other", "name": "Other", "actor": "owner", "workflow": null}`
+- **THEN** the response status is 400 with a JSON `error` body
+- **AND** `GET /api/v1/boards` returns the same boards as before and the data directory's `boards/` folder has the same entries as before
+
+#### Scenario: Invalid workflow on board create writes nothing
+- **WHEN** a client sends `POST /api/v1/boards` with `{"key": "other", "name": "Other", "actor": "owner", "workflow": <the document-review example of the board-workflows spec with a transition to a lane it does not have>}`
 - **THEN** the response status is 400 with a JSON `error` body
 - **AND** `GET /api/v1/boards` returns the same boards as before and the data directory's `boards/` folder has the same entries as before
 

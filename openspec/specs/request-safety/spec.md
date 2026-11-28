@@ -7,15 +7,20 @@ Protects a server that has no authentication from requests a web page or a rebou
 ## Requirements
 
 ### Requirement: Accepted requests
-A request whose `Host` names `127.0.0.1` or `localhost`, which has no `Origin` header or a loopback origin, and which, for a POST or PATCH, has the content type `application/json` (with or without parameters) and a body of at most 1,048,576 bytes SHALL pass these checks and be handled as the other capabilities specify. Scenarios in every capability that send a JSON body assume such a request with no `Origin` header.
+A request whose `Host` names `127.0.0.1` or `localhost`, which has no `Origin` header or a loopback origin, and which, for a POST, PATCH or PUT, has the content type `application/json` (with or without parameters) and a body of at most 1,048,576 bytes SHALL pass these checks and be handled as the other capabilities specify. Scenarios in every capability that send a JSON body assume such a request with no `Origin` header.
 
 #### Scenario: JSON with a charset from the web app's development server
 - **GIVEN** a board `alpha` exists
 - **WHEN** a client sends `POST /api/v1/boards/alpha/cards` with `Content-Type: application/json; charset=utf-8`, `Origin: http://localhost:5173` and `{"title": "A", "actor": "owner"}`
 - **THEN** the response status is 201
 
+#### Scenario: Workflow replacement from the web app's development server
+- **GIVEN** a board `alpha` has the default workflow
+- **WHEN** a client sends `PUT /api/v1/boards/alpha/workflow` with `Content-Type: application/json; charset=utf-8`, `Origin: http://localhost:5173` and `{"actor": "owner", "workflow": <the factory example of the board-workflows spec>}`
+- **THEN** the response status is 200
+
 ### Requirement: JSON content type only
-Every POST or PATCH whose `Content-Type` media type is not `application/json` (compared case-insensitively; parameters such as `charset` are ignored) SHALL be refused with 415 and the JSON `{"error": ...}` body, and SHALL change nothing. This includes a request with no `Content-Type`, `text/plain`, `application/x-www-form-urlencoded` and `multipart/form-data`. Reason: browsers send these types cross-site without a preflight.
+Every POST, PATCH or PUT whose `Content-Type` media type is not `application/json` (compared case-insensitively; parameters such as `charset` are ignored) SHALL be refused with 415 and the JSON `{"error": ...}` body, and SHALL change nothing. This includes a request with no `Content-Type`, `text/plain`, `application/x-www-form-urlencoded` and `multipart/form-data`. Reason: browsers send these types cross-site without a preflight.
 
 #### Scenario: Plain text create is refused
 - **GIVEN** a board `alpha` exists
@@ -40,6 +45,12 @@ Every POST or PATCH whose `Content-Type` media type is not `application/json` (c
 - **THEN** the response status is 415 with a JSON `error` body
 - **AND** the card file is byte-for-byte unchanged and no event is emitted
 
+#### Scenario: Plain text workflow replacement is refused
+- **GIVEN** a board `alpha` has the default workflow
+- **WHEN** a client sends `PUT /api/v1/boards/alpha/workflow` with `Content-Type: text/plain` and the body `{"actor": "owner", "workflow": <the factory example>}`
+- **THEN** the response status is 415 with a JSON `error` body
+- **AND** `GET /api/v1/boards/alpha/workflow` still returns the default workflow, there is no `boards/alpha/workflow.yaml`, and no event is emitted
+
 ### Requirement: Host check
 Every request, including GETs and the event stream, whose `Host` header names a host other than `127.0.0.1` or `localhost` (compared case-insensitively, with or without a port) SHALL be refused with 421 and the JSON `{"error": ...}` body, and SHALL change nothing. Reason: DNS rebinding.
 
@@ -61,7 +72,7 @@ Every request, including GETs and the event stream, whose `Host` header names a 
 - **THEN** the response status is 200
 
 ### Requirement: Origin check on writes
-A POST or PATCH that carries an `Origin` header SHALL be refused with 403 and the JSON `{"error": ...}` body, and SHALL change nothing, unless the origin is `http://127.0.0.1` or `http://localhost`, with or without a port. A POST or PATCH without an `Origin` header SHALL NOT be refused by this check. GET requests SHALL NOT be refused because of their `Origin`.
+A POST, PATCH or PUT that carries an `Origin` header SHALL be refused with 403 and the JSON `{"error": ...}` body, and SHALL change nothing, unless the origin is `http://127.0.0.1` or `http://localhost`, with or without a port. A POST, PATCH or PUT without an `Origin` header SHALL NOT be refused by this check. GET requests SHALL NOT be refused because of their `Origin`.
 
 #### Scenario: Foreign origin on a create
 - **GIVEN** a board `alpha` exists
@@ -90,6 +101,12 @@ A POST or PATCH that carries an `Origin` header SHALL be refused with 403 and th
 - **THEN** the response status is 403
 - **AND** the card file is byte-for-byte unchanged and no event is emitted
 
+#### Scenario: Foreign origin on a workflow replacement
+- **GIVEN** a board `alpha` has the default workflow
+- **WHEN** a client sends `PUT /api/v1/boards/alpha/workflow` with `Origin: https://evil.example` and `{"actor": "owner", "workflow": <the factory example>}`
+- **THEN** the response status is 403
+- **AND** `GET /api/v1/boards/alpha/workflow` still returns the default workflow and there is no `boards/alpha/workflow.yaml`
+
 ### Requirement: Request size limit
 A request whose body is larger than 1,048,576 bytes SHALL be refused with 413 and the JSON `{"error": ...}` body, and SHALL change nothing, whether or not it declares a `Content-Length`.
 
@@ -111,7 +128,7 @@ A request whose body is larger than 1,048,576 bytes SHALL be refused with 413 an
 - **AND** `GET /api/v1/boards/alpha/cards` returns the same cards as before and no event is emitted
 
 ### Requirement: Order of checks
-When a request fails more than one check, the server SHALL answer with the first failing one in this order: Host (421), Origin (403), content type (415), size (413), unknown path, method, board or card (404 or 405), body validation (400), then conflicts (409: a stale `revision`, a hand-edited file). An unknown board, or an unknown card on a known board, SHALL answer 404 before the request body is examined.
+When a request fails more than one check, the server SHALL answer with the first failing one in this order: Host (421), Origin (403), content type (415), size (413), unknown path, method, board or card (404 or 405), body validation (400), the workflow's rules (403 or 409, see "Order of the workflow's rules"), then conflicts (409: a stale `revision`, a hand-edited file). An unknown board, or an unknown card on a known board, SHALL answer 404 before the request body is examined.
 
 #### Scenario: Host before origin
 - **WHEN** a client sends `POST /api/v1/boards` with `Host: rebind.example`, `Origin: https://evil.example` and `Content-Type: text/plain`
@@ -141,6 +158,16 @@ When a request fails more than one check, the server SHALL answer with the first
 #### Scenario: Unknown card before an invalid edit
 - **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/task-999999` with `{"title": null}`
 - **THEN** the response status is 404
+
+#### Scenario: Unknown lane before the workflow's rules
+- **GIVEN** board `docs` was created with the `document-review` example of the `board-workflows` spec and card `<id>` is in `drafted`
+- **WHEN** a client moves `<id>` with `{"lane": "nosuch", "actor": "agent:writer"}`
+- **THEN** the response status is 400
+
+#### Scenario: Workflow's rules before a stale revision
+- **GIVEN** board `docs` was created with the `document-review` example and card `<id>` is in `drafted` at revision 1
+- **WHEN** a client sends `POST /api/v1/boards/docs/cards/<id>/move` with `{"lane": "open-for-comment", "actor": "agent:writer", "revision": 7}`
+- **THEN** the response status is 403
 
 ### Requirement: Characters in text
 A request SHALL be refused with 400 if its body is not valid UTF-8, or if any string in it contains a lone surrogate (unpaired U+D800 to U+DFFF) or a control character (category Cc: U+0000 to U+001F, U+007F to U+009F). Only the card `body` MAY contain U+0009, U+000A and U+000D. All other characters, including accents, emoji and U+200D, SHALL be accepted.
@@ -197,3 +224,16 @@ The server SHALL NOT answer any request with a redirect. A path with a trailing 
 #### Scenario: Trailing slash
 - **WHEN** a client sends `GET /api/v1/boards/`
 - **THEN** the response status is 404 with a JSON `error` body and no `Location` header
+
+### Requirement: Order of the workflow's rules
+Among the workflow's rules, a move SHALL be refused first when no transition allows it (409) and then when the actor's kind may not make it (403); a workflow replacement first when the actor is not the owner (403) and then when lanes that hold cards would disappear (409).
+
+#### Scenario: Disallowed move before the actor's kind
+- **GIVEN** board `docs` was created with the `document-review` example of the `board-workflows` spec and card `<id>` is in `drafted`
+- **WHEN** a client moves `<id>` to `decided` with actor `agent:writer`
+- **THEN** the response status is 409
+
+#### Scenario: Non-owner before lanes that hold cards
+- **GIVEN** board `alpha` has the default workflow and a card in `implement`
+- **WHEN** a client replaces its workflow with actor `agent:writer` and a definition without the lane `implement`
+- **THEN** the response status is 403
