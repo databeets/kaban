@@ -261,7 +261,7 @@ A request outside the API space with a method other than `GET` or `HEAD` that pa
 
 #### Scenario: Write methods are refused
 - **GIVEN** `W` holds `index.html` and `assets/app-1a2b3c.js`
-- **WHEN** a client sends `POST /boards` with `{"key": "other", "name": "Other", "actor": "owner"}`, `PUT /index.html` with `Content-Type: application/json` and `{}`, `DELETE /assets/app-1a2b3c.js` and `PATCH /`
+- **WHEN** a client sends `POST /boards` with `{"key": "other", "name": "Other", "actor": "owner"}`, `PUT /index.html` with `Content-Type: application/json` and `{}`, `DELETE /assets/app-1a2b3c.js` and `PATCH /` with `Content-Type: application/json` and `{}`
 - **THEN** each response is 405 with a JSON `error` body and `Allow: GET, HEAD`
 - **AND** every file in `W` is byte-for-byte unchanged and `GET /api/v1/boards` lists no board `other`
 
@@ -270,7 +270,7 @@ A request outside the API space with a method other than `GET` or `HEAD` that pa
 - **THEN** the response status is 405 with a JSON `error` body
 
 ### Requirement: Request safety still applies
-Requests outside the API space SHALL pass the checks of the `request-safety` spec (Host 421, Origin on POST 403, content type on POST 415, size 413) in that order, before any file is looked up or any method is refused.
+Requests outside the API space SHALL pass the checks of the `request-safety` spec (Host 421, Origin on POST and PATCH 403, content type on POST and PATCH 415, size 413) in that order, before any file is looked up or any method is refused.
 
 #### Scenario: Foreign host on the app
 - **GIVEN** `W` holds `assets/app-1a2b3c.js`
@@ -284,6 +284,10 @@ Requests outside the API space SHALL pass the checks of the `request-safety` spe
 #### Scenario: Origin, content type and size before the method
 - **WHEN** a client sends `POST /boards` with `Origin: https://evil.example` and a JSON body; then `POST /boards` with `Content-Type: text/plain`; then `POST /boards` with a JSON body of 1,048,577 bytes
 - **THEN** the responses are 403, 415 and 413, each with a JSON `error` body
+
+#### Scenario: PATCH outside the API goes through the checks
+- **WHEN** a client sends `PATCH /` with no `Content-Type` header and `{}`; then `PATCH /` with `Origin: https://evil.example`, `Content-Type: application/json` and `{}`
+- **THEN** the responses are 415 and 403, each with a JSON `error` body
 
 #### Scenario: Reads of the app ignore the origin
 - **WHEN** a client sends `GET /` with `Origin: https://evil.example`

@@ -7,7 +7,7 @@ Protects a server that has no authentication from requests a web page or a rebou
 ## Requirements
 
 ### Requirement: Accepted requests
-A request whose `Host` names `127.0.0.1` or `localhost`, which has no `Origin` header or a loopback origin, and which, for a POST, has the content type `application/json` (with or without parameters) and a body of at most 1,048,576 bytes SHALL pass these checks and be handled as the other capabilities specify. Scenarios in every capability that send a JSON body assume such a request with no `Origin` header.
+A request whose `Host` names `127.0.0.1` or `localhost`, which has no `Origin` header or a loopback origin, and which, for a POST or PATCH, has the content type `application/json` (with or without parameters) and a body of at most 1,048,576 bytes SHALL pass these checks and be handled as the other capabilities specify. Scenarios in every capability that send a JSON body assume such a request with no `Origin` header.
 
 #### Scenario: JSON with a charset from the web app's development server
 - **GIVEN** a board `alpha` exists
@@ -15,7 +15,7 @@ A request whose `Host` names `127.0.0.1` or `localhost`, which has no `Origin` h
 - **THEN** the response status is 201
 
 ### Requirement: JSON content type only
-Every POST whose `Content-Type` media type is not `application/json` (compared case-insensitively; parameters such as `charset` are ignored) SHALL be refused with 415 and the JSON `{"error": ...}` body, and SHALL change nothing. This includes a POST with no `Content-Type`, `text/plain`, `application/x-www-form-urlencoded` and `multipart/form-data`. Reason: browsers send these types cross-site without a preflight.
+Every POST or PATCH whose `Content-Type` media type is not `application/json` (compared case-insensitively; parameters such as `charset` are ignored) SHALL be refused with 415 and the JSON `{"error": ...}` body, and SHALL change nothing. This includes a request with no `Content-Type`, `text/plain`, `application/x-www-form-urlencoded` and `multipart/form-data`. Reason: browsers send these types cross-site without a preflight.
 
 #### Scenario: Plain text create is refused
 - **GIVEN** a board `alpha` exists
@@ -31,6 +31,12 @@ Every POST whose `Content-Type` media type is not `application/json` (compared c
 #### Scenario: Move without a content type is refused
 - **GIVEN** a card `<id>` in `inbox` on `alpha`
 - **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/move` with no `Content-Type` header and the body `{"lane": "propose", "actor": "owner"}`
+- **THEN** the response status is 415 with a JSON `error` body
+- **AND** the card file is byte-for-byte unchanged and no event is emitted
+
+#### Scenario: Plain text edit is refused
+- **GIVEN** a card `<id>` on `alpha` at revision 1
+- **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/<id>` with `Content-Type: text/plain` and the body `{"revision": 1, "actor": "owner", "title": "X"}`
 - **THEN** the response status is 415 with a JSON `error` body
 - **AND** the card file is byte-for-byte unchanged and no event is emitted
 
@@ -55,7 +61,7 @@ Every request, including GETs and the event stream, whose `Host` header names a 
 - **THEN** the response status is 200
 
 ### Requirement: Origin check on writes
-A POST that carries an `Origin` header SHALL be refused with 403 and the JSON `{"error": ...}` body, and SHALL change nothing, unless the origin is `http://127.0.0.1` or `http://localhost`, with or without a port. A POST without an `Origin` header SHALL NOT be refused by this check. GET requests SHALL NOT be refused because of their `Origin`.
+A POST or PATCH that carries an `Origin` header SHALL be refused with 403 and the JSON `{"error": ...}` body, and SHALL change nothing, unless the origin is `http://127.0.0.1` or `http://localhost`, with or without a port. A POST or PATCH without an `Origin` header SHALL NOT be refused by this check. GET requests SHALL NOT be refused because of their `Origin`.
 
 #### Scenario: Foreign origin on a create
 - **GIVEN** a board `alpha` exists
@@ -78,6 +84,12 @@ A POST that carries an `Origin` header SHALL be refused with 403 and the JSON `{
 - **WHEN** a client sends `GET /api/v1/boards` with `Origin: https://evil.example`
 - **THEN** the response status is 200
 
+#### Scenario: Foreign origin on an edit
+- **GIVEN** a card `<id>` on `alpha` at revision 1
+- **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/<id>` with `Origin: https://evil.example` and `{"revision": 1, "actor": "owner", "title": "X"}`
+- **THEN** the response status is 403
+- **AND** the card file is byte-for-byte unchanged and no event is emitted
+
 ### Requirement: Request size limit
 A request whose body is larger than 1,048,576 bytes SHALL be refused with 413 and the JSON `{"error": ...}` body, and SHALL change nothing, whether or not it declares a `Content-Length`.
 
@@ -99,7 +111,7 @@ A request whose body is larger than 1,048,576 bytes SHALL be refused with 413 an
 - **AND** `GET /api/v1/boards/alpha/cards` returns the same cards as before and no event is emitted
 
 ### Requirement: Order of checks
-When a request fails more than one check, the server SHALL answer with the first failing one in this order: Host (421), Origin (403), content type (415), size (413), unknown path, method, board or card (404 or 405), then body validation (400). An unknown board, or an unknown card on a known board, SHALL answer 404 before the request body is examined.
+When a request fails more than one check, the server SHALL answer with the first failing one in this order: Host (421), Origin (403), content type (415), size (413), unknown path, method, board or card (404 or 405), body validation (400), then conflicts (409: a stale `revision`, a hand-edited file). An unknown board, or an unknown card on a known board, SHALL answer 404 before the request body is examined.
 
 #### Scenario: Host before origin
 - **WHEN** a client sends `POST /api/v1/boards` with `Host: rebind.example`, `Origin: https://evil.example` and `Content-Type: text/plain`
@@ -124,6 +136,10 @@ When a request fails more than one check, the server SHALL answer with the first
 #### Scenario: Unknown card before body validation
 - **GIVEN** a board `alpha` exists and no card `task-999999` exists
 - **WHEN** a client sends `POST /api/v1/boards/alpha/cards/task-999999/move` with `{"lane": "done"}`
+- **THEN** the response status is 404
+
+#### Scenario: Unknown card before an invalid edit
+- **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/task-999999` with `{"title": null}`
 - **THEN** the response status is 404
 
 ### Requirement: Characters in text
