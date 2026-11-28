@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -30,10 +31,11 @@ from kaban.board_service import (
     RunConflict,
     StaleRevisionError,
 )
-from kaban.comments import comment_json, thread_json
+from kaban.comments import comment_json
 from kaban.events import AnyEvent, EventHub, Subscription
 from kaban.identity import ActorClaim, ActorMismatchError
 from kaban.models import Card, InvalidValue, board_json, card_json
+from kaban.overview import DEFAULT_LIMIT, GROUPS, MAX_LIMIT
 from kaban.requests import (
     BoardCreate,
     BoardCreateWithToken,
@@ -47,6 +49,7 @@ from kaban.requests import (
     CommentAddWithToken,
     CommentOut,
     CommentsOut,
+    OverviewOut,
     RunClaim,
     RunClaimWithToken,
     RunConflictBody,
@@ -406,14 +409,7 @@ def create_app(
 
     def card_answer(card: Card, *, with_body: bool) -> dict[str, Any]:
         """A card as every route returns it, with its two comment keys and `run`."""
-        data = card_json(card, with_body=False)
-        data.update(thread_json(service.comment_thread(card)))
-        # The run of the card's current visit to its lane (`add-runs`).
-        visit = service.visit_run(card)
-        data["run"] = None if visit is None else run_summary(visit)
-        if with_body:
-            data["body"] = card.body
-        return data
+        return service.card_entry(card, with_body=with_body)
 
     _add_error_handlers(app, card_answer)
     # The body forms: with identity off, exactly the ones that require `actor`.
@@ -692,6 +688,21 @@ def create_app(
             raise RuntimeError("whoami reached the route without a checked token")
         return {"identity": True, "actor": actor}
 
+    @api.get(
+        "/overview",
+        responses=OVERVIEW_RESPONSES,
+        response_model=None,
+        openapi_extra={"parameters": OVERVIEW_PARAMETERS},
+    )
+    async def overview(request: Request) -> dict[str, Any]:
+        """What waits on the owner, which agents work, what waits on the outside,
+        what is stuck and what was recently done, across every board.
+
+        `async` keeps it on the event loop, between two writes (see
+        `BoardService.overview`)."""
+        group, limit = overview_query(request.query_params.multi_items())
+        return service.overview(group, limit)
+
     @api.get("/events/stream")
     async def stream(board: str | None = None) -> Response:
         if board is not None:
@@ -708,6 +719,74 @@ def create_app(
 
 def _runs_json(runs: list[Run]) -> dict[str, Any]:
     return {"runs": [run_json(run) for run in runs]}
+
+
+# The overview (the `overview` spec). Its two query parameters are read by
+# hand, so that a repeated one is refused instead of "the last one wins"; this
+# is their description.
+OVERVIEW_PARAMETERS: list[dict[str, Any]] = [
+    {
+        "name": "group",
+        "in": "query",
+        "required": False,
+        "description": "Answer only this group.",
+        "schema": {"type": "string", "enum": list(GROUPS)},
+    },
+    {
+        "name": "limit",
+        "in": "query",
+        "required": False,
+        "description": (
+            "The most entries of each group to answer, after ordering; `count` "
+            "stays the number of cards in the group. 0 answers counts only."
+        ),
+        "schema": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": MAX_LIMIT,
+            "default": DEFAULT_LIMIT,
+        },
+    },
+]
+OVERVIEW_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "model": OverviewOut,
+        "description": "The overview: the five groups, or the one asked for.",
+    },
+    400: {
+        "model": ErrorBody,
+        "description": (
+            "`group` is not one of the five ids, `limit` is not a whole number "
+            "from 0 to 500, or either is given more than once."
+        ),
+    },
+}
+_LIMIT_FORM = re.compile(r"^(0|[1-9][0-9]*)$")
+
+
+def overview_query(items: list[tuple[str, str]]) -> tuple[str | None, int]:
+    """`group` and `limit` from the query, each at most once; other parameters
+    are ignored, as on the card list."""
+    values: dict[str, list[str]] = {"group": [], "limit": []}
+    for name, value in items:
+        if name in values:
+            values[name].append(value)
+    for name, given in values.items():
+        if len(given) > 1:
+            raise InvalidError(f"{name} must be given at most once")
+    group = values["group"][0] if values["group"] else None
+    if group is not None and group not in GROUPS:
+        raise InvalidError(f"group must be one of {', '.join(GROUPS)}")
+    limit = DEFAULT_LIMIT
+    if values["limit"]:
+        text = values["limit"][0]
+        # The length check keeps a huge number of digits from becoming an int.
+        if not _LIMIT_FORM.fullmatch(text) or len(text) > 3 or int(text) > MAX_LIMIT:
+            raise InvalidError(
+                f"limit must be a whole number from 0 to {MAX_LIMIT}, in digits"
+            )
+        limit = int(text)
+    return group, limit
 
 
 def whoami_responses(identity_on: bool) -> dict[int | str, dict[str, Any]]:

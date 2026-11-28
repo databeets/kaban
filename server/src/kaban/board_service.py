@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
+from typing import Any
 
 from kaban.comments import (
     Comment,
@@ -11,6 +12,7 @@ from kaban.comments import (
     CommentsFull,
     CommentThread,
     QuestionAnswered,
+    thread_json,
 )
 from kaban.events import (
     CommentedEvent,
@@ -33,9 +35,11 @@ from kaban.models import (
     InvalidValue,
     NewCard,
     WorkflowFileChanged,
+    card_json,
     format_timestamp,
     utc_now,
 )
+from kaban.overview import DEFAULT_LIMIT, HeldCard, compute_overview
 from kaban.runs import (
     BLOCKED,
     FILE_CHANGED,
@@ -50,6 +54,7 @@ from kaban.runs import (
     check_report,
     check_reporter,
     may_report,
+    run_summary,
 )
 from kaban.store import Store
 from kaban.workflow import MoveCheck, Workflow
@@ -184,6 +189,43 @@ class BoardService:
     def get_workflow(self, board: str) -> Workflow:
         self.get_board(board)
         return self._store.get_workflow(board)
+
+    def card_entry(self, card: Card, *, with_body: bool = False) -> dict[str, Any]:
+        """A card as every route returns it: its fields, its two comment keys,
+        `run` (the run of its current visit to its lane), and the body if asked.
+        Without the body it is the card's entry in the card list."""
+        data = card_json(card, with_body=False)
+        data.update(thread_json(self.comment_thread(card)))
+        visit = self.visit_run(card)
+        data["run"] = None if visit is None else run_summary(visit)
+        if with_body:
+            data["body"] = card.body
+        return data
+
+    def overview(
+        self, group: str | None = None, limit: int = DEFAULT_LIMIT
+    ) -> dict[str, Any]:
+        """The overview across all boards (the `overview` spec), now.
+
+        Synchronous on purpose: it awaits nothing, so on the event loop it runs
+        between two writes, and every write changes the store and publishes its
+        events in one synchronous step after its save. The store and the hub's
+        `last_id` are therefore read as one state: the answer reflects exactly
+        the events up to `last_event`.
+        """
+        held = [
+            HeldCard(
+                board=board,
+                workflow=workflow,
+                card=card,
+                entry=self.card_entry(card),
+                run=self.visit_run(card),
+            )
+            for board in self._store.list_boards()
+            for workflow in (self._store.get_workflow(board.key),)
+            for card in self._store.list_cards(board.key)
+        ]
+        return compute_overview(held, self._now(), self._hub.last_id, group, limit)
 
     async def create_board(
         self,

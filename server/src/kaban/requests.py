@@ -534,3 +534,42 @@ class CommentsOut(BaseModel):
     """A card's comments, oldest first."""
 
     comments: list[CommentOut]
+
+
+# --- The overview -------------------------------------------------------------
+
+GroupId = Literal[
+    "waiting-on-me", "agents-working", "waiting-outside", "stuck", "recently-done"
+]
+StuckReason = Literal["run-failed", "run-aged", "outcome-not-moved", "lane-aged"]
+
+
+class EntryOut(BaseModel):
+    """One card in a group of the overview."""
+
+    # The card's entry in the board's card list: every card field, no body.
+    card: dict[str, Any]
+    board_name: str
+    lane_name: str
+    # When the card entered its lane.
+    lane_entered: str
+    # In the order run-failed, run-aged, outcome-not-moved, lane-aged; `[]` when
+    # the card is not stuck.
+    reasons: list[StuckReason]
+
+
+class GroupOut(BaseModel):
+    group: GroupId
+    # The number of cards in the group, however many entries are answered.
+    count: int
+    entries: list[EntryOut]
+
+
+class OverviewOut(BaseModel):
+    """The overview across all boards."""
+
+    at: str
+    # The id of the latest event the answer reflects; null when the server has
+    # emitted none since it started.
+    last_event: str | None
+    groups: list[GroupOut]

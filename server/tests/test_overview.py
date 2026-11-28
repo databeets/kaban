@@ -1,0 +1,458 @@
+"""The overview as a pure function of held cards and one moment (task 4.2)."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from kaban.models import Board, Card, format_timestamp
+from kaban.overview import GROUPS, HeldCard, compute_overview, seconds
+from kaban.runs import Run
+from kaban.workflow import DEFAULT_WORKFLOW, Workflow, parse_workflow
+from tests.workflow_helpers import document_review, factory
+
+NOW = datetime(2026, 11, 28, 12, 0, 0, tzinfo=UTC)
+AT = "2026-11-28T12:00:00Z"
+BUILD = Board(key="build", name="Build", created="2026-11-01T00:00:00Z")
+DOCS = Board(key="docs", name="Docs", created="2026-11-01T00:00:00Z")
+ALPHA = Board(key="alpha", name="Alpha", created="2026-11-01T00:00:00Z")
+FACTORY = parse_workflow(factory())
+REVIEW = parse_workflow(document_review())
+
+
+def ago(**delta: float) -> str:
+    return format_timestamp(NOW - timedelta(**delta))
+
+
+def later(**delta: float) -> str:
+    return format_timestamp(NOW + timedelta(**delta))
+
+
+def with_aging(aging: dict[str, Any]) -> Workflow:
+    data = factory()
+    data["aging"] = aging
+    return parse_workflow(data)
+
+
+def run(
+    card: str,
+    state: str = "claimed",
+    claimed: str | None = None,
+    ended: str | None = None,
+    board: str = "build",
+    lane: str = "propose",
+) -> Run:
+    open_run = state in ("claimed", "running")
+    return Run(
+        id="r1",
+        board=board,
+        card=card,
+        lane=lane,
+        lane_revision=2,
+        state=state,  # type: ignore[arg-type]
+        skill=None,
+        runner="planner",
+        claimed_by="dispatcher",
+        reporter=None,
+        claimed=claimed or ago(minutes=5),
+        started=None if state == "claimed" else ago(minutes=4),
+        ended=None if open_run else (ended or ago(minutes=3)),
+        end_reason=None if open_run else "reported",
+        ended_by=None if open_run else "dispatcher",
+    )
+
+
+def held(
+    number: int,
+    lane: str,
+    board: Board = BUILD,
+    workflow: Workflow = FACTORY,
+    entered: str | None = None,
+    the_run: Run | None = None,
+    title: str = "A card",
+) -> HeldCard:
+    card_id = f"task-{number:04d}"
+    stamp = entered or ago(minutes=1)
+    card = Card(
+        id=card_id,
+        board=board.key,
+        title=title,
+        lane=lane,
+        revision=2,
+        lane_revision=2,
+        created=ago(days=30),
+        updated=stamp,
+        lane_entered=stamp,
+    )
+    entry = {"id": card_id, "board": board.key, "lane": lane, "title": title}
+    return HeldCard(board=board, workflow=workflow, card=card, entry=entry, run=the_run)
+
+
+def answer(cards: list[HeldCard], **options: Any) -> dict[str, Any]:
+    return compute_overview(cards, NOW, options.pop("last_event", None), **options)
+
+
+def group(body: dict[str, Any], name: str) -> dict[str, Any]:
+    found: dict[str, Any] = next(g for g in body["groups"] if g["group"] == name)
+    return found
+
+
+def ids(body: dict[str, Any], name: str) -> list[str]:
+    return [entry["card"]["id"] for entry in group(body, name)["entries"]]
+
+
+def entry_of(body: dict[str, Any], name: str, card_id: str) -> dict[str, Any]:
+    found: dict[str, Any] = next(
+        e for e in group(body, name)["entries"] if e["card"]["id"] == card_id
+    )
+    return found
+
+
+def membership(body: dict[str, Any], card_id: str) -> list[str]:
+    return [name for name in GROUPS if card_id in ids(body, name)]
+
+
+# Shape
+
+
+def test_exact_keys_of_the_answer_a_group_and_an_entry() -> None:
+    body = answer([held(1, "approve")], last_event="1764324000000-000003")
+    assert list(body) == ["at", "last_event", "groups"]
+    assert body["at"] == AT and body["last_event"] == "1764324000000-000003"
+    assert [g["group"] for g in body["groups"]] == list(GROUPS)
+    for item in body["groups"]:
+        assert list(item) == ["group", "count", "entries"]
+    entry = group(body, "waiting-on-me")["entries"][0]
+    assert list(entry) == ["card", "board_name", "lane_name", "lane_entered", "reasons"]
+    assert entry["board_name"] == "Build" and entry["lane_name"] == "Approve"
+    assert entry["reasons"] == []
+
+
+def test_an_empty_server() -> None:
+    body = answer([])
+    assert body["last_event"] is None
+    assert body["groups"] == [{"group": g, "count": 0, "entries": []} for g in GROUPS]
+
+
+def test_at_is_whole_seconds() -> None:
+    body = compute_overview([], NOW + timedelta(microseconds=999_999), None)
+    assert body["at"] == AT
+
+
+# The groups
+
+
+def test_gate_lanes_of_two_workflows() -> None:
+    cards = [
+        held(1, "approve"),
+        held(2, "verify"),
+        held(3, "needs-input"),
+        held(4, "inbox"),
+        held(5, "awaiting-decision", DOCS, REVIEW),
+        held(6, "open-for-comment", DOCS, REVIEW),
+    ]
+    body = answer(cards)
+    assert group(body, "waiting-on-me")["count"] == 4
+    assert sorted(ids(body, "waiting-on-me")) == [
+        "task-0001",
+        "task-0002",
+        "task-0003",
+        "task-0005",
+    ]
+    assert ids(body, "waiting-outside") == ["task-0006"]
+    assert membership(body, "task-0004") == []
+
+
+def test_backlog_and_queue_lanes_are_in_no_group() -> None:
+    body = answer([held(1, "backlog"), held(2, "drafted", DOCS, REVIEW)])
+    assert all(g["count"] == 0 for g in body["groups"])
+
+
+def test_open_runs_in_any_lane_are_working() -> None:
+    cards = [
+        held(1, "propose", the_run=run("task-0001", "running")),
+        held(2, "revising", DOCS, REVIEW, the_run=run("task-0002", board="docs")),
+        held(3, "propose"),
+    ]
+    body = answer(cards)
+    assert group(body, "agents-working")["count"] == 2
+    assert set(ids(body, "agents-working")) == {"task-0001", "task-0002"}
+    assert membership(body, "task-0003") == []
+
+
+def test_an_ended_run_is_not_working() -> None:
+    for state in ("done", "needs-input", "failed"):
+        body = answer([held(1, "propose", the_run=run("task-0001", state, ended=AT))])
+        assert ids(body, "agents-working") == []
+
+
+def test_a_card_whose_run_is_null_after_a_move_is_in_no_group() -> None:
+    assert membership(answer([held(1, "propose", the_run=None)]), "task-0001") == []
+
+
+# Stuck reasons
+
+
+def test_a_failed_run_is_stuck() -> None:
+    body = answer([held(1, "propose", the_run=run("task-0001", "failed"))])
+    assert membership(body, "task-0001") == ["stuck"]
+    assert entry_of(body, "stuck", "task-0001")["reasons"] == ["run-failed"]
+
+
+def test_a_failed_run_is_stuck_at_once() -> None:
+    body = answer([held(1, "propose", the_run=run("task-0001", "failed", ended=AT))])
+    assert entry_of(body, "stuck", "task-0001")["reasons"] == ["run-failed"]
+
+
+@pytest.mark.parametrize("state", ["done", "needs-input"])
+def test_an_outcome_not_moved_after_60_seconds(state: str) -> None:
+    young = run("task-0001", state, ended=ago(seconds=59))
+    assert membership(answer([held(1, "propose", the_run=young)]), "task-0001") == []
+    old = run("task-0001", state, ended=ago(seconds=60))
+    body = answer([held(1, "propose", the_run=old)])
+    assert membership(body, "task-0001") == ["stuck"]
+    assert entry_of(body, "stuck", "task-0001")["reasons"] == ["outcome-not-moved"]
+
+
+def test_an_outcome_together_with_a_lane_limit() -> None:
+    workflow = with_aging({"propose": {"stuck_after": "1d"}})
+    card = held(
+        1,
+        "propose",
+        workflow=workflow,
+        entered=ago(days=2),
+        the_run=run("task-0001", "needs-input", ended=ago(hours=1)),
+    )
+    reasons = entry_of(answer([card]), "stuck", "task-0001")["reasons"]
+    assert reasons == ["outcome-not-moved", "lane-aged"]
+
+
+def test_a_run_open_too_long() -> None:
+    workflow = with_aging({"propose": {"run_stuck_after": "4h"}})
+    old = held(
+        1, "propose", workflow=workflow, the_run=run("task-0001", claimed=ago(hours=5))
+    )
+    young = held(
+        2, "propose", workflow=workflow, the_run=run("task-0002", claimed=ago(hours=3))
+    )
+    exact = held(
+        3,
+        "propose",
+        workflow=workflow,
+        the_run=run("task-0003", "running", claimed=ago(hours=4)),
+    )
+    body = answer([old, young, exact])
+    assert ids(body, "stuck") == ["task-0001", "task-0003"]
+    assert ids(body, "agents-working") == ["task-0001", "task-0003", "task-0002"]
+    assert entry_of(body, "agents-working", "task-0001")["reasons"] == ["run-aged"]
+    assert entry_of(body, "agents-working", "task-0002")["reasons"] == []
+
+
+def test_both_limits_at_once_in_order() -> None:
+    workflow = with_aging({"propose": {"stuck_after": "1d", "run_stuck_after": "4h"}})
+    card = held(
+        1,
+        "propose",
+        workflow=workflow,
+        entered=ago(days=2),
+        the_run=run("task-0001", claimed=ago(hours=5)),
+    )
+    body = answer([card])
+    assert entry_of(body, "stuck", "task-0001")["reasons"] == ["run-aged", "lane-aged"]
+    assert membership(body, "task-0001") == ["agents-working", "stuck"]
+
+
+def test_a_failed_run_with_a_lane_limit() -> None:
+    workflow = with_aging({"propose": {"stuck_after": "1d", "run_stuck_after": "1h"}})
+    card = held(
+        1,
+        "propose",
+        workflow=workflow,
+        entered=ago(days=2),
+        the_run=run("task-0001", "failed", claimed=ago(hours=5)),
+    )
+    reasons = entry_of(answer([card]), "stuck", "task-0001")["reasons"]
+    assert reasons == ["run-failed", "lane-aged"]
+
+
+def test_waiting_on_me_and_stuck_at_once() -> None:
+    workflow = with_aging({"approve": {"stuck_after": "2d"}})
+    body = answer([held(1, "approve", workflow=workflow, entered=ago(days=3))])
+    assert membership(body, "task-0001") == ["waiting-on-me", "stuck"]
+    assert group(body, "waiting-on-me")["count"] == 1
+    assert group(body, "stuck")["count"] == 1
+    for name in ("waiting-on-me", "stuck"):
+        assert entry_of(body, name, "task-0001")["reasons"] == ["lane-aged"]
+
+
+def test_the_lane_limit_boundary() -> None:
+    workflow = with_aging({"approve": {"stuck_after": "2d"}})
+    exact = held(1, "approve", workflow=workflow, entered=ago(days=2))
+    short = held(2, "approve", workflow=workflow, entered=ago(days=2, seconds=-1))
+    assert ids(answer([exact, short]), "stuck") == ["task-0001"]
+
+
+def test_a_limit_on_another_lane_does_not_apply() -> None:
+    workflow = with_aging({"verify": {"stuck_after": "1d"}})
+    body = answer([held(1, "approve", workflow=workflow, entered=ago(days=3))])
+    assert ids(body, "stuck") == []
+
+
+def test_a_queue_lane_with_and_without_a_limit() -> None:
+    aged = with_aging({"inbox": {"stuck_after": "7d"}})
+    body = answer(
+        [
+            held(1, "inbox", workflow=aged, entered=ago(days=8)),
+            held(2, "inbox", entered=ago(days=80)),
+        ]
+    )
+    assert membership(body, "task-0001") == ["stuck"]
+    assert membership(body, "task-0002") == []
+
+
+def test_a_lane_entry_in_the_future_is_no_time_passed() -> None:
+    workflow = with_aging({"approve": {"stuck_after": "1m"}})
+    body = answer([held(1, "approve", workflow=workflow, entered=later(days=1))])
+    assert membership(body, "task-0001") == ["waiting-on-me"]
+    assert entry_of(body, "waiting-on-me", "task-0001")["lane_entered"] == later(days=1)
+
+
+def test_a_run_claimed_in_the_future_is_not_aged() -> None:
+    workflow = with_aging({"propose": {"run_stuck_after": "1m"}})
+    the_run = run("task-0001", claimed=later(hours=1))
+    body = answer([held(1, "propose", workflow=workflow, the_run=the_run)])
+    assert ids(body, "stuck") == []
+
+
+# Recently done
+
+
+def test_the_seven_day_boundary_of_recently_done() -> None:
+    cards = [
+        held(1, "archive", entered=ago(seconds=604_800)),
+        held(2, "archive", entered=ago(seconds=604_801)),
+        held(3, "archive", entered=later(days=1)),
+        held(4, "decided", DOCS, REVIEW, entered=ago(days=1)),
+    ]
+    body = answer(cards)
+    assert ids(body, "recently-done") == ["task-0003", "task-0004", "task-0001"]
+    assert membership(body, "task-0002") == []
+
+
+# Order
+
+
+def test_longest_waiting_first() -> None:
+    cards = [
+        held(1, "approve", entered=ago(days=1)),
+        held(2, "verify", entered=ago(days=3)),
+        held(3, "awaiting-decision", DOCS, REVIEW, entered=ago(days=2)),
+    ]
+    assert ids(answer(cards), "waiting-on-me") == [
+        "task-0002",
+        "task-0003",
+        "task-0001",
+    ]
+
+
+def test_same_time_by_board_key_then_card_number() -> None:
+    stamp = ago(days=1)
+    cards = [
+        held(2, "awaiting-decision", DOCS, REVIEW, entered=stamp),
+        held(10, "awaiting-decision", DOCS, REVIEW, entered=stamp),
+        held(3, "approve", entered=stamp),
+        held(1, "approve", ALPHA, DEFAULT_WORKFLOW, entered=stamp),
+    ]
+    assert ids(answer(cards), "waiting-on-me") == [
+        "task-0001",
+        "task-0003",
+        "task-0002",
+        "task-0010",
+    ]
+
+
+def test_oldest_run_first() -> None:
+    cards = [
+        held(1, "propose", the_run=run("task-0001", claimed=ago(hours=1))),
+        held(2, "implement", the_run=run("task-0002", claimed=ago(hours=2))),
+        held(3, "implement", the_run=run("task-0003", claimed=ago(hours=1))),
+    ]
+    assert ids(answer(cards), "agents-working") == [
+        "task-0002",
+        "task-0001",
+        "task-0003",
+    ]
+
+
+def test_newest_done_first_with_ties_ascending() -> None:
+    stamp = ago(days=1)
+    cards = [
+        held(1, "archive", entered=ago(days=2)),
+        held(3, "archive", entered=stamp),
+        held(2, "archive", entered=stamp),
+    ]
+    assert ids(answer(cards), "recently-done") == [
+        "task-0002",
+        "task-0003",
+        "task-0001",
+    ]
+
+
+def test_stuck_and_waiting_outside_order_by_lane_entry() -> None:
+    aged = with_aging(
+        {"approve": {"stuck_after": "1m"}, "inbox": {"stuck_after": "1m"}}
+    )
+    cards = [
+        held(1, "approve", workflow=aged, entered=ago(days=1)),
+        held(2, "inbox", workflow=aged, entered=ago(days=2)),
+        held(3, "open-for-comment", DOCS, REVIEW, entered=ago(days=1)),
+        held(4, "open-for-comment", DOCS, REVIEW, entered=ago(days=3)),
+    ]
+    body = answer(cards)
+    assert ids(body, "stuck") == ["task-0002", "task-0001"]
+    assert ids(body, "waiting-outside") == ["task-0004", "task-0003"]
+
+
+# Limit and group
+
+
+def test_limits_cap_entries_and_keep_the_count() -> None:
+    cards = [
+        held(number, "approve", entered=ago(minutes=number)) for number in range(1, 104)
+    ]
+    body = answer(cards)
+    assert group(body, "waiting-on-me")["count"] == 103
+    assert len(group(body, "waiting-on-me")["entries"]) == 100
+    two = answer(cards, limit=2)
+    assert group(two, "waiting-on-me")["count"] == 103
+    assert ids(two, "waiting-on-me") == ids(body, "waiting-on-me")[:2]
+    zero = answer(cards, limit=0)
+    assert all(g["entries"] == [] for g in zero["groups"])
+    assert group(zero, "waiting-on-me")["count"] == 103
+    assert len(group(answer(cards, limit=500), "waiting-on-me")["entries"]) == 103
+
+
+def test_one_group_alone() -> None:
+    cards = [held(1, "approve"), held(2, "archive")]
+    body = answer(cards, group="recently-done")
+    assert [g["group"] for g in body["groups"]] == ["recently-done"]
+    assert ids(body, "recently-done") == ["task-0002"]
+    counts = answer(cards, group="waiting-on-me", limit=0)
+    assert counts["groups"] == [{"group": "waiting-on-me", "count": 1, "entries": []}]
+
+
+def test_bad_group_or_limit_is_a_programming_error() -> None:
+    with pytest.raises(ValueError):
+        answer([], group="waiting")
+    with pytest.raises(ValueError):
+        answer([], limit=501)
+
+
+def test_the_same_answer_twice() -> None:
+    cards = [held(1, "approve"), held(2, "archive")]
+    assert answer(cards) == answer(cards)
+
+
+def test_seconds_reads_utc() -> None:
+    assert seconds("1970-01-01T00:01:00Z") == 60
+    assert seconds(AT) == int(NOW.timestamp())
