@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Card } from "../api/types";
-import { LANES, laneName } from "../lanes";
-import type { LaneSlug } from "../lanes";
+import { neighbourTarget } from "../workflow/rules";
+import type { LaneSlug } from "../workflow/types";
 import { Icon } from "../ui/Icon";
 import { BlockerChip, DependencyRef } from "./DependencyRef";
 import { Meter } from "./Meter";
@@ -84,8 +84,10 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
     .filter((name) => name !== "")
     .join(" ");
 
-  const neighbour = (step: number): LaneSlug | undefined =>
-    LANES[LANES.findIndex((def) => def.slug === lane) + step]?.slug;
+  const allowed = view.allowedOf(card.id);
+  const noMoves = !moving && allowed.length === 0;
+  const neighbour = (step: 1 | -1): LaneSlug | undefined =>
+    neighbourTarget(view.workflow, allowed, lane, step);
 
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -134,7 +136,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
             key={dep.id}
             id={dep.id}
             done={dep.done}
-            lane={dep.lane}
+            laneName={dep.lane === null ? null : view.nameOf(dep.lane)}
             unreadable={dep.unreadable === true}
             full={false}
             onJump={api.jumpTo}
@@ -163,12 +165,13 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
           .map((blocker) =>
             blocker.unreadable === true
               ? "an unreadable dependency"
-              : `${blocker.id} in ${blocker.lane === null ? "an unknown lane" : laneName(blocker.lane)}`,
+              : `${blocker.id} in ${blocker.lane === null ? "an unknown lane" : view.nameOf(blocker.lane)}`,
           )
           .join(", ")}.`
       : "",
     "Enter opens the card.",
-    !locked && !moving
+    noMoves ? `No moves allowed from ${view.nameOf(lane)}.` : "",
+    !locked && !moving && !noMoves
       ? "Shift with the left or right arrow moves it to the neighbouring lane, or use its move control."
       : "",
   ]
@@ -213,7 +216,8 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
             <BlockerChip
               key={blocker.id}
               id={blocker.id}
-              lane={blocker.lane}
+              laneName={blocker.lane === null ? null : view.nameOf(blocker.lane)}
+              tone={blocker.lane === null ? "plain" : view.toneOf(blocker.lane)}
               unreadable={blocker.unreadable === true}
               onJump={api.jumpTo}
             />
@@ -239,7 +243,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
                     key={dep.id}
                     id={dep.id}
                     done={dep.done}
-                    lane={dep.lane}
+                    laneName={dep.lane === null ? null : view.nameOf(dep.lane)}
                     unreadable={dep.unreadable === true}
                     full
                     onJump={api.jumpTo}
@@ -283,7 +287,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
           aria-expanded={menuOpen}
           aria-label={`Move ${card.id}`}
           title="Move to another lane"
-          disabled={locked}
+          disabled={locked || noMoves}
           onClick={() => {
             setMenuOpen((open) => !open);
           }}
@@ -294,7 +298,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
       {menuOpen && !moving ? (
         <MoveMenu
           cardId={card.id}
-          current={lane}
+          lanes={allowed.map((slug) => ({ slug, name: view.nameOf(slug) }))}
           onChoose={(target) => {
             setMenuOpen(false);
             api.requestMove(card.id, target, true);

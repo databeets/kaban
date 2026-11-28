@@ -1,10 +1,19 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
+import identitySnapshot from "./openapi.identity.snapshot.json";
 import snapshot from "./openapi.snapshot.json";
 import type { JsonType } from "./types";
+import {
+  actorsFields,
+  laneFields,
+  laneUnused,
+  transitionFields,
+  workflowFields,
+} from "../workflow/types";
 import {
   boardCreateFields,
   boardFields,
   boardCreateRequired,
+  boardCreateUnused,
   cardCreateFields,
   cardCreatedFields,
   cardFields,
@@ -18,6 +27,8 @@ import {
 
 interface Schema {
   type?: string;
+  enum?: string[];
+  $defs?: Record<string, Schema>;
   anyOf?: Schema[];
   properties?: Record<string, Schema>;
   required?: string[];
@@ -52,17 +63,24 @@ function checkBody(
   fields: Record<string, readonly JsonType[]>,
   required: readonly string[],
   unused: readonly string[] = [],
+  /** A server with identity on: `actor` may also be null there (null means left out). */
+  identityOn = false,
 ) {
   const properties = schema.properties ?? {};
   // Every key the app sends exists in the schema, with the same JSON types.
-  for (const [key, types] of Object.entries(fields)) {
+  for (const [key, sentTypes] of Object.entries(fields)) {
+    const types = identityOn && key === "actor" ? [...sentTypes, "null"] : sentTypes;
     const declared = properties[key];
     expect(declared, `${key} in the server's schema`).toBeDefined();
     expect(jsonTypes(declared as Schema).sort(), `JSON types of ${key}`).toEqual([...types].sort());
   }
   // The server accepts nothing else but the keys this app knowingly leaves unused.
   expect(Object.keys(properties).sort()).toEqual([...Object.keys(fields), ...unused].sort());
-  expect([...(schema.required ?? [])].sort()).toEqual([...required].sort());
+  // `actor` is required by a server with identity off and optional with identity on (the
+  // token's actor stands in); this app always sends it, so either form fits.
+  const declared = (schema.required ?? []).filter((key) => key !== "actor");
+  expect(declared.sort()).toEqual(required.filter((key) => key !== "actor").sort());
+  expect(Object.keys(fields)).toContain("actor");
   expect(schema.additionalProperties).toBe(false);
 }
 
@@ -90,7 +108,91 @@ test("the card edit body matches, with revision and actor required", () => {
 });
 
 test("the board create body matches", () => {
-  checkBody(bodySchema("/api/v1/boards", "post"), boardCreateFields, boardCreateRequired);
+  checkBody(
+    bodySchema("/api/v1/boards", "post"),
+    boardCreateFields,
+    boardCreateRequired,
+    boardCreateUnused,
+  );
+});
+
+// The same bodies against a server with identity on (KABAN_TOKENS_FILE set), saved by
+// `npm run api:snapshot openapi.identity.snapshot.json`: `actor` is optional there, and this app
+// still sends it.
+interface IdentityOperation extends Operation {
+  security?: Record<string, string[]>[];
+}
+const identityPaths = (
+  identitySnapshot as unknown as { paths: Record<string, Record<string, IdentityOperation>> }
+).paths;
+
+function identityOperation(path: string, method: string): IdentityOperation {
+  const found = identityPaths[path]?.[method];
+  if (found === undefined) throw new Error(`${method} ${path} is not in the identity snapshot`);
+  return found;
+}
+
+function identityBody(path: string, method: string): Schema {
+  const content = identityOperation(path, method).requestBody?.content["application/json"];
+  if (content === undefined) throw new Error(`no JSON request body for ${method} ${path}`);
+  return content.schema;
+}
+
+const WRITES: [string, string][] = [
+  ["/api/v1/boards", "post"],
+  ["/api/v1/boards/{board}/cards", "post"],
+  ["/api/v1/boards/{board}/cards/{card_id}/move", "post"],
+  ["/api/v1/boards/{board}/cards/{card_id}", "patch"],
+];
+
+test("the write bodies match a server with identity on, where actor is optional", () => {
+  checkBody(
+    identityBody("/api/v1/boards", "post"),
+    boardCreateFields,
+    boardCreateRequired,
+    boardCreateUnused,
+    true,
+  );
+  checkBody(
+    identityBody("/api/v1/boards/{board}/cards", "post"),
+    cardCreateFields,
+    cardCreateRequired,
+    cardCreateUnused,
+    true,
+  );
+  checkBody(
+    identityBody("/api/v1/boards/{board}/cards/{card_id}/move", "post"),
+    cardMoveFields,
+    cardMoveRequired,
+    [],
+    true,
+  );
+  checkBody(
+    identityBody("/api/v1/boards/{board}/cards/{card_id}", "patch"),
+    cardEditFields,
+    cardEditRequired,
+    [],
+    true,
+  );
+  for (const [path, method] of WRITES) {
+    expect(identityBody(path, method).required ?? [], `${method} ${path}`).not.toContain("actor");
+    expect(bodySchema(path, method).required, `${method} ${path}`).toContain("actor");
+  }
+});
+
+test("with identity on, every write the app makes declares the token and its refusals", () => {
+  for (const [path, method] of WRITES) {
+    const found = identityOperation(path, method);
+    expect(found.security, `${method} ${path}`).toEqual([{ bearer: [] }]);
+    expect(Object.keys(found.responses)).toEqual(expect.arrayContaining(["401", "403", "503"]));
+  }
+  for (const [path, method] of [
+    ["/api/v1/boards", "get"],
+    ["/api/v1/boards/{board}/cards", "get"],
+    ["/api/v1/boards/{board}/cards/{card_id}", "get"],
+  ] as const) {
+    expect(identityOperation(path, method).security, `${method} ${path}`).toBeUndefined();
+  }
 });
 
 test("the card create body matches", () => {
@@ -102,20 +204,52 @@ test("the card create body matches", () => {
   );
 });
 
-test("the move body matches, with the lane enum and the optional revision", () => {
+test("the move body matches, with a string lane and the optional revision", () => {
   const schema = bodySchema("/api/v1/boards/{board}/cards/{card_id}/move", "post");
   checkBody(schema, cardMoveFields, cardMoveRequired);
   expect(schema.required).not.toContain("revision");
   expect(jsonTypes(schema.properties?.["revision"] as Schema).sort()).toEqual(["integer", "null"]);
-  expect((schema.properties?.["lane"] as unknown as { enum: string[] }).enum).toEqual([
-    "inbox",
-    "propose",
-    "approve",
-    "implement",
-    "verify",
-    "needs-input",
-    "archive",
-  ]);
+  const lane = schema.properties?.["lane"] as Schema;
+  expect(lane.type).toBe("string");
+  expect(lane.enum).toBeUndefined();
+});
+
+test("the workflow can be read and replaced", () => {
+  const read = operation("/api/v1/boards/{board}/workflow", "get");
+  expect(read.responses).toHaveProperty("200");
+  expect(operation("/api/v1/boards/{board}/workflow", "put").responses).toHaveProperty("200");
+});
+
+describe("the workflow's schemas name the keys the page's types read", () => {
+  const body = bodySchema("/api/v1/boards/{board}/workflow", "put");
+  const workflow = body.properties?.["workflow"] as Schema;
+  const defs = body.$defs ?? {};
+  const keysOf = (schema: Schema | undefined) => Object.keys(schema?.properties ?? {}).sort();
+
+  test("the workflow itself", () => {
+    expect(keysOf(workflow)).toEqual(Object.keys(workflowFields).sort());
+  });
+
+  test("lanes, with skill and runner read and ignored", () => {
+    expect(keysOf(defs["LaneIn"])).toEqual([...Object.keys(laneFields), ...laneUnused].sort());
+  });
+
+  test("transitions", () => {
+    expect(keysOf(defs["TransitionIn"])).toEqual(Object.keys(transitionFields).sort());
+  });
+
+  test("actors", () => {
+    expect(keysOf(defs["ActorsIn"])).toEqual(Object.keys(actorsFields).sort());
+  });
+
+  test("the answer's schemas name the same keys", () => {
+    const schemas = (snapshot as unknown as { components: { schemas: Record<string, Schema> } })
+      .components.schemas;
+    expect(keysOf(schemas["WorkflowOut"])).toEqual(Object.keys(workflowFields).sort());
+    expect(keysOf(schemas["LaneOut"])).toEqual([...Object.keys(laneFields), ...laneUnused].sort());
+    expect(keysOf(schemas["TransitionOut"])).toEqual(Object.keys(transitionFields).sort());
+    expect(keysOf(schemas["ActorsOut"])).toEqual(Object.keys(actorsFields).sort());
+  });
 });
 
 test("response schemas are objects; the server declares no response properties to compare", () => {
@@ -159,6 +293,8 @@ const realCard = {
 };
 // What a server with the read-and-edit change adds: `lane_revision` on every card.
 const realCardWithLaneRevision = { ...realCard, lane_revision: 2 };
+// What a server with the workflow change adds: `previous_lane` on every card.
+const realCardWithPreviousLane = { ...realCard, previous_lane: "inbox" };
 const realBoard = { key: "demo", name: "Demo", created: "2026-11-28T02:44:09Z" };
 
 test("a real card has exactly the keys and JSON types of Card; a created card adds body", () => {
@@ -177,6 +313,12 @@ test("lane_revision is the one optional key of a card, an integer when present",
     [...Object.keys(cardFields), "lane_revision"].sort(),
   );
   expect(Number.isInteger(realCardWithLaneRevision.lane_revision)).toBe(true);
+});
+
+test("previous_lane is an optional key of a card, a lane slug or null when present", () => {
+  expect(Object.keys(realCardWithPreviousLane).sort()).toEqual(
+    [...Object.keys(cardFields), "previous_lane"].sort(),
+  );
 });
 
 test("a real board has exactly the keys of Board", () => {

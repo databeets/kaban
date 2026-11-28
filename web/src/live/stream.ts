@@ -1,11 +1,16 @@
-import type { CardEvent } from "../api/types";
-import { isLaneSlug } from "../lanes";
+import type { StreamEvent } from "../api/types";
+import { isLaneSlug } from "../workflow/types";
 
 export const STREAM_URL = "/api/v1/events/stream";
 /** Seconds to wait before the 1st, 2nd, ... retry; the last value repeats forever. */
 export const RETRY_DELAYS_S = [1, 2, 4, 8, 10] as const;
 /** A live stream with no message at all for this long is taken as lost (three missed pings). */
 export const SILENCE_LIMIT_MS = 15_000;
+/**
+ * How often the page looks at the clock, for a sleep and for a silent stream. A fine step keeps a
+ * loss noticed within a second of the limit, whatever the phase of the pings against the timer.
+ */
+export const LOOK_EVERY_MS = 1_000;
 /** After this long lost, the indicator reads Offline instead of Reconnecting. */
 export const OFFLINE_AFTER_MS = 10_000;
 
@@ -28,7 +33,7 @@ export interface EventSourceLike {
   onopen: ((event: Event) => void) | null;
   onerror: ((event: Event) => void) | null;
   addEventListener(
-    type: "card.moved" | "card.updated" | "stream.ping",
+    type: StreamEvent["kind"] | "stream.ping",
     listener: (event: MessageEvent<string>) => void,
   ): void;
   close: () => void;
@@ -37,7 +42,7 @@ export interface EventSourceLike {
 export interface StreamHandlers {
   /** Every open, including the first: re-read the board list and every board's cards. */
   onOpen: () => void;
-  onEvent: (event: CardEvent) => void;
+  onEvent: (event: StreamEvent) => void;
   onState: (info: ConnectionInfo) => void;
   /** After an error: does the shown board still exist? */
   checkBoard: () => Promise<"present" | "gone" | "unknown">;
@@ -62,8 +67,14 @@ export interface Stream {
   info: () => ConnectionInfo;
 }
 
-/** Parses an event defensively; anything that is not a well-formed `card.moved` or `card.updated` is null. */
-export function parseEvent(data: string): CardEvent | null {
+/** The kinds of event the stream carries that the page reads. */
+const EVENT_KINDS = ["card.moved", "card.updated", "workflow.replaced"] as const;
+
+/**
+ * Parses an event defensively; anything that is not a well-formed `card.moved`, `card.updated` or
+ * `workflow.replaced` is null.
+ */
+export function parseEvent(data: string): StreamEvent | null {
   let value: unknown;
   try {
     value = JSON.parse(data);
@@ -73,8 +84,20 @@ export function parseEvent(data: string): CardEvent | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   const { kind, board, card, lane, from, revision, at, fields } = record;
-  if (kind !== "card.moved" && kind !== "card.updated") return null;
-  if (typeof board !== "string" || typeof card !== "string") return null;
+  if (kind !== "card.moved" && kind !== "card.updated" && kind !== "workflow.replaced") {
+    return null;
+  }
+  if (typeof board !== "string") return null;
+  if (kind === "workflow.replaced") {
+    return {
+      id: typeof record["id"] === "string" ? record["id"] : "",
+      at: typeof at === "string" ? at : "",
+      source: typeof record["source"] === "string" ? record["source"] : "",
+      kind,
+      board,
+    };
+  }
+  if (typeof card !== "string") return null;
   if (!/^[a-z]{4}-[0-9]{4,}$/.test(card)) return null;
   if (!isLaneSlug(lane)) return null;
   if (typeof revision !== "number" || !Number.isInteger(revision)) return null;
@@ -171,7 +194,7 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
       setConnection({ state: "live", lostAt: null });
       handlers.onOpen();
     };
-    for (const type of ["card.moved", "card.updated"] as const) {
+    for (const type of EVENT_KINDS) {
       current.addEventListener(type, (message) => {
         if (source !== current) return;
         noteMessage();
@@ -209,7 +232,6 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
 
   let watch: ReturnType<typeof setInterval> | undefined;
   let lastLook = 0;
-  const WAKE_CHECK_MS = 5_000;
   const WAKE_GAP_MS = 20_000;
 
   function stop() {
@@ -249,7 +271,7 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
         ) {
           lost();
         }
-      }, WAKE_CHECK_MS);
+      }, LOOK_EVERY_MS);
       deps.windowTarget?.addEventListener("online", onOnline);
       deps.documentTarget?.addEventListener("visibilitychange", onVisibility);
       open();

@@ -131,7 +131,7 @@ describe("connecting", () => {
     sources[0]?.open();
     sources[0]?.send("not json");
     sources[0]?.send(JSON.stringify({ kind: "other" }));
-    sources[0]?.send(eventJson({ lane: "nowhere" }));
+    sources[0]?.send(eventJson({ lane: "No Where" }));
     sources[0]?.send(eventJson({ revision: "2" }));
     sources[0]?.send(eventJson());
     expect(events).toHaveLength(1);
@@ -266,16 +266,41 @@ describe("parseEvent", () => {
     ["a card id that is not one", { card: "nonsense" }],
     ["no fields", { fields: undefined }],
     ["fields that are not names", { fields: ["goal", 7] }],
-    ["a lane that does not exist", { lane: "done" }],
+    ["a lane that is not a slug", { lane: "Not A Slug" }],
     ["a revision that is not an integer", { revision: 3.5 }],
     ["no board", { board: undefined }],
   ])("drops a card.updated with %s", (_name, overrides) => {
     expect(parseEvent(updatedJson(overrides))).toBeNull();
   });
 
+  test("a card.moved to any slug is parsed with its from", () => {
+    const event = parseEvent(eventJson({ from: "drafted", lane: "open-for-comment", revision: 2 }));
+    expect(event?.kind === "card.moved" ? [event.lane, event.from] : []).toEqual([
+      "open-for-comment",
+      "drafted",
+    ]);
+    expect(parseEvent(eventJson({ lane: "Not A Slug" }))).toBeNull();
+  });
+
+  test("a workflow.replaced needs a board and nothing else", () => {
+    const json = (fields: Record<string, unknown>) =>
+      JSON.stringify({
+        id: "e9",
+        at: "2026-01-02T00:00:00Z",
+        kind: "workflow.replaced",
+        ...fields,
+      });
+    expect(parseEvent(json({ board: "alpha" }))).toMatchObject({
+      kind: "workflow.replaced",
+      board: "alpha",
+    });
+    expect(parseEvent(json({}))).toBeNull();
+    expect(parseEvent(json({ board: 4 }))).toBeNull();
+  });
+
   test("a card.moved is still read as before, and a move needs its from", () => {
     expect(parseEvent(eventJson())?.kind).toBe("card.moved");
-    expect(parseEvent(eventJson({ from: "done" }))).toBeNull();
+    expect(parseEvent(eventJson({ from: "Not A Slug" }))).toBeNull();
   });
 });
 
@@ -383,6 +408,34 @@ describe("a silent stream counts as lost", () => {
     const lostAt = states.at(-1)?.lostAt ?? 0;
     expect(lostAt - lastPing).toBeGreaterThanOrEqual(15_000);
     expect(lostAt - lastPing).toBeLessThanOrEqual(20_000);
+  });
+
+  test("a ping just after a look is still judged within a second of the limit", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    // The worst phase: each ping lands one millisecond after the page's look at the clock.
+    vi.advanceTimersByTime(1);
+    for (let elapsed = 0; elapsed < 10; elapsed += 5) {
+      vi.advanceTimersByTime(5_000);
+      sources[0]?.send(PING, "stream.ping");
+    }
+    const lastPing = Date.now();
+    // Live throughout the 14 seconds after the last ping, and for the whole 15.
+    for (let step = 0; step < 15; step += 1) {
+      vi.advanceTimersByTime(1_000);
+      if (Date.now() - lastPing < 15_000) {
+        expect(states.at(-1)?.state).toBe("live");
+        expect(sources[0]?.closed).toBe(false);
+      }
+    }
+    // Lost and closed within one look after the limit: well inside 21 and 22 seconds.
+    vi.advanceTimersByTime(1_000);
+    expect(states.at(-1)?.state).toBe("lost");
+    expect(sources[0]?.closed).toBe(true);
+    const lostAt = states.at(-1)?.lostAt ?? 0;
+    expect(lostAt - lastPing).toBeGreaterThanOrEqual(15_000);
+    expect(lostAt - lastPing).toBeLessThanOrEqual(16_000);
   });
 
   test("a lost silent stream reconnects by itself after the first retry delay", () => {

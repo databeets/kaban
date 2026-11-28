@@ -27,6 +27,7 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 - [x] 4.1 Update `README.md`: the stream sends a `stream.ping` message every 5 seconds without an id, clients that do not know it ignore it, and the web board treats 15 seconds without any message as a lost connection; verify the text matches the delta specs
 - [x] 4.2 Start the server, read the stream with `curl -N localhost:4100/api/v1/events/stream` for 20 seconds while creating one card; verify three or four pings without `id:` lines and one `card.moved` event with its id
 - [x] 4.3 Serve the built app with `KABAN_WEB_DIR=web/dist`, open a board, and stop the server's process with `SIGSTOP` (so the connection stays open but silent), then `SIGCONT` after 25 seconds; verify the indicator shows `Reconnecting` within 20 seconds of the stop and `Live` again within 15 seconds of the resume, with no reload
+- [x] 4.4 Merge `main` (actor identity, workflow lanes, workflow commands): the ping kept on the stream as identity left it (no token on the stream), the page's look at the clock made every second so a silent stream is lost within 16 seconds of its last message, the API snapshots checked unchanged; verify the three quality gates pass on the merged tree
 
 ## Workflow follow-up
 

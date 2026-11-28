@@ -1,0 +1,30 @@
+start: drafted
+lanes:
+  - slug: drafted
+    name: Drafted
+    kind: queue
+  - slug: open-for-comment
+    name: Open for comment
+    kind: waiting
+  - slug: revising
+    name: Revising
+    kind: agent
+    skill: revise-document
+    runner: writer
+  - slug: awaiting-decision
+    name: Awaiting decision
+    kind: gate
+  - slug: decided
+    name: Decided
+    kind: done
+    display: rail
+transitions:
+  - {from: drafted, to: open-for-comment, by: [owner]}
+  - {from: open-for-comment, to: revising, by: [owner, dispatcher]}
+  - {from: revising, to: awaiting-decision, by: [dispatcher]}
+  - {from: awaiting-decision, to: revising, by: [owner]}
+  - {from: awaiting-decision, to: open-for-comment, by: [owner]}
+  - {from: awaiting-decision, to: decided, by: [owner]}
+actors:
+  owner: [owner]
+  dispatcher: [dispatcher]

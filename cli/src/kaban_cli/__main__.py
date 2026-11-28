@@ -6,8 +6,9 @@ import sys
 from collections.abc import Mapping, Sequence
 
 from kaban_cli import output
-from kaban_cli.errors import NoCommand, TimedOut, UsageError
+from kaban_cli.errors import NoCommand, TimedOut, TokenRefused, UsageError
 from kaban_cli.parser import NO_COMMAND, bind_values, build_parser, prepare
+from kaban_cli.settings import TOKEN_FILE_SETTING, TOKEN_SETTING
 from kaban_client.errors import (
     ApiRefused,
     ClientError,
@@ -47,7 +48,11 @@ def _check_encodable(args: Sequence[str], environment: Mapping[str, str]) -> Non
         except UnicodeEncodeError:
             raise UsageError(f"argument {position} is not valid UTF-8 text") from None
     for name, value in environment.items():
-        if name.startswith("KABAN_"):
+        # The token settings are read by write commands only, and checked there.
+        if name.startswith("KABAN_") and name not in (
+            TOKEN_SETTING,
+            TOKEN_FILE_SETTING,
+        ):
             try:
                 value.encode("utf-8")
             except UnicodeEncodeError:
@@ -87,7 +92,11 @@ def main(
         return TIMED_OUT
     except ClientError as error:
         card = error.card if isinstance(error, ApiRefused) else None
-        output.print_error(error.message, error.status, as_json, card=card)
+        lanes = error.lanes if isinstance(error, ApiRefused) else None
+        hint = error.hint if isinstance(error, TokenRefused) else None
+        output.print_error(
+            error.message, error.status, as_json, card=card, hint=hint, lanes=lanes
+        )
         return _exit_code(error)
     except KeyboardInterrupt:
         return INTERRUPTED

@@ -9,6 +9,7 @@ from kaban.board_service import (
     StaleRevisionError,
 )
 from kaban.events import AnyEvent, Subscription, UpdatedEvent
+from kaban.identity import ActorClaim
 from kaban.models import Card, CardChanges, NewCard
 from tests.test_board_service import Setup, run
 
@@ -22,11 +23,13 @@ def drain(subscription: Subscription) -> list[AnyEvent]:
 
 async def new_card(s: Setup, **fields: object) -> Card:
     if s.store.get_board("alpha") is None:
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
     return await s.service.create_card(
         "alpha",
         NewCard(title="T", **fields),  # type: ignore[arg-type]
-        "me",
+        ActorClaim.unproven("me"),
     )
 
 
@@ -38,7 +41,7 @@ async def edit(
         card.id,
         changes,
         card.revision if revision is None else revision,
-        "agent:orchestrator",
+        ActorClaim.unproven("agent:orchestrator"),
     )
 
 
@@ -105,7 +108,9 @@ def test_events_of_moves_and_edits_share_one_ordered_id_sequence() -> None:
     async def scenario(s: Setup) -> None:
         card = await new_card(s)
         listener = s.listen()
-        moved = await s.service.move_card("alpha", card.id, "propose", "me")
+        moved = await s.service.move_card(
+            "alpha", card.id, "propose", ActorClaim.unproven("me")
+        )
         await edit(s, moved, {"title": "Again"})
         first, second = drain(listener)
         assert (first.kind, second.kind) == ("card.moved", "card.updated")
@@ -117,7 +122,9 @@ def test_events_of_moves_and_edits_share_one_ordered_id_sequence() -> None:
 def test_an_edit_does_not_change_lane_or_lane_revision() -> None:
     async def scenario(s: Setup) -> None:
         card = await new_card(s)
-        moved = await s.service.move_card("alpha", card.id, "needs-input", "me")
+        moved = await s.service.move_card(
+            "alpha", card.id, "needs-input", ActorClaim.unproven("me")
+        )
         edited = await edit(s, moved, {"body": "a question"})
         assert (edited.lane, edited.revision, edited.lane_revision) == (
             "needs-input",
@@ -144,7 +151,9 @@ def test_no_op_edit_changes_nothing_and_says_nothing() -> None:
 def test_stale_and_future_revisions_are_refused_with_the_card() -> None:
     async def scenario(s: Setup) -> None:
         card = await new_card(s)
-        current = await s.service.move_card("alpha", card.id, "propose", "me")
+        current = await s.service.move_card(
+            "alpha", card.id, "propose", ActorClaim.unproven("me")
+        )
         listener = s.listen()
         saves = s.store.saves
         for revision in (1, 9):
@@ -169,7 +178,9 @@ def test_a_bad_value_is_refused_before_the_revision_is_looked_at() -> None:
         with pytest.raises(InvalidError):
             await edit(s, card, {"title": None}, revision=7)  # type: ignore[typeddict-item]
         with pytest.raises(InvalidError):
-            await s.service.edit_card("alpha", card.id, {"title": "x"}, 1, " ")
+            await s.service.edit_card(
+                "alpha", card.id, {"title": "x"}, 1, ActorClaim.unproven(" ")
+            )
 
     run(scenario)
 
@@ -178,12 +189,18 @@ def test_unknown_card_and_board_are_not_found() -> None:
     async def scenario(s: Setup) -> None:
         card = await new_card(s)
         with pytest.raises(NotFoundError):
-            await s.service.edit_card("alpha", "task-9999", {"title": "x"}, 1, "me")
+            await s.service.edit_card(
+                "alpha", "task-9999", {"title": "x"}, 1, ActorClaim.unproven("me")
+            )
         with pytest.raises(NotFoundError):
-            await s.service.edit_card("nosuch", card.id, {"title": "x"}, 1, "me")
-        await s.service.create_board("beta", "Beta")
+            await s.service.edit_card(
+                "nosuch", card.id, {"title": "x"}, 1, ActorClaim.unproven("me")
+            )
+        await s.service.create_board("beta", "Beta", actor=ActorClaim.unproven("owner"))
         with pytest.raises(NotFoundError):
-            await s.service.edit_card("beta", card.id, {"title": "x"}, 1, "me")
+            await s.service.edit_card(
+                "beta", card.id, {"title": "x"}, 1, ActorClaim.unproven("me")
+            )
 
     run(scenario)
 
@@ -216,8 +233,10 @@ def test_dependencies_follow_the_create_rules() -> None:
             await edit(s, card, {"depends_on": (a.id, a.id)})
         with pytest.raises(InvalidError, match="not on this board"):
             await edit(s, card, {"depends_on": ("task-0099",)})
-        await s.service.create_board("beta", "Beta")
-        foreign = await s.service.create_card("beta", NewCard(title="B"), "me")
+        await s.service.create_board("beta", "Beta", actor=ActorClaim.unproven("owner"))
+        foreign = await s.service.create_card(
+            "beta", NewCard(title="B"), ActorClaim.unproven("me")
+        )
         with pytest.raises(InvalidError, match="not on this board"):
             await edit(s, card, {"depends_on": (foreign.id,)})
         edited = await edit(s, card, {"depends_on": (a.id,)})
@@ -285,9 +304,13 @@ def test_a_changed_file_is_a_conflict_that_writes_and_says_nothing() -> None:
         with pytest.raises(ConflictError):  # even an edit that changes nothing
             await edit(s, card, {"title": "T"})
         with pytest.raises(ConflictError):
-            await s.service.move_card("alpha", card.id, "propose", "me")
+            await s.service.move_card(
+                "alpha", card.id, "propose", ActorClaim.unproven("me")
+            )
         with pytest.raises(ConflictError):  # the same lane: still refused
-            await s.service.move_card("alpha", card.id, "inbox", "me")
+            await s.service.move_card(
+                "alpha", card.id, "inbox", ActorClaim.unproven("me")
+            )
         assert s.store.saves == saves and drain(listener) == []
 
     run(scenario)
@@ -307,10 +330,14 @@ def test_move_with_a_revision() -> None:
     async def scenario(s: Setup) -> None:
         card = await new_card(s)
         with pytest.raises(StaleRevisionError) as refused:
-            await s.service.move_card("alpha", card.id, "propose", "me", revision=2)
+            await s.service.move_card(
+                "alpha", card.id, "propose", ActorClaim.unproven("me"), revision=2
+            )
         assert refused.value.card == card
         assert s.store.cards[("alpha", card.id)] == card
-        moved = await s.service.move_card("alpha", card.id, "propose", "me", revision=1)
+        moved = await s.service.move_card(
+            "alpha", card.id, "propose", ActorClaim.unproven("me"), revision=1
+        )
         assert (moved.lane, moved.revision, moved.lane_revision) == ("propose", 2, 2)
 
     run(scenario)
@@ -320,7 +347,9 @@ def test_a_move_without_a_revision_behaves_as_before() -> None:
     async def scenario(s: Setup) -> None:
         card = await new_card(s)
         await edit(s, card, {"title": "x"})
-        moved = await s.service.move_card("alpha", card.id, "verify", "me")
+        moved = await s.service.move_card(
+            "alpha", card.id, "verify", ActorClaim.unproven("me")
+        )
         assert (moved.revision, moved.lane_revision) == (3, 3)
 
     run(scenario)

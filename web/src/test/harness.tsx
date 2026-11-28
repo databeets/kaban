@@ -6,14 +6,16 @@ import type {
   CardCreated,
   CardDetail,
   CardEdit,
-  CardEvent,
   CardMovedEvent,
   CardUpdatedEvent,
+  StreamEvent,
+  WorkflowReplacedEvent,
 } from "../api/types";
 import { App } from "../app/App";
 import type { Deps } from "../app/deps";
 import type { EventSourceLike } from "../live/stream";
-import type { LaneSlug } from "../lanes";
+import { defaultWorkflow } from "../workflow/fixtures";
+import type { LaneSlug, Workflow } from "../workflow/types";
 import { iso, makeCard } from "./factory";
 
 /** A stand-in for the platform's EventSource that the test drives by hand. */
@@ -42,7 +44,7 @@ export class FakeSource implements EventSourceLike {
       if (entry.type === "stream.ping") entry.listener(new MessageEvent(entry.type, { data }));
     }
   }
-  send(event: CardEvent) {
+  send(event: StreamEvent) {
     for (const entry of this.listeners) {
       if (entry.type === event.kind) {
         entry.listener(new MessageEvent(event.kind, { data: JSON.stringify(event) }));
@@ -52,7 +54,14 @@ export class FakeSource implements EventSourceLike {
 }
 
 type Kind =
-  "listBoards" | "createBoard" | "listCards" | "createCard" | "moveCard" | "getCard" | "editCard";
+  | "listBoards"
+  | "createBoard"
+  | "listCards"
+  | "createCard"
+  | "moveCard"
+  | "getCard"
+  | "editCard"
+  | "getWorkflow";
 
 export interface Call {
   kind: Kind;
@@ -73,6 +82,8 @@ export class FakeServer {
   /** The text of each card by id; a card without an entry has an empty one. */
   bodies: Record<string, string> = {};
   calls: Call[] = [];
+  /** The workflow of each board; a board without an entry has the default workflow. */
+  workflows: Record<string, Workflow> = {};
   private overrides = new Map<Kind, (() => Promise<ApiResult<never>>)[]>();
   private nextNumber: number;
 
@@ -126,6 +137,22 @@ export class FakeServer {
     return this.calls.filter((call) => call.kind === kind);
   }
 
+  workflowOf(board: string): Workflow {
+    return this.workflows[board] ?? defaultWorkflow;
+  }
+
+  /** Replaces a board's workflow as another client would, returning the event the stream carries. */
+  replaceWorkflow(board: string, workflow: Workflow): WorkflowReplacedEvent {
+    this.workflows[board] = workflow;
+    return {
+      id: `evt-workflow-${board}-${String(this.calls.length)}`,
+      at: iso(0),
+      source: "board",
+      kind: "workflow.replaced",
+      board,
+    };
+  }
+
   cardsOf(board: string): Card[] {
     return this.cards.filter((card) => card.board === board);
   }
@@ -136,6 +163,7 @@ export class FakeServer {
     if (card === undefined) throw new Error(`no card ${id}`);
     const from = card.lane;
     card.lane = lane;
+    card.previous_lane = from;
     card.revision += 1;
     card.updated = iso(0);
     return this.eventFor(card, from);
@@ -247,6 +275,7 @@ export class FakeServer {
         const card: Card = makeCard({
           id,
           board,
+          lane: this.workflowOf(board).start,
           title: fields.title,
           type: fields.type ?? null,
           goal: fields.goal ?? null,
@@ -281,11 +310,16 @@ export class FakeServer {
             error: `the card is at revision ${String(card.revision)}, not ${String(revision)}`,
           };
         }
+        card.previous_lane = card.lane;
         card.lane = lane;
         card.revision += 1;
         card.updated = iso(0);
         return { ok: true, value: { ...card } };
       });
+    },
+    getWorkflow: (board) => {
+      this.calls.push({ kind: "getWorkflow", board });
+      return this.answer("getWorkflow", () => ({ ok: true, value: this.workflowOf(board) }));
     },
     getCard: (board, id) => {
       this.calls.push({ kind: "getCard", board, id });
@@ -343,7 +377,7 @@ export interface Rendered {
   /** Makes the stream connect, as the server answering would. */
   connect(): Promise<void>;
   /** Delivers events as the server's stream would. */
-  deliver(...events: CardEvent[]): Promise<void>;
+  deliver(...events: StreamEvent[]): Promise<void>;
 }
 
 /** Lets pending promises and effects run. */

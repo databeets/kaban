@@ -6,8 +6,8 @@ import type { Card } from "../api/types";
 import { addressAdvice } from "../app/deps";
 import { MoveMenu } from "../board/MoveMenu";
 import { formatStamp, relativeTime } from "../board/format";
-import { laneName } from "../lanes";
-import type { LaneSlug } from "../lanes";
+import type { BoardView } from "../board/derive";
+import type { LaneSlug } from "../workflow/types";
 import { Icon } from "../ui/Icon";
 import type { Notice } from "./draft";
 import { PanelFields } from "./PanelFields";
@@ -42,6 +42,11 @@ const TABBABLE =
 /** A message that is news to the person, said at once, or a status that waits to be read. */
 const URGENT: ReadonlySet<Notice["kind"]> = new Set(["unreachable", "gone", "refused", "hand"]);
 
+/** True while the access token dialog is open; it then holds the keyboard, Escape included. */
+function tokenDialogOpen(): boolean {
+  return document.querySelector("dialog.token-dialog") !== null;
+}
+
 /**
  * The card panel: a modal dialog over the board that shows one card, edits it and saves. It is
  * drawn into `root`, outside the part of the page made inert while it is open.
@@ -51,7 +56,7 @@ export function CardPanel({
   titleHint,
   panel,
   cards,
-  laneOf,
+  view,
   now,
   locked,
   canMove,
@@ -65,7 +70,8 @@ export function CardPanel({
   titleHint: string | undefined;
   panel: PanelCard;
   cards: readonly Card[];
-  laneOf: (id: string) => LaneSlug | undefined;
+  /** The board as drawn: lane names, and the moves the workflow allows. */
+  view: BoardView;
   now: number;
   /** The live connection is not up: saving and moving wait. */
   locked: boolean;
@@ -129,7 +135,8 @@ export function CardPanel({
 
   // `Save` is disabled while it waits and once it is done; the focus it had must not be left on a
   // control that takes no keys, so Escape and the rest keep working.
-  const moveDisabled = locked || !canMove || saving || phase !== "ready";
+  const moveDisabled =
+    locked || !canMove || saving || phase !== "ready" || view.allowedOf(id).length === 0;
   useEffect(() => {
     const active = document.activeElement;
     if (
@@ -145,6 +152,8 @@ export function CardPanel({
   useEffect(() => {
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // The access token dialog lies above the panel: Escape is that dialog's while it is open.
+      if (tokenDialogOpen()) return;
       if (!(event.target instanceof Element) || event.target.closest(".notices") === null) return;
       event.preventDefault();
       escapeRef.current();
@@ -195,7 +204,7 @@ export function CardPanel({
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.key !== "Escape" || event.defaultPrevented || tokenDialogOpen()) return;
     event.preventDefault();
     event.stopPropagation();
     if (asking) keepEditing();
@@ -240,7 +249,6 @@ export function CardPanel({
       </div>
     );
   } else if (ready && base !== null) {
-    const lane = laneOf(id) ?? base.lane;
     body = (
       <form
         ref={form}
@@ -273,7 +281,7 @@ export function CardPanel({
             <dt>Id</dt>
             <dd className="mono">{base.id}</dd>
             <dt>Lane</dt>
-            <dd>{laneName(base.lane)}</dd>
+            <dd>{view.nameOf(base.lane)}</dd>
             <dt>Revision</dt>
             <dd>{String(base.revision)}</dd>
             <dt>Created</dt>
@@ -293,7 +301,10 @@ export function CardPanel({
             id={id}
             state={state}
             cards={cards}
-            laneOf={laneOf}
+            laneNameOf={(dependency) => {
+              const lane = view.laneOf(dependency);
+              return lane === undefined ? undefined : view.nameOf(lane);
+            }}
             onEdit={panel.edit}
             onTakeCurrent={panel.takeCurrent}
           />
@@ -331,7 +342,7 @@ export function CardPanel({
           {menuOpen ? (
             <MoveMenu
               cardId={id}
-              current={lane}
+              lanes={view.allowedOf(id).map((slug) => ({ slug, name: view.nameOf(slug) }))}
               onChoose={(target) => {
                 setMenuOpen(false);
                 onMove(target, base.revision);

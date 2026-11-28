@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import type { DragEvent } from "react";
-import type { LaneSlug } from "../lanes";
+import type { LaneSlug } from "../workflow/types";
 
 /** The private drag type: drops from anywhere else carry none and are ignored. */
 export const CARD_MIME = "application/x-kaban-card";
@@ -30,9 +30,13 @@ export interface Dnd {
 
 /**
  * Platform drag and drop: a card is dragged by its id under a private type, and dropped on a lane
- * or on the Archive rail. Position inside a lane is ignored.
+ * or on a closed rail. Position inside a lane is ignored. A lane takes the card only when
+ * `accepts` says the workflow allows that move; the drop is also checked where it is handled.
  */
-export function useDnd(onDrop: (id: string, lane: LaneSlug) => void): Dnd {
+export function useDnd(
+  onDrop: (id: string, lane: LaneSlug) => void,
+  accepts: (id: string, lane: LaneSlug) => boolean,
+): Dnd {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [overLane, setOverLane] = useState<LaneSlug | null>(null);
 
@@ -41,9 +45,13 @@ export function useDnd(onDrop: (id: string, lane: LaneSlug) => void): Dnd {
     setOverLane(null);
   }, []);
 
+  // A lane that refuses the dragged card by now (the workflow changed mid-drag) is not over.
+  const over =
+    draggingId !== null && overLane !== null && accepts(draggingId, overLane) ? overLane : null;
+
   return {
     draggingId,
-    overLane,
+    overLane: over,
     cardProps: (id, enabled) => ({
       draggable: enabled,
       onDragStart: (event) => {
@@ -60,6 +68,8 @@ export function useDnd(onDrop: (id: string, lane: LaneSlug) => void): Dnd {
     laneProps: (slug) => ({
       onDragOver: (event) => {
         if (!carriesCard(event)) return;
+        // The dragged card is known from its start: a lane that would refuse it does not take it.
+        if (draggingId !== null && !accepts(draggingId, slug)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
         setOverLane(slug);

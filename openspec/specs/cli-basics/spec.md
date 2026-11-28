@@ -7,11 +7,11 @@ A command-line client, `kaban`, lets people and agents work a Kaban board from a
 ## Requirements
 
 ### Requirement: Command and help
-The client SHALL be run as `kaban <command> [arguments] [options]`, with the commands `board list`, `board create`, `card list`, `card show`, `card add`, `card edit`, `card move`, `card wait` and `watch`. `kaban --help` SHALL exit 0 and name every command on standard output. An unknown command or option SHALL exit 2 with a message on standard error, nothing on standard output, and no request sent.
+The client SHALL be run as `kaban <command> [arguments] [options]`, with the commands `board list`, `board create`, `card list`, `card show`, `card add`, `card edit`, `card move`, `card wait`, `watch`, `workflow show` and `workflow replace`. `kaban --help` SHALL exit 0 and name every command on standard output. An unknown command or option SHALL exit 2 with a message on standard error, nothing on standard output, and no request sent.
 
 #### Scenario: Help names every command
 - **WHEN** the checker runs `kaban --help`
-- **THEN** the exit code is 0 and standard output contains `board list`, `board create`, `card list`, `card show`, `card add`, `card edit`, `card move`, `card wait` and `watch`
+- **THEN** the exit code is 0 and standard output contains `board list`, `board create`, `card list`, `card show`, `card add`, `card edit`, `card move`, `card wait`, `watch`, `workflow show` and `workflow replace`
 
 #### Scenario: Unknown command
 - **WHEN** the checker runs `kaban card delete task-0001`
@@ -21,6 +21,11 @@ The client SHALL be run as `kaban <command> [arguments] [options]`, with the com
 - **GIVEN** a board `alpha` exists
 - **WHEN** the checker runs `kaban card add "A" --board alpha --colour red`
 - **THEN** the exit code is 2 and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+#### Scenario: Unknown workflow command
+- **GIVEN** a stand-in on port `Q` records every request it receives
+- **WHEN** the checker runs `kaban workflow edit --board alpha --url http://127.0.0.1:Q`, then `kaban workflow --board alpha --url http://127.0.0.1:Q`
+- **THEN** each run exits 2, standard output is empty, standard error is not empty, and the stand-in has received no request
 
 ### Requirement: Help with JSON output
 When `--json` is given as an option, asking for help with `--help` or `-h`, before or after a command, SHALL be a usage error: exit 2, nothing on standard output, one JSON error object on standard error, and no request sent. Without `--json`, help goes to standard output with exit 0.
@@ -124,7 +129,7 @@ When no complete HTTP answer arrives, the client SHALL exit 3 with a message on 
 - **THEN** the exit code is 3, between 10 and 15 seconds after the start, standard output is empty and standard error contains `127.0.0.1:Q`
 
 ### Requirement: Board setting
-`card list`, `card show`, `card add`, `card edit`, `card move` and `card wait` SHALL act on the board named by `--board`, else by the setting `KABAN_BOARD`. When neither is set, they SHALL exit 2 without a request.
+`card list`, `card show`, `card add`, `card edit`, `card move`, `card wait`, `workflow show` and `workflow replace` SHALL act on the board named by `--board`, else by the setting `KABAN_BOARD`. When neither is set, they SHALL exit 2 without a request.
 
 #### Scenario: Board from the setting
 - **GIVEN** a board `alpha` exists
@@ -145,8 +150,18 @@ When no complete HTTP answer arrives, the client SHALL exit 3 with a message on 
 - **WHEN** the checker runs `kaban card show task-0001 --url http://127.0.0.1:Q`, then `kaban card edit task-0001 --title X --latest --url http://127.0.0.1:Q`, both with `KABAN_BOARD` unset
 - **THEN** each run exits 2 and the stand-in has received no request
 
+#### Scenario: No board for the workflow commands
+- **GIVEN** a stand-in on port `Q` records every request it receives
+- **WHEN** the checker runs `kaban workflow show --url http://127.0.0.1:Q`, then `kaban workflow replace --example factory --actor owner --url http://127.0.0.1:Q`, both with `KABAN_BOARD` unset
+- **THEN** each run exits 2, standard output is empty, and the stand-in has received no request
+
+#### Scenario: Workflow board from the setting
+- **GIVEN** board `docs` was created with the `document-review` example through the API
+- **WHEN** the checker runs `kaban workflow show --json` with `KABAN_BOARD=docs`
+- **THEN** the exit code is 0 and standard output parses as JSON equal to the body of `GET /api/v1/boards/docs/workflow` through the API
+
 ### Requirement: Actor
-`board create`, `card add`, `card edit` and `card move` SHALL send as `actor` the value of `--actor`, else of the setting `KABAN_ACTOR`. When neither is set, or the value is empty, they SHALL exit 2 without a request. Commands that only read SHALL NOT need an actor.
+`board create`, `card add`, `card edit`, `card move` and `workflow replace` SHALL send as `actor` the value of `--actor`, else of the setting `KABAN_ACTOR`. When neither is set, or the value is empty, they SHALL exit 2 without a request. Commands that only read SHALL NOT need an actor.
 
 #### Scenario: Actor reaches the event
 - **GIVEN** a board `alpha` exists and a subscriber is connected to `GET /api/v1/events/stream` through the API
@@ -175,6 +190,21 @@ When no complete HTTP answer arrives, the client SHALL exit 3 with a message on 
 - **GIVEN** a card `<id>` on board `alpha`
 - **WHEN** the checker runs `kaban card show <id> --board alpha` with `KABAN_ACTOR` unset
 - **THEN** the exit code is 0
+
+#### Scenario: A replacement needs an actor
+- **GIVEN** a stand-in on port `Q` records every request it receives
+- **WHEN** the checker runs `kaban workflow replace --example factory --board alpha --url http://127.0.0.1:Q` with `KABAN_ACTOR` unset, and again with `KABAN_ACTOR` set to the empty string
+- **THEN** each run exits 2, standard output is empty, and the stand-in has received no request
+
+#### Scenario: Showing a workflow needs no actor
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban workflow show --board alpha` with `KABAN_ACTOR` unset
+- **THEN** the exit code is 0
+
+#### Scenario: The actor of a replacement
+- **GIVEN** a stand-in on port `Q` records every request it receives and answers `PUT /api/v1/boards/alpha/workflow` with 200 and the body of `GET /api/v1/boards/alpha/workflow` of a board with the default workflow
+- **WHEN** the checker runs `kaban workflow replace --example factory --board alpha --actor owner --url http://127.0.0.1:Q` with `KABAN_ACTOR=agent:test`
+- **THEN** the exit code is 0 and the stand-in received one `PUT` whose JSON body's `actor` is `"owner"`
 
 ### Requirement: Lane names
 Wherever the client takes a lane, it SHALL lowercase the value and replace each `_` and space with `-` before sending it. A value that is still not a lane is left for the server to refuse.
@@ -265,7 +295,7 @@ Without `--json`, a successful command SHALL write readable text to standard out
 - **THEN** the exit code is 0, standard output is not empty and standard error is empty
 
 ### Requirement: Errors carry the server's message
-When the server refuses a request, the client SHALL write nothing to standard output and SHALL write the server's `error` text to standard error: as one line of text, changed only as "Control characters in text output" says, or with `--json` unchanged, as one JSON object `{"error": <text>, "status": <status>}`, plus `card` where "A conflict carries the current card" says. Every other error SHALL use the same JSON form with `--json`, with `status` as "Status in a JSON error" says.
+When the server refuses a request, the client SHALL write nothing to standard output and SHALL write the server's `error` text to standard error: as one line of text, changed only as "Control characters in text output" says, or with `--json` unchanged, as one JSON object `{"error": <text>, "status": <status>}`, plus `card` and `lanes` where the two "A conflict ..." requirements say. Every other error SHALL use the same JSON form with `--json`, with `status` as "Status in a JSON error" says.
 
 #### Scenario: Server's text on a refusal
 - **GIVEN** a board `alpha` exists, and `E` is the `error` text of the API's 404 answer to `POST /api/v1/boards/alpha/cards/task-999999/move` with `{"lane": "propose", "actor": "agent:test"}`
@@ -398,3 +428,148 @@ For a refusal with status 409 whose body holds `card` as a JSON object, from any
 - **GIVEN** a stand-in on port `Q` answers every request with 400 and `{"error": "bad edit", "card": {"id": "task-0001", "board": "alpha", "title": "A", "lane": "inbox", "revision": 1, "body": ""}}`
 - **WHEN** the checker runs `kaban card edit task-0001 --title X --revision 1 --board alpha --url http://127.0.0.1:Q --json`
 - **THEN** the exit code is 1, standard output is empty, and standard error is one JSON object with exactly the keys `error` and `status`, `status` being 400
+
+### Requirement: Access token setting
+Write commands SHALL take an access token from the setting `KABAN_TOKEN`, or else from the file named by `KABAN_TOKEN_FILE`, whose whole content is the token with at most one line break at its end. An empty setting SHALL count as unset. There SHALL be no command-line option for the token. `kaban --help` SHALL name both settings.
+
+#### Scenario: Token from the setting
+- **GIVEN** the server runs with identity on (the `actor-identity` spec), `<O>` is the owner's token, and board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" --board alpha` with `KABAN_TOKEN=<O>` and `KABAN_ACTOR` unset
+- **THEN** the exit code is 0 and `GET /api/v1/boards/alpha/cards` through the API lists one card titled `A`
+
+#### Scenario: Token from a file
+- **GIVEN** the server runs with identity on, board `alpha` exists, and a file `K` holds `<O>` followed by one line feed
+- **WHEN** the checker runs `kaban card add "A" --board alpha` with `KABAN_TOKEN_FILE` naming `K` and `KABAN_ACTOR` unset
+- **THEN** the exit code is 0 and the API lists one card titled `A` on `alpha`
+
+#### Scenario: No option for the token
+- **GIVEN** a stand-in on port `Q` records every request it receives
+- **WHEN** the checker runs `kaban card add "A" --board alpha --token kaban_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --url http://127.0.0.1:Q`
+- **THEN** the exit code is 2 and the stand-in has received no request
+
+#### Scenario: Help names the settings
+- **WHEN** the checker runs `kaban --help`
+- **THEN** the exit code is 0 and standard output contains `KABAN_TOKEN` and `KABAN_TOKEN_FILE`
+
+### Requirement: Unusable token setting
+A write command SHALL exit 2 without a request when both token settings are set, when the file named by `KABAN_TOKEN_FILE` cannot be read, or when the token does not have the form of the `access-tokens` spec. Read commands SHALL NOT look at either setting.
+
+#### Scenario: Both settings
+- **GIVEN** a stand-in on port `Q` records every request it receives, and a file `K` holds a token of the right form
+- **WHEN** the checker runs `kaban card move task-0001 propose --board alpha --url http://127.0.0.1:Q` with `KABAN_TOKEN` set to a token of the right form and `KABAN_TOKEN_FILE` naming `K`
+- **THEN** the exit code is 2 and the stand-in has received no request
+
+#### Scenario: Token file missing
+- **GIVEN** a stand-in on port `Q` records every request it receives
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://127.0.0.1:Q` with `KABAN_TOKEN_FILE` naming a path where nothing exists
+- **THEN** the exit code is 2, standard error contains that path, and the stand-in has received no request
+
+#### Scenario: Not a token
+- **GIVEN** a stand-in on port `Q` records every request it receives
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://127.0.0.1:Q` with `KABAN_TOKEN=kaban_secret-typo`
+- **THEN** the exit code is 2, standard error does not contain `secret-typo`, and the stand-in has received no request
+
+#### Scenario: Reads ignore the settings
+- **WHEN** the checker runs `kaban board list` with `KABAN_TOKEN=nonsense`
+- **THEN** the exit code is 0
+
+### Requirement: Token sent on writes only
+With a token set, the client SHALL send the header `Authorization: Bearer <token>` on every POST, PATCH and PUT it makes, and SHALL send no `Authorization` header on any GET, including the event stream and the read `card edit --latest` makes first.
+
+#### Scenario: Header on a move, none on a read
+- **GIVEN** a stand-in on port `Q` records every request and answers `GET /api/v1/boards/alpha/cards/task-0001` with a card at revision 3 and `PATCH` with that card at revision 4, and `KABAN_TOKEN` holds a token `<T>` of the right form
+- **WHEN** the checker runs `kaban card edit task-0001 --title X --latest --board alpha --url http://127.0.0.1:Q`
+- **THEN** the stand-in received a `GET` with no `Authorization` header and then a `PATCH` whose `Authorization` header is exactly `Bearer <T>`
+
+### Requirement: No token in clear text to another host
+With a token set, a write command SHALL exit 2 without a request when the server address starts with `http://` and its host is neither `127.0.0.1` nor `localhost`; `[::1]` is refused like any other host. An address that starts with `https://` is not limited by this rule.
+
+#### Scenario: Plain HTTP to a named host
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://kaban.example:4100` with `KABAN_TOKEN` holding a token of the right form
+- **THEN** the exit code is 2 within 5 seconds, standard output is empty and standard error is not empty
+
+#### Scenario: Plain HTTP to the IPv6 loopback address
+- **GIVEN** a listener of the checker's on `[::1]:Q` records every connection it accepts
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://[::1]:Q` with `KABAN_TOKEN` holding a token of the right form
+- **THEN** the exit code is 2, standard output is empty, standard error is not empty, and the listener has accepted no connection
+
+#### Scenario: Plain HTTP to 127.0.0.1 is allowed
+- **GIVEN** a stand-in on `127.0.0.1:Q` records every request it receives and answers 201 with a card object
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://127.0.0.1:Q` with `KABAN_TOKEN` holding a token of the right form
+- **THEN** the stand-in received one `POST` carrying the `Authorization` header
+
+### Requirement: A token to localhost goes to 127.0.0.1
+With a token set, when the server address is `http://localhost` with or without a port, a write command SHALL connect to `127.0.0.1` at that port and to no other address, whatever `localhost` resolves to on the machine. In particular it SHALL NOT connect to `[::1]`.
+
+#### Scenario: localhost reaches 127.0.0.1 and not the IPv6 loopback address
+- **GIVEN** a stand-in on `127.0.0.1:Q` records every request it receives and answers 201 with a card object, and a second listener of the checker's on `[::1]:Q` records every connection it accepts and every byte it receives
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://localhost:Q` with `KABAN_TOKEN` holding a token of the right form
+- **THEN** the stand-in on `127.0.0.1:Q` received one `POST` carrying the `Authorization` header
+- **AND** the listener on `[::1]:Q` has accepted no connection and received no byte
+
+### Requirement: The token is never printed
+The client SHALL NOT write the token, in whole or in part, to standard output or standard error, in any mode and on any outcome.
+
+#### Scenario: Refused token as text and as JSON
+- **GIVEN** the server runs with identity on and `<X>` is a token of the right form that the server does not know
+- **WHEN** the checker runs `kaban card add "A" --board alpha` with `KABAN_TOKEN=<X>`, and again with `--json`
+- **THEN** neither run's standard output or standard error contains `<X>` or its 64 hexadecimal characters
+
+### Requirement: Refused access token
+When the server answers a write with 401, the client SHALL exit 1. Without `--json`, standard error SHALL be the one line of "Errors carry the server's message", holding the server's `error` text, then, when no token was sent, a hint naming `KABAN_TOKEN` and `KABAN_TOKEN_FILE`, or, when one was sent, the name of the setting it came from and the words `was refused`. With `--json`, the error object is as for any refusal, `status` being 401.
+
+#### Scenario: No token for a server that needs one
+- **GIVEN** the server runs with identity on and board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" --board alpha` with no token setting
+- **THEN** the exit code is 1, standard output is empty, and standard error is one line containing the `error` text of the server's 401 answer, `KABAN_TOKEN` and `KABAN_TOKEN_FILE`
+
+#### Scenario: Token refused
+- **GIVEN** the server runs with identity on and `<X>` is a token of the right form that the server does not know
+- **WHEN** the checker runs `kaban card add "A" --board alpha` with `KABAN_TOKEN=<X>`
+- **THEN** the exit code is 1 and standard error is one line containing `KABAN_TOKEN` and `was refused`
+
+#### Scenario: Refused token as JSON
+- **GIVEN** the server runs with identity on and board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" --board alpha --json` with no token setting
+- **THEN** the exit code is 1, standard output is empty, and standard error is one JSON object with exactly the keys `error` and `status`, `status` being 401
+
+### Requirement: A token stands in for the actor
+When an access token is set ("Access token setting"), a write command SHALL NOT exit 2 for want of an actor, although "Actor" says so: it SHALL send `--actor` or `KABAN_ACTOR` as `actor` when one is given, and otherwise send no `actor`, and the server takes the token's actor.
+
+#### Scenario: A token stands in for the actor
+- **GIVEN** a stand-in on port `Q` records every request it receives and answers 200 with a card object, and `KABAN_TOKEN` holds a token of the right form
+- **WHEN** the checker runs `kaban card move task-0001 propose --board alpha --url http://127.0.0.1:Q` with `KABAN_ACTOR` unset
+- **THEN** the stand-in received one `POST` whose JSON body is exactly `{"lane": "propose"}`
+
+#### Scenario: A token with an actor sends both
+- **GIVEN** the server runs with identity on, `<D>` is the dispatcher's token, and board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" --board alpha --actor owner` with `KABAN_TOKEN=<D>`
+- **THEN** the exit code is 1, standard error contains `dispatcher`, and the API lists no card on `alpha`
+
+### Requirement: A conflict names the lanes that hold cards
+For a refusal with status 409 whose body holds `lanes` as a list of strings, from any command, the client SHALL with `--json` add the key `lanes` to the JSON error object, equal to that list, and without `--json` write one line holding the server's `error` text and each of those lanes. Every other error object SHALL hold no `lanes` key. Such a refusal SHALL exit 5.
+
+#### Scenario: Lanes in use as JSON
+- **GIVEN** a stand-in on port `Q` answers `PUT /api/v1/boards/alpha/workflow` with 409 and `{"error": "lanes still hold cards", "lanes": ["implement", "verify"]}`
+- **WHEN** the checker runs `kaban workflow replace --example document-review --board alpha --actor owner --url http://127.0.0.1:Q --json`
+- **THEN** the exit code is 5, standard output is empty, and standard error is one JSON object with exactly the keys `error`, `status` and `lanes`: `error` `"lanes still hold cards"`, `status` 409 and `lanes` `["implement", "verify"]`
+
+#### Scenario: Lanes in use as text
+- **GIVEN** the stand-in of "Lanes in use as JSON"
+- **WHEN** the checker runs `kaban workflow replace --example document-review --board alpha --actor owner --url http://127.0.0.1:Q`
+- **THEN** the exit code is 5, standard output is empty, and standard error is one line containing `lanes still hold cards`, `implement` and `verify`
+
+#### Scenario: Lanes in use on a real server
+- **GIVEN** board `alpha` has the default workflow, one card in `implement` and one in `verify`
+- **WHEN** the checker runs `kaban workflow replace --example document-review --board alpha --actor owner --json`
+- **THEN** the exit code is 5, standard error is one JSON object whose `lanes` is `["implement", "verify"]`, and `GET /api/v1/boards/alpha/workflow` through the API still returns the default workflow
+
+#### Scenario: A conflict without lanes
+- **GIVEN** a stand-in on port `Q` answers `PUT /api/v1/boards/alpha/workflow` with 409 and `{"error": "the workflow file was changed by hand"}`; in a second run with 409 and `{"error": "x", "lanes": "implement"}`
+- **WHEN** the checker runs `kaban workflow replace --example factory --board alpha --actor owner --url http://127.0.0.1:Q --json` against each
+- **THEN** each run exits 5 and standard error is one JSON object with exactly the keys `error` and `status`, `status` being 409
+
+#### Scenario: No lanes outside a 409
+- **GIVEN** a stand-in on port `Q` answers every request with 400 and `{"error": "bad workflow", "lanes": ["inbox"]}`
+- **WHEN** the checker runs `kaban workflow replace --example factory --board alpha --actor owner --url http://127.0.0.1:Q --json`
+- **THEN** the exit code is 1 and standard error is one JSON object with exactly the keys `error` and `status`, `status` being 400

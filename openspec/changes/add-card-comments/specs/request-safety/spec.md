@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Comment refusals in the order of checks
-In "Order of checks", an invalid comment body, including an answer that names no question of the card, SHALL count as body validation (400), and an answer to a question that has an answer, an add past a card's comment limits, and a comments file changed by hand SHALL count as conflicts (409).
+In "Order of checks", an invalid comment body, including an answer that names no question of the card, SHALL count as body validation (400), and an answer to a question that has an answer, an add past a card's comment limits, and a card file or comments file changed by hand SHALL count as conflicts (409). Which of these 409s is answered when more than one applies is not part of the contract.
 
 #### Scenario: Invalid body before an answered question
 - **GIVEN** card `<id>` on `alpha` has the question `c1` and its answer `c2`
@@ -11,8 +11,14 @@ In "Order of checks", an invalid comment body, including an answer that names no
 - **THEN** the response status is 400, not 409
 
 #### Scenario: Unknown card before an invalid comment
+- **GIVEN** board `alpha` exists and has no card `task-999999`
 - **WHEN** a client sends `POST /api/v1/boards/alpha/cards/task-999999/comments` with `{"text": null}`
 - **THEN** the response status is 404
+
+#### Scenario: Size before an unknown card on a comment
+- **GIVEN** board `alpha` exists and has no card `task-999999`
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards/task-999999/comments` with a valid JSON body of 1,048,577 bytes
+- **THEN** the response status is 413
 
 #### Scenario: Content type on a comment
 - **GIVEN** a card `<id>` on `alpha`
@@ -53,6 +59,11 @@ A request SHALL be refused with 400 if its body is not valid UTF-8, or if any st
 #### Scenario: Bell character in a comment
 - **GIVEN** a card `<id>` on `alpha` with no comments
 - **WHEN** a client adds a comment with `{"actor": "owner", "text": "Ring\u0007"}`
+- **THEN** the response status is 400, the card has no comments, and no event is emitted
+
+#### Scenario: Lone surrogate in a comment
+- **GIVEN** a card `<id>` on `alpha` with no comments
+- **WHEN** a client adds a comment with `{"actor": "owner", "text": "broken \ud800 text"}`
 - **THEN** the response status is 400, the card has no comments, and no event is emitted
 
 ### Requirement: Single-line strings

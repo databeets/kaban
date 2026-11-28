@@ -51,6 +51,7 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 - [ ] 6.4 Disable the three send controls while the live connection is down, keep the typed text, and make typed comment or answer text ask before closing without enabling `Save`; verify component tests for "Comments wait for the connection" and "Closing with typed comment text asks first", and that the standing panel tests still pass
 - [ ] 6.5 Check the section by keyboard alone and in a 600-pixel-wide window; verify a component test for "Keyboard-only answer" and that the standing "Panel in a narrow window" test still passes with three comments shown
 - [ ] 6.6 Run the web gate (`npm run check`); verify every command exits 0, including `npm run check:dist` within the build
+- [ ] 6.7 Add the focus rules of the answer field (into the field on opening, back to `Answer <id>` on `Cancel`, to `New comment` after a saved answer and after the gate confirmation it started) and the `already answered` notice that keeps the field, its text and its send controls when the question is answered elsewhere (design decision 8); verify component tests for every scenario of "Focus in the answer field" and "Question answered elsewhere while typing", then run the web gate again
 
 ## Workflow follow-up
 

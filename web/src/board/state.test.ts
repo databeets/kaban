@@ -1,14 +1,15 @@
 import { describe, expect, test } from "vitest";
 import { makeCard, makeEvent } from "../test/factory";
 import { deriveBoard } from "./derive";
-import type { LaneSlug } from "../lanes";
+import { defaultWorkflow } from "../workflow/fixtures";
+import type { LaneSlug } from "../workflow/types";
 import type { Action, BoardState } from "./state";
 import { MARKER_MS, initialState, reducer } from "./state";
 
 const said = (state: BoardState) => state.announcements.map((m) => m.text).join(" | ");
 const NOW = Date.parse("2026-02-01T00:00:00Z");
 
-function run(actions: Action[], from: BoardState = initialState()): BoardState {
+function run(actions: Action[], from: BoardState = initialState(defaultWorkflow)): BoardState {
   return actions.reduce(reducer, from);
 }
 
@@ -34,8 +35,8 @@ describe("moves", () => {
       { type: "moveStarted", id: "task-0001", lane: "propose" },
     ]);
     const view = deriveBoard(state, NOW);
-    expect(view.lanes.propose.map((card) => card.id)).toEqual(["task-0001"]);
-    expect(view.lanes.inbox).toEqual([]);
+    expect(view.lanes["propose"]?.map((card) => card.id)).toEqual(["task-0001"]);
+    expect(view.lanes["inbox"]).toEqual([]);
   });
 
   test("a failed move puts the card back", () => {
@@ -45,7 +46,7 @@ describe("moves", () => {
       { type: "moveFailed", id: "task-0001" },
     ]);
     const view = deriveBoard(state, NOW);
-    expect(view.lanes.inbox.map((card) => card.id)).toEqual(["task-0001"]);
+    expect(view.lanes["inbox"]?.map((card) => card.id)).toEqual(["task-0001"]);
     expect(state.pending).toEqual({});
   });
 

@@ -1,0 +1,167 @@
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, test } from "vitest";
+import {
+  DEFAULT_JSON,
+  DOCUMENT_REVIEW_JSON,
+  FACTORY_JSON,
+  defaultWorkflow,
+  documentReview,
+  factory,
+} from "./fixtures";
+import type { Workflow } from "./types";
+
+/** The text of a shipped example, from the repository root. */
+const example = (name: string): string =>
+  readFileSync(resolve(process.cwd(), "..", "examples", "workflows", `${name}.yaml`), "utf8");
+
+/** Reads the small subset of YAML the shipped examples use: block lanes, flow-style transitions. */
+function readExample(text: string): Workflow {
+  const list = (value: string): string[] =>
+    value
+      .replace(/^\[|\]$/g, "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item !== "");
+  const unquote = (value: string): string => value.replace(/^"|"$/g, "");
+  const workflow: Workflow = {
+    start: "",
+    lanes: [],
+    transitions: [],
+    actors: { owner: [], dispatcher: [] },
+  };
+  let section = "";
+  let lane: Record<string, string> | null = null;
+  const lanes: Record<string, string>[] = [];
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    const top = /^([a-z]+):\s*(.*)$/.exec(line);
+    if (top?.[1] !== undefined) {
+      section = top[1];
+      if (section === "start") workflow.start = (top[2] ?? "").trim();
+      continue;
+    }
+    if (section === "lanes") {
+      const item = /^\s+(- )?([a-z]+):\s*(.+)$/.exec(line);
+      if (item?.[2] === undefined || item[3] === undefined) continue;
+      if (item[1] !== undefined) {
+        lane = {};
+        lanes.push(lane);
+      }
+      if (lane !== null) lane[item[2]] = item[3].trim();
+    } else if (section === "transitions") {
+      const match = /\{from: (.+), to: (.+), by: (\[.*\])\}/.exec(line);
+      if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) continue;
+      workflow.transitions.push({
+        from: unquote(match[1]),
+        to: unquote(match[2]),
+        by: list(match[3]),
+      });
+    } else if (section === "actors") {
+      const match = /^\s+(owner|dispatcher): (\[.*\])$/.exec(line);
+      if (match?.[1] === "owner" && match[2] !== undefined) workflow.actors.owner = list(match[2]);
+      if (match?.[1] === "dispatcher" && match[2] !== undefined) {
+        workflow.actors.dispatcher = list(match[2]);
+      }
+    }
+  }
+  workflow.lanes = lanes.map((entry) => ({
+    slug: entry["slug"] ?? "",
+    name: entry["name"] ?? "",
+    kind: entry["kind"] as Workflow["lanes"][number]["kind"],
+    display: entry["display"] === "rail" ? "rail" : "column",
+  }));
+  return workflow;
+}
+
+describe("the fixtures", () => {
+  test("document-review equals the shipped example", () => {
+    expect(documentReview).toEqual(readExample(example("document-review")));
+  });
+
+  test("factory equals the shipped example", () => {
+    expect(factory).toEqual(readExample(example("factory")));
+  });
+
+  test("the default workflow is the body the board-workflows spec writes out", () => {
+    expect(DEFAULT_JSON).toEqual({
+      start: "inbox",
+      lanes: [
+        {
+          slug: "inbox",
+          name: "Inbox",
+          kind: "queue",
+          display: "column",
+          skill: null,
+          runner: null,
+        },
+        {
+          slug: "propose",
+          name: "Propose",
+          kind: "agent",
+          display: "column",
+          skill: null,
+          runner: null,
+        },
+        {
+          slug: "approve",
+          name: "Approve",
+          kind: "gate",
+          display: "column",
+          skill: null,
+          runner: null,
+        },
+        {
+          slug: "implement",
+          name: "Implement",
+          kind: "agent",
+          display: "column",
+          skill: null,
+          runner: null,
+        },
+        {
+          slug: "verify",
+          name: "Verify",
+          kind: "gate",
+          display: "column",
+          skill: null,
+          runner: null,
+        },
+        {
+          slug: "needs-input",
+          name: "Needs input",
+          kind: "gate",
+          display: "column",
+          skill: null,
+          runner: null,
+        },
+        {
+          slug: "archive",
+          name: "Archive",
+          kind: "done",
+          display: "rail",
+          skill: null,
+          runner: null,
+        },
+      ],
+      transitions: [{ from: "*", to: "*", by: ["owner", "dispatcher", "agent"] }],
+      actors: { owner: ["owner"], dispatcher: ["dispatcher"] },
+    });
+    expect(defaultWorkflow.lanes.map((lane) => lane.slug)).toEqual([
+      "inbox",
+      "propose",
+      "approve",
+      "implement",
+      "verify",
+      "needs-input",
+      "archive",
+    ]);
+  });
+
+  test("the raw examples keep their lane order and start", () => {
+    expect(DOCUMENT_REVIEW_JSON["start"]).toBe("drafted");
+    expect(FACTORY_JSON["start"]).toBe("inbox");
+    expect(factory.lanes[0]?.slug).toBe("backlog");
+  });
+});

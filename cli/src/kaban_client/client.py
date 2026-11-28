@@ -24,6 +24,7 @@ from kaban_client.shapes import (
     check_card,
     check_card_with_body,
     check_cards,
+    check_workflow,
     parse_json,
 )
 from kaban_client.stream import EVENT_TYPES, EventStream
@@ -35,6 +36,8 @@ REQUEST_TIMEOUT = 10.0
 # byte, so this allows several missed pings. The period is not part of the API
 # spec, so this is the client's own choice.
 STREAM_TIMEOUT = 45.0
+# The methods that change something; only they carry the access token.
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
 
 
 def _user_agent() -> str:
@@ -50,24 +53,54 @@ def _segment(value: str) -> str:
 
 
 class Client:
+    """The API's calls. With `token`, every POST, PATCH and PUT carries
+    `Authorization: Bearer <token>`; reads and the event stream never do."""
+
     def __init__(
         self,
         base_url: str,
         timeout: float = REQUEST_TIMEOUT,
         stream_timeout: float = STREAM_TIMEOUT,
+        token: str | None = None,
     ) -> None:
         self.address = base_url.rstrip("/")
         self._timeout = timeout
         self._stream_timeout = stream_timeout
+        self._token = token
+
+    def __repr__(self) -> str:
+        return f"Client({self.address!r})"  # never the token
 
     # Boards and cards
 
     def list_boards(self) -> JsonObject:
         return self._call("GET", "/boards", None, check_boards)
 
-    def create_board(self, key: str, name: str, actor: str) -> JsonObject:
-        body = {"key": key, "name": name, "actor": actor}
+    def create_board(
+        self,
+        key: str,
+        name: str,
+        actor: str | None,
+        workflow: JsonObject | None = None,
+    ) -> JsonObject:
+        """`actor` None leaves it out, for a server that takes the token's.
+        `workflow` is sent as it is, and left out when `None`."""
+        body: JsonObject = {"key": key, "name": name, **_actor(actor)}
+        if workflow is not None:
+            body["workflow"] = workflow
         return self._call("POST", "/boards", body, check_board)
+
+    def get_workflow(self, board: str) -> JsonObject:
+        """The board's workflow, every key as the server answers it."""
+        return self._call("GET", self._workflow_path(board), None, check_workflow)
+
+    def replace_workflow(
+        self, board: str, workflow: JsonObject, actor: str | None
+    ) -> JsonObject:
+        """Replace the board's workflow with a definition, sent as it is: the
+        server judges it."""
+        body: JsonObject = {**_actor(actor), "workflow": workflow}
+        return self._call("PUT", self._workflow_path(board), body, check_workflow)
 
     def list_cards(self, board: str, lane: str | None = None) -> JsonObject:
         return self._call("GET", self._cards_path(board, lane), None, check_cards)
@@ -88,7 +121,7 @@ class Client:
         card_id: str,
         revision: int,
         changes: JsonObject,
-        actor: str,
+        actor: str | None,
     ) -> JsonObject:
         """Change some fields of a card that is still at `revision`.
 
@@ -96,7 +129,7 @@ class Client:
         field (sent as JSON `null`). The server refuses the edit with a 409 if
         the card has moved on from `revision`.
         """
-        body: JsonObject = {"revision": revision, "actor": actor, **changes}
+        body: JsonObject = {"revision": revision, **_actor(actor), **changes}
         return self._call("PATCH", self._card_path(board, card_id), body, check_card)
 
     def move_card(
@@ -104,13 +137,13 @@ class Client:
         board: str,
         card_id: str,
         lane: str,
-        actor: str,
+        actor: str | None,
         revision: int | None = None,
     ) -> JsonObject:
         """Move a card. `revision` is sent only when given, so a move without
         it is exactly the move of before."""
         path = f"{self._card_path(board, card_id)}/move"
-        body: JsonObject = {"lane": lane, "actor": actor}
+        body: JsonObject = {"lane": lane, **_actor(actor)}
         if revision is not None:
             body["revision"] = revision
         return self._call("POST", path, body, check_card)
@@ -166,6 +199,9 @@ class Client:
             path += "?" + urlencode({"lane": lane})
         return path
 
+    def _workflow_path(self, board: str) -> str:
+        return f"/boards/{_segment(board)}/workflow"
+
     def _card_path(self, board: str, card_id: str) -> str:
         return f"{self._cards_path(board)}/{_segment(card_id)}"
 
@@ -173,7 +209,16 @@ class Client:
         parts = urlsplit(self.address)
         if parts.scheme == "https":
             return HTTPSConnection(parts.hostname or "", parts.port, timeout=timeout)
-        return HTTPConnection(parts.hostname or "", parts.port, timeout=timeout)
+        return HTTPConnection(self._connect_host(), parts.port, timeout=timeout)
+
+    def _connect_host(self) -> str:
+        """Where a plain-http request goes. With a token, `localhost` means
+        127.0.0.1 and nothing else: the name may resolve to `::1` first, where
+        the server does not listen and any local program could."""
+        host = urlsplit(self.address).hostname or ""
+        if self._token is not None and host == "localhost":
+            return "127.0.0.1"
+        return host
 
     def _raise_if_expired(self, exchange: _Exchange) -> None:
         """Headers or body cut off by the clock can look like a complete, odd
@@ -215,6 +260,11 @@ class Client:
                 "User-Agent": _user_agent(),
                 "Connection": "close",
             }
+            if self._token is not None and method in WRITE_METHODS:
+                headers["Authorization"] = f"Bearer {self._token}"
+            if connection.host != urlsplit(self.address).hostname:
+                # Connected to 127.0.0.1 for `localhost`: the Host stays as written.
+                headers["Host"] = urlsplit(self.address).netloc
             payload = None
             if body is not None:
                 payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -264,6 +314,11 @@ class Client:
             raise
 
 
+def _actor(actor: str | None) -> JsonObject:
+    """The `actor` key of a write body, or nothing when no actor is given."""
+    return {} if actor is None else {"actor": actor}
+
+
 @dataclass
 class _Exchange:
     """An open request: its connection, response headers, socket and clock."""
@@ -298,9 +353,17 @@ def _answer_error(address: str, status: int, raw: bytes) -> ClientError:
         # can decide without another request. Anything else under `card` is
         # ignored: the refusal is judged by its `error` text alone.
         card = parsed.get("card")
-        if status == 409 and isinstance(card, dict):
-            return ApiRefused(status, parsed["error"], card)
-        return ApiRefused(status, parsed["error"])
+        card = card if status == 409 and isinstance(card, dict) else None
+        # Likewise the lanes that hold cards, when a workflow replacement
+        # would drop them.
+        lanes = parsed.get("lanes")
+        if not (
+            status == 409
+            and isinstance(lanes, list)
+            and all(isinstance(lane, str) for lane in lanes)
+        ):
+            lanes = None
+        return ApiRefused(status, parsed["error"], card, lanes)
     return UnexpectedAnswer(
         f"{address} answered {status}, which is not a Kaban API answer", status
     )

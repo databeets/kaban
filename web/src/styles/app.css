@@ -627,13 +627,13 @@ ul.cards:empty {
   padding: 8px 10px;
 }
 
-/* The Archive rail */
-.lane.collapsed {
+/* A rail: any lane whose display is `rail`, closed */
+.lane.rail-lane.collapsed {
   width: 40px;
   background: transparent;
   border: 1px dashed var(--line);
 }
-.lane.collapsed:hover {
+.lane.rail-lane.collapsed:hover {
   background: var(--lane);
 }
 .rail {
@@ -658,11 +658,11 @@ ul.cards:empty {
   font: 600 12px var(--mono);
   color: var(--ink3);
 }
-.lane.collapsed.is-target {
+.lane.rail-lane.collapsed.is-target {
   border: 1px solid var(--focus);
   background: var(--focus-soft);
 }
-.lane.archive .card {
+.lane.tone-done .card {
   opacity: 0.9;
 }
 .collapse-btn {
@@ -1060,7 +1060,7 @@ ul.cards:empty {
   border-color: var(--focus);
 }
 
-/* ---------- Blocked section (Implement only) ---------- */
+/* ---------- Blocked section (agent lanes) ---------- */
 .lane-h .bpill {
   display: inline-flex;
   align-items: center;
@@ -1439,6 +1439,76 @@ dialog.confirm {
 }
 .cf-acts .kbd {
   margin-left: 2px;
+}
+
+/* ---------- Access token ---------- */
+.token-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+}
+dialog.token-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  z-index: 96;
+  width: min(420px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: var(--lift);
+}
+.token-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.token-text {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink2);
+}
+.token-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ask);
+}
+.token-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+.token-label {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.token-dialog input {
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--ink);
+  padding: 0 7px;
+  font: 13px var(--mono);
+}
+.token-dialog input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.token-dialog a {
+  color: var(--focus);
+  overflow-wrap: anywhere;
+}
+.token-acts {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 /* ---------- Notices ---------- */
