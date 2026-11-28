@@ -35,3 +35,17 @@ def test_port_limits() -> None:
 def test_unknown_storage() -> None:
     with pytest.raises(ConfigError):
         load_settings({"KABAN_STORAGE": "sqlite"})
+
+
+def test_web_dir_unset_is_none() -> None:
+    assert load_settings({}).web_dir is None
+
+
+def test_web_dir_empty_is_an_error() -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"KABAN_WEB_DIR": ""})
+
+
+def test_web_dir_absolute_and_relative() -> None:
+    assert load_settings({"KABAN_WEB_DIR": "/x/web"}).web_dir == Path("/x/web")
+    assert load_settings({"KABAN_WEB_DIR": "web/dist"}).web_dir == Path("web/dist")

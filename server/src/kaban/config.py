@@ -20,10 +20,11 @@ class Settings:
     data_dir: Path
     storage: str
     port: int
+    web_dir: Path | None = None
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
-    """Read `KABAN_DATA_DIR`, `KABAN_STORAGE` and `KABAN_PORT`."""
+    """Read `KABAN_DATA_DIR`, `KABAN_STORAGE`, `KABAN_PORT` and `KABAN_WEB_DIR`."""
     data_dir = env.get("KABAN_DATA_DIR", DEFAULT_DATA_DIR)
     if not data_dir:
         raise ConfigError("KABAN_DATA_DIR is set but empty")
@@ -35,7 +36,14 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     port_text = env.get("KABAN_PORT")
     port = DEFAULT_PORT if port_text is None else _parse_port(port_text)
 
-    return Settings(data_dir=Path(data_dir), storage=storage, port=port)
+    web_dir_text = env.get("KABAN_WEB_DIR")
+    if web_dir_text is not None and not web_dir_text:
+        raise ConfigError("KABAN_WEB_DIR is set but empty")
+    web_dir = None if web_dir_text is None else Path(web_dir_text)
+
+    return Settings(
+        data_dir=Path(data_dir), storage=storage, port=port, web_dir=web_dir
+    )
 
 
 def _parse_port(text: str) -> int:

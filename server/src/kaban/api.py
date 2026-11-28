@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -32,6 +33,7 @@ from kaban.safety import (
     UNSUPPORTED_BODY_STATUS,
     RequestGuard,
 )
+from kaban.web import WebApp
 
 KEEPALIVE_SECONDS = 15.0
 DISCONNECT_WAIT_SECONDS = 1.0
@@ -126,6 +128,7 @@ def create_app(
     service: BoardService,
     hub: EventHub,
     keepalive_seconds: float = KEEPALIVE_SECONDS,
+    web_dir: Path | None = None,
 ) -> FastAPI:
     app = KabanApp(
         title="Kaban",
@@ -202,6 +205,10 @@ def create_app(
         return EventStream(hub, hub.subscribe(board), keepalive_seconds)
 
     app.include_router(api)
+    if web_dir is not None:
+        # The router calls `default` only when no route matched at all, so every
+        # API route and its 404/405 answers stay as they are.
+        app.router.default = WebApp(web_dir, app.router.default)
     return app
 
 
