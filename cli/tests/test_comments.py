@@ -532,3 +532,30 @@ def test_header_fields_are_tab_separated(
         ["c2", "2026-01-02T03:04:02Z", "owner", "answer", "answers c1"],
         ["c3", "2026-01-02T03:04:03Z", "agent:writer", "question", "open"],
     ]
+
+
+# Merge of main (the stream ping): `watch` prints comment events and nothing for a ping.
+
+
+def test_watch_prints_comments_and_no_ping(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    ping = message("stream.ping", {"kind": "stream.ping", "at": "2026-01-02T03:04:05Z"})
+    server = stream_of(
+        stand_in,
+        ping,
+        message("card.commented", QUESTION_EVENT),
+        ping,
+        message("card.commented", ANSWER_EVENT),
+        ping,
+    )
+    text = run(capsys, "watch", "--all-boards", url=server.url).out.splitlines()
+    assert [line.split("\t")[3:6] for line in text] == [
+        ["commented", "c1", "question"],
+        ["commented", "c2", "answer"],
+    ]
+    server = stream_of(stand_in, ping, message("card.commented", ANSWER_EVENT), ping)
+    lines = run(
+        capsys, "watch", "--all-boards", "--json", url=server.url
+    ).out.splitlines()
+    assert [json.loads(line) for line in lines] == [ANSWER_EVENT]

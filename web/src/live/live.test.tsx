@@ -294,3 +294,71 @@ describe("catching up after a reconnect", () => {
     expect(server.callsOf("listCards").length).toBeGreaterThan(listsBefore);
   });
 });
+
+describe("a stream that goes silent without closing", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The page's stream sends a ping every 5 seconds for `seconds`, then nothing more. */
+  async function quietAfterPings(seconds: number) {
+    const ctx = await open();
+    for (let elapsed = 0; elapsed < seconds; elapsed += 5) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      act(() => {
+        ctx.page.source().ping();
+      });
+    }
+    return ctx;
+  }
+
+  test("pings keep the page live, with no banner and no second stream", async () => {
+    const { page } = await quietAfterPings(60);
+    expect(indicator()).toBe("Live");
+    expect(banner()).toBeNull();
+    expect(page.sources).toHaveLength(1);
+  });
+
+  test("shows Reconnecting and the banner, disables writes, then reconnects and re-reads", async () => {
+    const { server, page } = await quietAfterPings(10);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_000);
+    });
+    expect(indicator()).toBe("Live");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(indicator()).toBe("Reconnecting");
+    expect(banner()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry now" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toMatch(/connection/);
+    expect(page.sources[0]?.closed).toBe(true);
+    expect(
+      within(card(A)).getByRole<HTMLButtonElement>("button", { name: `Move ${A}` }).disabled,
+    ).toBe(true);
+    act(() => {
+      screen.getByRole("button", { name: /New card/ }).click();
+    });
+    expect(screen.queryByRole("form", { name: "New card" })).toBeNull();
+
+    // By itself, after the first retry delay (1 second), without the user acting.
+    const before = page.sources.length;
+    const listsBefore = server.callsOf("listCards").length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(page.sources).toHaveLength(before + 1);
+    act(() => {
+      page.source().open();
+    });
+    await settle(8);
+    expect(indicator()).toBe("Live");
+    expect(banner()).toBeNull();
+    expect(server.callsOf("listCards").length).toBeGreaterThan(listsBefore);
+  });
+});
