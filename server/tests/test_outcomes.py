@@ -1,0 +1,288 @@
+"""Outcomes in a workflow: parsing, the two forms, the file, the API and examples."""
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from kaban.frontmatter import FileFormatError
+from kaban.markdown_store import MarkdownStore
+from kaban.models import InvalidValue
+from kaban.workflow import (
+    DEFAULT_WORKFLOW,
+    parse_workflow,
+    workflow_data,
+    workflow_json,
+)
+from kaban.workflow_file import workflow_from_bytes, workflow_to_text
+from tests.helpers import OWNER, build_app
+from tests.process_helpers import base_env, start_fails
+from tests.workflow_helpers import (
+    DOCUMENT_REVIEW_FILE,
+    FACTORY_FILE,
+    document_review,
+    factory,
+)
+
+FACTORY_OUTCOMES = {
+    "propose": {
+        "done": "approve",
+        "needs-input": "needs-input",
+        "failed": "needs-input",
+    },
+    "implement": {
+        "done": "verify",
+        "needs-input": "needs-input",
+        "failed": "needs-input",
+    },
+}
+
+
+def factory_with(outcomes: Any) -> dict[str, Any]:
+    data = factory()
+    data["outcomes"] = outcomes
+    return data
+
+
+def refusal(data: Any) -> str:
+    with pytest.raises(InvalidValue) as caught:
+        parse_workflow(data)
+    return str(caught.value)
+
+
+# 3.1 parsing and the two forms
+
+
+def test_outcomes_are_returned_as_given_with_nulls_filled_in() -> None:
+    given = {
+        "propose": {"done": "approve", "needs-input": "needs-input"},
+        "implement": {
+            "done": "verify",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+    }
+    full = workflow_json(parse_workflow(factory_with(given)))
+    assert full["outcomes"] == {
+        "propose": {"done": "approve", "needs-input": "needs-input", "failed": None},
+        "implement": FACTORY_OUTCOMES["implement"],
+    }
+    assert list(full["outcomes"]) == ["propose", "implement"]
+
+
+def test_outcomes_for_a_lane_that_is_not_an_agent_lane() -> None:
+    assert "outcomes.approve" in refusal(
+        factory_with({"approve": {"done": "implement"}})
+    )
+    assert "outcomes.nosuch" in refusal(factory_with({"nosuch": {"done": "approve"}}))
+
+
+def test_target_the_dispatcher_may_not_move_to() -> None:
+    message = refusal(factory_with({"propose": {"done": "implement"}}))
+    assert "outcomes.propose.done" in message
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "path"),
+    [
+        ({"propose": {"finished": "approve"}}, "outcomes.propose.finished"),
+        ({"propose": {"done": "propose"}}, "outcomes.propose.done"),
+        ({"propose": {"failed": "published"}}, "outcomes.propose.failed"),
+        ({"propose": {"done": 3}}, "outcomes.propose.done"),
+        ({"propose": ["approve"]}, "outcomes.propose"),
+        (["propose"], "outcomes"),
+        ({"propose": {"needs_input": "needs-input"}}, "outcomes.propose.needs_input"),
+    ],
+)
+def test_refused_outcomes_name_their_path(outcomes: Any, path: str) -> None:
+    assert path in refusal(factory_with(outcomes))
+
+
+def test_a_target_allowed_only_through_previous_is_refused() -> None:
+    data = factory()
+    # needs-input is an agent lane here, whose only way out is "@previous".
+    data["lanes"][6]["kind"] = "agent"
+    previous = data["transitions"][12]
+    assert (previous["from"], previous["to"]) == ("needs-input", "@previous")
+    previous["by"] = ["owner", "dispatcher"]
+    data["outcomes"] = {"needs-input": {"done": "propose"}}
+    assert "outcomes.needs-input.done" in refusal(data)
+
+
+def test_document_review_outcomes() -> None:
+    data = document_review()
+    data["outcomes"] = {"revising": {"done": "awaiting-decision", "failed": None}}
+    assert workflow_json(parse_workflow(data))["outcomes"] == {
+        "revising": {"done": "awaiting-decision", "needs-input": None, "failed": None}
+    }
+    data["outcomes"] = {"revising": {"done": "decided"}}  # owner only
+    assert "outcomes.revising.done" in refusal(data)
+
+
+def test_no_outcomes_is_an_empty_mapping() -> None:
+    assert workflow_json(DEFAULT_WORKFLOW)["outcomes"] == {}
+    review = workflow_from_bytes(DOCUMENT_REVIEW_FILE.read_bytes())
+    assert workflow_json(review)["outcomes"] == {}
+    empties: list[Any] = [None, {}, {"propose": {}}, {"propose": {"done": None}}]
+    for empty in empties:
+        workflow = parse_workflow(factory_with(empty))
+        assert workflow.outcomes == () and workflow_json(workflow)["outcomes"] == {}
+
+
+def test_request_form_round_trip_with_outcomes() -> None:
+    given = {"implement": {"failed": "needs-input"}, "propose": {"done": "approve"}}
+    workflow = parse_workflow(factory_with(given))
+    assert workflow_data(workflow)["outcomes"] == given
+    assert parse_workflow(workflow_data(workflow)) == workflow
+    assert workflow_from_bytes(workflow_to_text(workflow).encode()) == workflow
+
+
+def test_request_form_without_outcomes_is_as_before() -> None:
+    review = parse_workflow(document_review())
+    assert list(workflow_data(review)) == ["start", "lanes", "transitions", "actors"]
+    assert "outcomes" not in workflow_to_text(review)
+    assert list(workflow_data(DEFAULT_WORKFLOW)) == [
+        "start",
+        "lanes",
+        "transitions",
+        "actors",
+    ]
+
+
+# 3.3 the shipped examples
+
+
+def test_example_files_carry_their_outcomes() -> None:
+    raw = yaml.safe_load(FACTORY_FILE.read_text(encoding="utf-8"))
+    assert raw["outcomes"] == FACTORY_OUTCOMES
+    built = workflow_from_bytes(FACTORY_FILE.read_bytes())
+    assert workflow_json(built)["outcomes"] == FACTORY_OUTCOMES
+    without = {key: value for key, value in raw.items() if key != "outcomes"}
+    assert (
+        workflow_json(parse_workflow(without))["lanes"] == workflow_json(built)["lanes"]
+    )
+    assert "outcomes" not in yaml.safe_load(DOCUMENT_REVIEW_FILE.read_text())
+
+
+# 3.2 through the API, and the file
+
+
+REVIEW_TO_NO_LANE = {"revising": {"done": "published"}}
+
+
+def create(client: TestClient, key: str, workflow: Any) -> Any:
+    return client.post(
+        "/api/v1/boards",
+        json={"key": key, "name": key.title(), **OWNER, "workflow": workflow},
+    )
+
+
+def no_board(client: TestClient, key: str) -> bool:
+    boards = client.get("/api/v1/boards").json()["boards"]
+    return all(board["key"] != key for board in boards)
+
+
+def test_api_outcomes_returned_as_given(client: TestClient) -> None:
+    given = {
+        "propose": {"done": "approve", "needs-input": "needs-input"},
+        "implement": FACTORY_OUTCOMES["implement"],
+    }
+    assert create(client, "build", factory_with(given)).status_code == 201
+    assert client.get("/api/v1/boards/build/workflow").json()["outcomes"] == {
+        "propose": {"done": "approve", "needs-input": "needs-input", "failed": None},
+        "implement": FACTORY_OUTCOMES["implement"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("key", "workflow", "path"),
+    [
+        ("build", factory_with({"approve": {"done": "implement"}}), "outcomes.approve"),
+        ("build", factory_with({"propose": {"finished": "approve"}}), "finished"),
+        ("build", factory_with({"propose": {"done": "implement"}}), "propose.done"),
+        ("docs", {**document_review(), "outcomes": REVIEW_TO_NO_LANE}, "revising.done"),
+    ],
+)  # fmt: skip
+def test_api_refuses_bad_outcomes(
+    client: TestClient, key: str, workflow: Any, path: str
+) -> None:
+    response = create(client, key, workflow)
+    assert response.status_code == 400
+    assert path in response.json()["error"]
+    assert no_board(client, key)
+
+
+def test_same_path_through_the_request_layer_and_the_parser(client: TestClient) -> None:
+    for outcomes in (
+        {"approve": {"done": "implement"}},
+        {"propose": {"needs_input": "needs-input"}},
+        {"propose": {"done": 1}},
+    ):
+        data = factory_with(outcomes)
+        response = create(client, "build", data)
+        assert response.status_code == 400
+        assert response.json()["error"] == refusal(copy.deepcopy(data))
+        replaced = client.put(
+            "/api/v1/boards/alpha/workflow", json={**OWNER, "workflow": data}
+        )
+        assert replaced.status_code in (400, 404)
+
+
+def test_document_review_with_outcomes_is_accepted(client: TestClient) -> None:
+    data = {
+        **document_review(),
+        "outcomes": {"revising": {"done": "awaiting-decision"}},
+    }
+    assert create(client, "docs", data).status_code == 201
+
+
+def test_api_examples(client: TestClient) -> None:
+    assert create(client, "build", factory()).status_code == 201
+    assert create(client, "docs", document_review()).status_code == 201
+    build = client.get("/api/v1/boards/build/workflow").json()
+    assert build["outcomes"] == FACTORY_OUTCOMES
+    assert client.get("/api/v1/boards/docs/workflow").json()["outcomes"] == {}
+
+
+def test_outcomes_survive_a_restart(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    with TestClient(build_app(data_dir), base_url="http://localhost") as client:
+        assert create(client, "build", factory()).status_code == 201
+        before = client.get("/api/v1/boards/build/workflow").json()
+    on_disk = yaml.safe_load((data_dir / "boards/build/workflow.yaml").read_text())
+    assert on_disk["outcomes"] == FACTORY_OUTCOMES
+    with TestClient(build_app(data_dir), base_url="http://localhost") as client:
+        assert client.get("/api/v1/boards/build/workflow").json() == before
+
+
+def test_invalid_outcomes_in_a_file_stop_the_load(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    with TestClient(build_app(data_dir), base_url="http://localhost") as client:
+        assert create(client, "build", factory()).status_code == 201
+    path = data_dir / "boards/build/workflow.yaml"
+    text = path.read_text()
+    path.write_text(
+        text.replace("outcomes:\n", "outcomes:\n  approve:\n    done: implement\n")
+    )
+    with pytest.raises(FileFormatError) as caught:
+        MarkdownStore(data_dir)
+    assert "workflow.yaml" in str(caught.value)
+    assert "outcomes.approve" in str(caught.value)
+
+
+def test_invalid_outcomes_in_a_file_stop_the_server(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    with TestClient(build_app(data_dir), base_url="http://localhost") as client:
+        assert create(client, "build", factory()).status_code == 201
+    path = data_dir / "boards/build/workflow.yaml"
+    path.write_text(
+        path.read_text().replace(
+            "outcomes:\n", "outcomes:\n  approve:\n    done: implement\n"
+        )
+    )
+    result = start_fails(base_env(KABAN_DATA_DIR=data_dir))
+    assert result.status != 0
+    assert "workflow.yaml" in result.stderr

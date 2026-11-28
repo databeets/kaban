@@ -5,6 +5,7 @@ import hashlib
 import os
 import stat
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from kaban.frontmatter import (
@@ -15,6 +16,7 @@ from kaban.frontmatter import (
     card_to_text,
 )
 from kaban.models import (
+    CARD_ID_PATTERN,
     Board,
     BoardFolderNotEmpty,
     Card,
@@ -25,6 +27,8 @@ from kaban.models import (
     card_number,
     format_card_id,
 )
+from kaban.runs import EMPTY_HISTORY, RunHistory, RunsFileChanged
+from kaban.runs_file import RUNS_SUFFIX, runs_from_bytes, runs_to_bytes
 from kaban.workflow import DEFAULT_WORKFLOW, Workflow
 from kaban.workflow_file import (
     MAX_WORKFLOW_FILE_BYTES,
@@ -59,6 +63,10 @@ class MarkdownStore:
         # adds to a default board is not overwritten either.
         self._workflow_prints: dict[str, Fingerprint | None] = {}
         self._last_number = 0
+        # Runs: per (board, card id), the card's runs, and its runs file as last
+        # read or written by us. A card with neither has no runs and no file.
+        self._runs: dict[tuple[str, str], RunHistory] = {}
+        self._runs_prints: dict[tuple[str, str], Fingerprint] = {}
         # Temporary files found at start, removed once the start has succeeded.
         self._leftovers: list[Path] = []
         try:
@@ -241,6 +249,75 @@ class MarkdownStore:
             for board in self._boards
         )
 
+    # Runs
+
+    def get_runs(self, board: str, card_id: str) -> RunHistory:
+        return self._runs.get((board, card_id), EMPTY_HISTORY)
+
+    def check_runs_file(self, board: str, card_id: str) -> None:
+        """Refuse if the runs file differs from what we last read or wrote.
+
+        "No file" is remembered too, so a file a person makes for a card that
+        has no runs is not overwritten either.
+        """
+        known = self._runs_prints.get((board, card_id))
+        try:
+            on_disk: Fingerprint | None = _fingerprint(
+                _read_regular_file(self._runs_path(board, card_id))
+            )
+        except FileNotFoundError:
+            on_disk = None
+        except OSError as error:
+            raise RunsFileChanged(
+                f"the runs file of {card_id} cannot be read from the disk "
+                f"({error.strerror or error}); it counts as changed and the server "
+                "will not overwrite it"
+            ) from None
+        if on_disk != known:
+            raise RunsFileChanged(
+                f"the runs file of {card_id} was changed, added or removed on the "
+                "disk and the server will not overwrite it; a restart picks the "
+                "change up only if the file is still a valid runs file"
+            )
+
+    def save_runs(self, board: str, card_id: str, history: RunHistory) -> None:
+        """Replace the card's runs file in one step (create it on the first
+        claim), never over a file changed from outside."""
+        self.check_runs_file(board, card_id)
+        path = self._runs_path(board, card_id)
+        data = runs_to_bytes(history)
+        if (board, card_id) in self._runs_prints:
+            _replace_file(path, data)
+        else:
+            try:
+                _create_new_file(path, data)
+            except FileExistsError:
+                raise RunsFileChanged(
+                    f"a runs file for {card_id} appeared on the disk and the "
+                    "server will not overwrite it"
+                ) from None
+        self._runs_prints[board, card_id] = _fingerprint(data)
+        self._runs[board, card_id] = history
+
+    def _runs_path(self, board: str, card_id: str) -> Path:
+        return self._boards_dir / board / "cards" / f"{card_id}{RUNS_SUFFIX}"
+
+    def _load_runs(self, board: str, cards_dir: Path) -> None:
+        """Read every `<card-id>.runs.jsonl` of a board, after its cards."""
+        self._leftovers.extend(cards_dir.glob(f".task-*{RUNS_SUFFIX}.tmp"))
+        for path in sorted(cards_dir.glob(f"*{RUNS_SUFFIX}")):
+            card_id = path.name.removesuffix(RUNS_SUFFIX)
+            if _hidden(path) or CARD_ID_PATTERN.fullmatch(card_id) is None:
+                continue
+            card = self._cards[board].get(card_id)
+            if card is None:
+                raise FileFormatError(
+                    f"{path}: there is no card {card_id} on board {board} for it"
+                )
+            history, fingerprint = _read_bytes(path, partial(_parse_runs, card))
+            self._runs[board, card_id] = history
+            self._runs_prints[board, card_id] = fingerprint
+
     def _workflow_path(self, board: str) -> Path:
         return self._boards_dir / board / WORKFLOW_FILE
 
@@ -286,6 +363,7 @@ class MarkdownStore:
             self._fingerprints[board.key, card.id] = fingerprint
             self._cards[board.key][card.id] = card
             self._last_number = max(self._last_number, card_number(card.id))
+        self._load_runs(board.key, board_dir / "cards")
 
     def _load_workflow(self, board: str, path: Path) -> Workflow:
         """The board's workflow file if there is one, else the default.
@@ -400,6 +478,18 @@ def _read_card(path: Path) -> tuple[Card, Fingerprint]:
     return _read_bytes(
         path, lambda data: (card_from_text(data.decode("utf-8")), _fingerprint(data))
     )
+
+
+def _parse_runs(card: Card, data: bytes) -> tuple[RunHistory, Fingerprint]:
+    """A card's runs file, judged against the card it belongs to."""
+    history = runs_from_bytes(
+        data,
+        board=card.board,
+        card=card.id,
+        lane=card.lane,
+        lane_revision=card.lane_revision,
+    )
+    return history, _fingerprint(data)
 
 
 def _read_bytes[T](

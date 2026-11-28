@@ -9,6 +9,7 @@ from kaban.events import (
     Event,
     EventHub,
     EventIdGenerator,
+    RunChanged,
     UpdatedEvent,
     WorkflowReplaced,
 )
@@ -26,6 +27,21 @@ from kaban.models import (
     WorkflowFileChanged,
     format_timestamp,
     utc_now,
+)
+from kaban.runs import (
+    BLOCKED,
+    FILE_CHANGED,
+    LANE_REVISION,
+    NOT_AGENT_LANE,
+    RUN_ENDED,
+    Claim,
+    Run,
+    RunHistory,
+    RunRefusal,
+    RunsFileChanged,
+    check_report,
+    check_reporter,
+    may_report,
 )
 from kaban.store import Store
 from kaban.workflow import MoveCheck, Workflow
@@ -46,14 +62,41 @@ class ConflictError(ServiceError):
 class StaleRevisionError(ConflictError):
     """The request is based on a revision that is not the card's current one.
 
-    It carries the card as it is now, so the client can show it and merge.
+    It carries the card as it is now, so the client can show it and merge, and
+    the run of the card's current visit, which the card object shows as `run`.
     """
 
-    def __init__(self, card: Card) -> None:
+    def __init__(self, card: Card, run: Run | None = None) -> None:
         super().__init__(
             f"the card is at revision {card.revision}, not the revision sent"
         )
         self.card = card
+        self.run = run
+
+
+class StaleLaneRevisionError(StaleRevisionError):
+    """A move based on a visit to the lane that is not the card's current one.
+
+    The same 409 as a stale revision, with the card as it is now.
+    """
+
+    def __init__(self, card: Card, run: Run | None = None) -> None:
+        super().__init__(card, run)
+        self.args = (
+            f"the card is at lane_revision {card.lane_revision} (it entered its "
+            "lane at that revision), not the lane_revision sent",
+        )
+
+
+class RunConflict(ConflictError):
+    """A claim or report refused by the state of the card, its runs or its runs
+    file: a 409 whose body names the rule (`reason`), and for `run-exists` the
+    visit's run."""
+
+    def __init__(self, reason: str, message: str, run: Run | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.run = run
 
 
 class MoveNotAllowedError(ConflictError):
@@ -252,13 +295,18 @@ class BoardService:
         lane: str,
         actor: ActorClaim,
         revision: int | None = None,
+        lane_revision: int | None = None,
     ) -> Card:
         """Move a card, if the board's workflow allows it to this actor.
 
         The checks run in the order of the "Order of checks" spec: a malformed
         move (400), then the workflow's rules (409 for no transition, then 403
-        for the wrong kind of actor), then the conflicts (a stale revision, a
-        hand-edited file).
+        for the wrong kind of actor), then the conflicts (a stale revision or
+        lane revision, a hand-edited card file, a hand-edited runs file).
+
+        A move to another lane ends the card's open run, if it has one, in the
+        same step: the runs file is written first, then the card file, and
+        `run.changed` is published before `card.moved`.
         """
         async with self._lock:
             card = self.get_card(board, card_id)
@@ -269,11 +317,18 @@ class BoardService:
                 self._check_transition(board, card, lane, name)
             if revision is not None:
                 self._check_revision(card, revision)
+            if lane_revision is not None and lane_revision != card.lane_revision:
+                raise StaleLaneRevisionError(card, self.visit_run(card))
             # Before the no-op: a hand-edited card blocks every move, even one
             # that would change nothing.
             self._check_card_file(board, card_id)
             if card.lane == lane:
                 return card
+            stamp = format_timestamp(self._now())
+            ending = self._store.get_runs(board, card_id).end_for_move(name, stamp)
+            if ending is not None:
+                # Both files are checked before either is written.
+                self._check_runs_file(board, card_id, with_reason=False)
             moved = self._build(
                 lambda: replace(
                     card,
@@ -281,12 +336,33 @@ class BoardService:
                     revision=card.revision + 1,
                     lane_revision=card.revision + 1,
                     previous_lane=card.lane,
-                    updated=format_timestamp(self._now()),
+                    updated=stamp,
                 )
             )
-            await self._save_card(moved)
+            if ending is None:
+                await self._save_card(moved)
+            else:
+                await self._move_ending_run(moved, ending, name)
             self._publish(moved, from_lane=card.lane, actor=name)
             return moved
+
+    async def _move_ending_run(
+        self, moved: Card, ending: tuple[RunHistory, Run], actor: str
+    ) -> None:
+        """Write the ended run, then the moved card; publish the run's end.
+
+        The runs file goes first: a crash between the two writes leaves the run
+        `failed` and the card in its lane, which a restart accepts and which
+        never lets the same visit run twice. If the card write fails, the run
+        has ended all the same (the store holds what it wrote), so its event is
+        still published before the error goes on.
+        """
+        history, run = ending
+        await self._save_runs(moved.board, moved.id, history, with_reason=False)
+        try:
+            await self._save_card(moved)
+        finally:
+            self._publish_run(run, at=moved.updated, actor=actor)
 
     async def replace_workflow(
         self, board: str, workflow: Workflow, actor: ActorClaim
@@ -411,11 +487,10 @@ class BoardService:
         if not changes:
             raise InvalidError("an edit must name at least one field to change")
 
-    @staticmethod
-    def _check_revision(card: Card, revision: int) -> None:
+    def _check_revision(self, card: Card, revision: int) -> None:
         """A revision that is not the current one, older or newer, is stale."""
         if revision != card.revision:
-            raise StaleRevisionError(card)
+            raise StaleRevisionError(card, self.visit_run(card))
 
     def _check_dependencies(
         self,
@@ -464,3 +539,244 @@ class BoardService:
             actor=actor,
         )
         self._hub.publish(event)
+
+    # Runs (the `card-runs` spec). Reads answer from memory; every write runs
+    # under the writer lock, which is what makes two claims for one visit
+    # impossible: the second finds the first's run in the history.
+
+    def list_runs(self, board: str, card_id: str) -> list[Run]:
+        """The card's runs, newest first."""
+        self.get_card(board, card_id)
+        return self._store.get_runs(board, card_id).newest_first()
+
+    def get_run(self, board: str, card_id: str, run_id: str) -> Run:
+        self.get_card(board, card_id)
+        run = self._store.get_runs(board, card_id).get(run_id)
+        if run is None:
+            raise NotFoundError("run not found")
+        return run
+
+    def open_runs(self, board: str) -> list[Run]:
+        """The board's open runs, in ascending card number (one per card at most)."""
+        self.get_board(board)
+        found = (
+            self._store.get_runs(board, card.id).open_run
+            for card in self._store.list_cards(board)
+        )
+        return [run for run in found if run is not None]
+
+    def visit_run(self, card: Card) -> Run | None:
+        """The run of the card's current visit to its lane, open or ended."""
+        return self._store.get_runs(card.board, card.id).run_for(card.lane_revision)
+
+    async def claim_run(
+        self,
+        board: str,
+        card_id: str,
+        lane_revision: int,
+        actor: ActorClaim,
+        reporter: str | None = None,
+    ) -> Run:
+        """Claim the card's current visit to its `agent` lane for one attempt.
+
+        In order: 400 for the body, 403 unless the actor counts as dispatcher,
+        then the conflicts `not-agent-lane`, `lane-revision`, `run-exists`,
+        `blocked`, `runs-full` and `file-changed`.
+        """
+        async with self._lock:
+            card = self.get_card(board, card_id)
+            if (
+                isinstance(lane_revision, bool)
+                or not isinstance(lane_revision, int)
+                or lane_revision < 1
+            ):
+                raise InvalidError("lane_revision must be a positive integer")
+            if reporter is not None:
+                self._build(lambda: check_reporter(reporter))
+            name = self._resolve(actor)
+            workflow = self._store.get_workflow(board)
+            kind = workflow.actor_kind(name)
+            if kind != "dispatcher":
+                raise ForbiddenError(
+                    f"only a dispatcher of board {board} may claim a run, and {name} "
+                    f"counts as {kind}"
+                )
+            lane = workflow.lane(card.lane)
+            if lane is None or lane.kind != "agent":
+                raise RunConflict(
+                    NOT_AGENT_LANE,
+                    f"{card_id} is in {card.lane}, which is not a lane of kind agent",
+                )
+            if lane_revision != card.lane_revision:
+                raise RunConflict(
+                    LANE_REVISION,
+                    f"{card_id} entered {card.lane} at lane_revision "
+                    f"{card.lane_revision}, not {lane_revision}",
+                )
+            history = self._store.get_runs(board, card_id)
+            claim = Claim(
+                board=board,
+                card=card_id,
+                lane=card.lane,
+                lane_revision=card.lane_revision,
+                skill=lane.skill,
+                runner=lane.runner,
+                claimed_by=name,
+                reporter=reporter,
+                claimed=format_timestamp(self._now()),
+            )
+            # `run-exists` comes before `blocked`: a visit with a run is decided.
+            existing = history.run_for(card.lane_revision)
+            if existing is not None:
+                self._claim(history, claim)  # raises the `run-exists` refusal
+            blocking = self._blocking(board, card, workflow)
+            if blocking is not None:
+                raise RunConflict(
+                    BLOCKED,
+                    f"{card_id} depends on {blocking}, which is not in a lane of "
+                    "kind done",
+                )
+            if history.is_full:
+                self._claim(history, claim)  # raises the `runs-full` refusal
+            self._check_runs_file(board, card_id)
+            claimed, run = self._claim(history, claim)
+            await self._save_runs(board, card_id, claimed)
+            self._publish_run(run, at=run.claimed, actor=name)
+            return run
+
+    async def report_run(
+        self,
+        board: str,
+        card_id: str,
+        run_id: str,
+        state: str,
+        actor: ActorClaim,
+        *,
+        note: str | None = None,
+        cost_usd: float | None = None,
+        question: str | None = None,
+    ) -> Run:
+        """Mark a run running, or end it with an outcome. Never moves the card.
+
+        In order: 404, 400 for the body (a question must name a question of the
+        card), 403 by the reporter rule, `run-ended`, `file-changed`; then the
+        no-op for `running` on a running run, or the write.
+        """
+        async with self._lock:
+            run = self.get_run(board, card_id, run_id)
+            self._build(lambda: check_report(state, note, cost_usd, question))
+            if question is not None and not self._is_question(board, card_id, question):
+                raise InvalidError(
+                    f"question must name a question comment of {card_id}, and "
+                    f"{question} does not"
+                )
+            name = self._resolve(actor)
+            kind = self._store.get_workflow(board).actor_kind(name)
+            if not may_report(run, name, state, kind):
+                raise ForbiddenError(
+                    f"{name} may not report {state} on run {run_id}: only its "
+                    "claimer or its reporter may, and for failed also an owner or a "
+                    "dispatcher"
+                )
+            if not run.is_open:
+                raise RunConflict(
+                    RUN_ENDED,
+                    f"run {run_id} has ended ({run.state}) and is never reopened",
+                )
+            self._check_runs_file(board, card_id)
+            history = self._store.get_runs(board, card_id)
+            stamp = format_timestamp(self._now())
+            try:
+                after, reported, changed = history.report(
+                    run_id,
+                    state,
+                    actor=name,
+                    at=stamp,
+                    note=note,
+                    cost_usd=cost_usd,
+                    question=question,
+                )
+            except RunRefusal as refusal:
+                raise RunConflict(refusal.reason, str(refusal), refusal.run) from None
+            if not changed:
+                return reported
+            await self._save_runs(board, card_id, after)
+            self._publish_run(reported, at=stamp, actor=name)
+            return reported
+
+    def _is_question(self, board: str, card_id: str, comment_id: str) -> bool:
+        """SEAM for `add-card-comments`: is `comment_id` a comment of the card
+        whose kind is `question` (answered or not)?
+
+        This branch has no comments, so no card has a comment and no id names a
+        question: a `needs-input` report naming one is refused with 400, as the
+        spec says for a question that does not exist. At the merge with
+        comments, look the id up in the card's comment thread here.
+        """
+        return False
+
+    def _claim(self, history: RunHistory, claim: Claim) -> tuple[RunHistory, Run]:
+        try:
+            return history.claim(claim)
+        except RunRefusal as refusal:
+            raise RunConflict(refusal.reason, str(refusal), refusal.run) from None
+
+    def _blocking(self, board: str, card: Card, workflow: Workflow) -> str | None:
+        """The first dependency not in a lane of kind `done`, if any."""
+        for dependency in card.depends_on:
+            other = self._store.get_card(board, dependency)
+            lane = None if other is None else workflow.lane(other.lane)
+            if lane is None or lane.kind != "done":
+                return dependency
+        return None
+
+    def _check_runs_file(
+        self, board: str, card_id: str, *, with_reason: bool = True
+    ) -> None:
+        """409 if a person changed the card's runs file; `file-changed` for a
+        claim or report, a plain conflict for a move."""
+        try:
+            self._store.check_runs_file(board, card_id)
+        except RunsFileChanged as error:
+            raise self._runs_file_conflict(error, with_reason) from None
+
+    async def _save_runs(
+        self,
+        board: str,
+        card_id: str,
+        history: RunHistory,
+        *,
+        with_reason: bool = True,
+    ) -> None:
+        try:
+            self._store.save_runs(board, card_id, history)
+        except RunsFileChanged as error:
+            raise self._runs_file_conflict(error, with_reason) from None
+
+    @staticmethod
+    def _runs_file_conflict(error: RunsFileChanged, with_reason: bool) -> ConflictError:
+        if with_reason:
+            return RunConflict(FILE_CHANGED, str(error))
+        return ConflictError(str(error))
+
+    def _publish_run(self, run: Run, at: str, actor: str) -> None:
+        self._hub.publish(
+            RunChanged(
+                id=self._event_ids.next_id(),
+                at=at,
+                board=run.board,
+                card=run.card,
+                run=run.id,
+                lane=run.lane,
+                lane_revision=run.lane_revision,
+                state=run.state,
+                skill=run.skill,
+                runner=run.runner,
+                claimed_by=run.claimed_by,
+                reporter=run.reporter,
+                end_reason=run.end_reason,
+                cost_usd=run.cost_usd,
+                question=run.question,
+                actor=actor,
+            )
+        )

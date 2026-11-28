@@ -24,7 +24,14 @@ VALID_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", "/api/v1/boards/{board}/cards/{card_id}/move"): {"lane": "propose"},
     ("PATCH", "/api/v1/boards/{board}/cards/{card_id}"): {"revision": 1, "title": "X"},
     ("PUT", "/api/v1/boards/{board}/workflow"): {"workflow": factory()},
+    # Runs (`add-runs`): the walk's card is in `propose` with the claimed run r1.
+    ("POST", "/api/v1/boards/{board}/cards/{card_id}/runs"): {"lane_revision": 2},
+    ("POST", "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report"): {
+        "state": "running"
+    },
 }
+# The one read that needs a token with identity on (`add-runs`).
+WHOAMI = ("GET", "/api/v1/whoami")
 
 
 @pytest.fixture
@@ -55,10 +62,15 @@ def test_every_write_route_needs_the_token_and_the_tokens_actor(
     ident: Identity,
 ) -> None:
     card = ident.card()
+    path = f"/api/v1/boards/alpha/cards/{card['id']}"
+    moved = ident.client.post(f"{path}/move", json={"lane": "propose"}, headers=ident.o)
+    assert moved.status_code == 200
+    claim = {"lane_revision": 2}
+    assert ident.client.post(f"{path}/runs", json=claim, headers=ident.d).is_success
     routes = write_routes(ident)
     assert set(routes) >= set(VALID_BODIES), "the walk must see every known route"
     for method, template in routes:
-        path = template.format(board="alpha", card_id=card["id"])
+        path = template.format(board="alpha", card_id=card["id"], run_id="r1")
         assert (method, template) in VALID_BODIES, f"new write route {template}"
         body = {**VALID_BODIES[(method, template)], "actor": "owner"}
         without = ident.client.request(method, path, json=body)
@@ -105,9 +117,11 @@ def test_identity_on_describes_the_token_and_the_optional_actor(
         assert "actor" in body["properties"], key
         assert "actor" not in body.get("required", []), key
     for key, operation in found.items():
-        if key[0] in ("GET", "HEAD"):
+        if key[0] in ("GET", "HEAD") and key != WHOAMI:
             assert "security" not in operation, key
             assert "401" not in operation["responses"], key
+    assert found[WHOAMI]["security"] == [{"bearer": []}]
+    assert {"401", "503"} <= set(found[WHOAMI]["responses"])
 
 
 def test_identity_off_describes_the_api_as_before(tmp_path: Path) -> None:

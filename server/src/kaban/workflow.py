@@ -8,7 +8,7 @@ disagree about what is valid. No Pydantic here: the storage layer uses this too.
 
 import enum
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any, Literal, cast, get_args
 
@@ -61,6 +61,29 @@ class Transition:
     by: tuple[ActorKind, ...]
 
 
+OUTCOME_NAMES: tuple[str, ...] = ("done", "needs-input", "failed")
+
+
+@dataclass(frozen=True)
+class LaneOutcomes:
+    """For one `agent` lane: the lane a card goes to after each outcome of a run.
+
+    Stored, validated and returned; the server never acts on it.
+    """
+
+    done: str | None = None
+    needs_input: str | None = None
+    failed: str | None = None
+
+    def targets(self) -> tuple[tuple[str, str | None], ...]:
+        """Each outcome's name with its target, in the contract's order."""
+        return (
+            ("done", self.done),
+            ("needs-input", self.needs_input),
+            ("failed", self.failed),
+        )
+
+
 class MoveCheck(enum.Enum):
     """What the workflow says about a move from one lane to another."""
 
@@ -78,6 +101,8 @@ class Workflow:
     transitions: tuple[Transition, ...]
     owners: tuple[str, ...] = ()
     dispatchers: tuple[str, ...] = ()
+    # Per `agent` lane, in the order given: where each outcome of a run leads.
+    outcomes: tuple[tuple[str, LaneOutcomes], ...] = ()
 
     @property
     def slugs(self) -> tuple[str, ...]:
@@ -85,6 +110,10 @@ class Workflow:
 
     def has_lane(self, slug: str) -> bool:
         return slug in self.slugs
+
+    def lane(self, slug: str) -> LaneDef | None:
+        """The definition of the lane with this slug, if the workflow has one."""
+        return next((lane for lane in self.lanes if lane.slug == slug), None)
 
     def actor_kind(self, actor: str) -> ActorKind:
         """The kind an actor name counts as: listed names exactly, else `agent`.
@@ -139,7 +168,7 @@ def parse_workflow(data: object) -> Workflow:
     that judges a definition.
     """
     top = _mapping("workflow", data, required=("start", "lanes", "transitions"))
-    _only_keys("workflow", top, ("start", "lanes", "transitions", "actors"))
+    _only_keys("workflow", top, ("start", "lanes", "transitions", "actors", "outcomes"))
     lanes = _parse_lanes(top["lanes"])
     slugs = tuple(lane.slug for lane in lanes)
     start = _string("workflow.start", top["start"])
@@ -149,13 +178,15 @@ def parse_workflow(data: object) -> Workflow:
         raise InvalidValue("workflow.start must not be a lane of kind done")
     transitions = _parse_transitions(top["transitions"], slugs)
     owners, dispatchers = _parse_actors(top.get("actors"))
-    return Workflow(
+    workflow = Workflow(
         start=start,
         lanes=lanes,
         transitions=transitions,
         owners=owners,
         dispatchers=dispatchers,
     )
+    # Last: an outcome's target is judged by the lanes and transitions above.
+    return replace(workflow, outcomes=_parse_outcomes(top.get("outcomes"), workflow))
 
 
 def _parse_lanes(data: object) -> tuple[LaneDef, ...]:
@@ -269,6 +300,58 @@ def _parse_actors(data: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return owners, dispatchers
 
 
+def _parse_outcomes(
+    data: object, workflow: Workflow
+) -> tuple[tuple[str, LaneOutcomes], ...]:
+    """Per `agent` lane, the lane each outcome leads to; left out or null is none.
+
+    Each target must be another lane of the workflow, and a move the workflow
+    allows a dispatcher from the agent lane (a `"@previous"` row never counts:
+    it cannot vouch for a fixed lane). A lane whose outcomes are all unset is
+    left out, so the request form and the full form say the same thing.
+    """
+    if data is None:
+        return ()
+    outcomes = _mapping("workflow.outcomes", data, required=())
+    parsed: list[tuple[str, LaneOutcomes]] = []
+    for slug, value in outcomes.items():
+        path = f"workflow.outcomes.{slug}"
+        lane = workflow.lane(slug)
+        if lane is None or lane.kind != "agent":
+            raise InvalidValue(f"{path} must name a lane of kind agent")
+        targets = _mapping(path, value, required=())
+        _only_keys(path, targets, OUTCOME_NAMES)
+        for outcome in OUTCOME_NAMES:
+            _check_outcome_target(
+                f"{path}.{outcome}", targets.get(outcome), slug, workflow
+            )
+        lane_outcomes = LaneOutcomes(
+            done=targets.get("done"),
+            needs_input=targets.get("needs-input"),
+            failed=targets.get("failed"),
+        )
+        if any(target is not None for _, target in lane_outcomes.targets()):
+            parsed.append((slug, lane_outcomes))
+    return tuple(parsed)
+
+
+def _check_outcome_target(
+    path: str, data: object, lane: str, workflow: Workflow
+) -> None:
+    if data is None:
+        return
+    target = _string(path, data)
+    if not workflow.has_lane(target):
+        raise InvalidValue(f"{path} must name a lane of the workflow")
+    if target == lane:
+        raise InvalidValue(f"{path} must not be the lane {lane} itself")
+    if workflow.check_move(lane, target, None, "dispatcher") is not MoveCheck.ALLOWED:
+        raise InvalidValue(
+            f"{path} must be a lane the workflow lets a dispatcher move a card to "
+            f"from {lane}"
+        )
+
+
 def _names(path: str, data: object) -> tuple[str, ...]:
     if data is None:
         return ()
@@ -377,6 +460,10 @@ def workflow_json(workflow: Workflow) -> dict[str, Any]:
             "owner": list(workflow.owners),
             "dispatcher": list(workflow.dispatchers),
         },
+        "outcomes": {
+            slug: dict(lane_outcomes.targets())
+            for slug, lane_outcomes in workflow.outcomes
+        },
     }
 
 
@@ -384,7 +471,8 @@ def workflow_data(workflow: Workflow) -> dict[str, Any]:
     """The request form, as short as it can be: what the file holds.
 
     `display` is left out when it is `column`, `skill` and `runner` when unset,
-    and empty actor lists (and `actors` itself when both are empty).
+    and empty actor lists (and `actors` itself when both are empty); unset
+    outcomes, and `outcomes` itself when there are none.
     """
     lanes: list[dict[str, Any]] = []
     for lane in workflow.lanes:
@@ -411,6 +499,12 @@ def workflow_data(workflow: Workflow) -> dict[str, Any]:
     }
     if actors:
         data["actors"] = actors
+    outcomes = {
+        slug: {name: target for name, target in lane_outcomes.targets() if target}
+        for slug, lane_outcomes in workflow.outcomes
+    }
+    if outcomes:
+        data["outcomes"] = outcomes
     return data
 
 

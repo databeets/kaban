@@ -1,4 +1,5 @@
-"""The events (`card.moved`, `card.updated`, `workflow.replaced`), ids, fan-out."""
+"""The events (`card.moved`, `card.updated`, `workflow.replaced`, `run.changed`),
+their ids, and the fan-out."""
 
 import asyncio
 import time
@@ -106,7 +107,63 @@ class WorkflowReplaced:
         }
 
 
-AnyEvent = Event | UpdatedEvent | WorkflowReplaced
+@dataclass(frozen=True)
+class RunChanged:
+    """A run was claimed, started or ended (by a report or by a move).
+
+    It carries the run's public values after the change, never its note, and
+    not the run's own times: `at` is the time of the change.
+    """
+
+    id: str
+    at: str
+    board: str
+    card: str
+    run: str
+    lane: str  # the run's lane, also when a move took the card out of it
+    lane_revision: int
+    state: str
+    skill: str | None
+    runner: str | None
+    claimed_by: str
+    reporter: str | None
+    end_reason: str | None
+    cost_usd: float | None
+    question: str | None
+    actor: str
+
+    kind: ClassVar[str] = "run.changed"
+
+    @property
+    def key(self) -> str:
+        # Four segments: never equal to a move's, an edit's or a comment's key.
+        return f"{self.card}:run:{self.run}:{self.state}"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "at": self.at,
+            "source": "board",
+            "kind": self.kind,
+            "board": self.board,
+            "card": self.card,
+            "run": self.run,
+            "lane": self.lane,
+            "lane_revision": self.lane_revision,
+            "state": self.state,
+            "skill": self.skill,
+            "runner": self.runner,
+            "claimed_by": self.claimed_by,
+            "reporter": self.reporter,
+            "end_reason": self.end_reason,
+            "cost_usd": self.cost_usd,
+            "question": self.question,
+            "key": self.key,
+            "actor": self.actor,
+        }
+
+
+AnyEvent = Event | UpdatedEvent | WorkflowReplaced | RunChanged
 """Every kind of event the hub carries; all share one id sequence."""
 
 

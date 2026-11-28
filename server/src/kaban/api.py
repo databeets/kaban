@@ -27,11 +27,12 @@ from kaban.board_service import (
     InvalidError,
     LanesInUseError,
     NotFoundError,
+    RunConflict,
     StaleRevisionError,
 )
 from kaban.events import AnyEvent, EventHub, Subscription
 from kaban.identity import ActorClaim, ActorMismatchError
-from kaban.models import InvalidValue, board_json, card_json
+from kaban.models import Card, InvalidValue, board_json, card_json
 from kaban.requests import (
     BoardCreate,
     BoardCreateWithToken,
@@ -41,10 +42,19 @@ from kaban.requests import (
     CardEditWithToken,
     CardMove,
     CardMoveWithToken,
+    RunClaim,
+    RunClaimWithToken,
+    RunConflictBody,
+    RunOut,
+    RunReport,
+    RunReportWithToken,
+    RunsOut,
+    WhoAmIOut,
     WorkflowOut,
     WorkflowReplace,
     WorkflowReplaceWithToken,
 )
+from kaban.runs import Run, run_json, run_summary
 from kaban.safety import (
     ABORT_CONNECTION_KEY,
     BAD_HOST_STATUS,
@@ -99,9 +109,10 @@ MOVE_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": StaleBody,
         "description": (
             "The board's workflow has no move from the card's lane to that lane, "
-            "the revision sent is not the card's current one (the body then holds "
-            "`card`, the card as it is now), or the card's file was changed on the "
-            "disk."
+            "the revision or lane_revision sent is not the card's current one (the "
+            "body then holds `card`, the card as it is now), or the card's file, or "
+            "the runs file of a card whose open run the move would end, was changed "
+            "on the disk."
         ),
     },
 }
@@ -143,6 +154,55 @@ STALE_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
 }
 
+
+# Runs (`add-runs`): the answers of the run routes.
+RUN_ANSWER: dict[int | str, dict[str, Any]] = {
+    200: {"model": RunOut, "description": "The run."}
+}
+RUNS_ANSWER: dict[int | str, dict[str, Any]] = {
+    200: {"model": RunsOut, "description": "The runs."}
+}
+RUN_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorBody, "description": "The board, card or run does not exist."}
+}
+CLAIM_RESPONSES: dict[int | str, dict[str, Any]] = {
+    201: {"model": RunOut, "description": "The new run, `claimed`."},
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The actor does not count as `dispatcher` under the board's workflow "
+            "(or the Origin is not loopback)."
+        ),
+    },
+    409: {
+        "model": RunConflictBody,
+        "description": (
+            "Refused by the state of the card, its runs or its runs file; `reason` "
+            "says which: `not-agent-lane`, `lane-revision`, `run-exists` (the body "
+            "then also holds `run`, the run of the card's current visit), "
+            "`blocked`, `runs-full` or `file-changed`."
+        ),
+    },
+}
+REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **RUN_ANSWER,
+    **RUN_NOT_FOUND,
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The actor is neither the run's claimer nor its reporter, and for "
+            "`failed` does not count as owner or dispatcher (or the Origin is not "
+            "loopback)."
+        ),
+    },
+    409: {
+        "model": RunConflictBody,
+        "description": (
+            "`reason` is `run-ended` for a run that has ended, or `file-changed` "
+            "for a runs file changed on the disk."
+        ),
+    },
+}
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     UNSUPPORTED_BODY_STATUS: {
@@ -324,6 +384,19 @@ def create_app(
     workflow_replace: type[WorkflowReplaceWithToken] = (
         WorkflowReplaceWithToken if identity_on else WorkflowReplace
     )
+    run_claim: type[RunClaimWithToken] = RunClaimWithToken if identity_on else RunClaim
+    run_report: type[RunReportWithToken] = (
+        RunReportWithToken if identity_on else RunReport
+    )
+
+    def card_out(card: Card, *, with_body: bool) -> dict[str, Any]:
+        """A card as the API returns it, with `run`, its current visit's run."""
+        data = card_json(card, with_body=False)
+        visit = service.visit_run(card)
+        data["run"] = None if visit is None else run_summary(visit)
+        if with_body:
+            data["body"] = card.body
+        return data
 
     def claim(request: Request, declared: str | None) -> ActorClaim:
         """The write's actor claim: the token's actor, found by the safety layer,
@@ -383,18 +456,18 @@ def create_app(
         card = await service.create_card(
             board, body.to_new_card(), claim(request, body.actor)
         )
-        return card_json(card, with_body=True)
+        return card_out(card, with_body=True)
 
     @api.get("/boards/{board}/cards")
     async def list_cards(
         board: BoardKeyInPath, lane: str | None = None
     ) -> dict[str, Any]:
         cards = service.list_cards(board, lane)
-        return {"cards": [card_json(card, with_body=False) for card in cards]}
+        return {"cards": [card_out(card, with_body=False) for card in cards]}
 
     @api.get("/boards/{board}/cards/{card_id}")
     async def read_card(board: BoardKeyInPath, card_id: CardIdInPath) -> dict[str, Any]:
-        return card_json(service.get_card(board, card_id), with_body=True)
+        return card_out(service.get_card(board, card_id), with_body=True)
 
     @api.patch(
         "/boards/{board}/cards/{card_id}",
@@ -412,7 +485,7 @@ def create_app(
             body.revision,
             claim(request, body.actor),
         )
-        return card_json(card, with_body=True)
+        return card_out(card, with_body=True)
 
     @api.get("/boards/{board}/workflow", responses=WORKFLOW_ANSWER, response_model=None)
     async def read_workflow(board: BoardKeyInPath) -> dict[str, Any]:
@@ -446,9 +519,107 @@ def create_app(
     ) -> dict[str, Any]:
         body = await read_body(request, card_move)
         card = await service.move_card(
-            board, card_id, body.lane, claim(request, body.actor), body.revision
+            board,
+            card_id,
+            body.lane,
+            claim(request, body.actor),
+            body.revision,
+            body.lane_revision,
         )
-        return card_json(card, with_body=False)
+        return card_out(card, with_body=False)
+
+    # Runs (`add-runs`)
+
+    async def known_run(
+        board: BoardKeyInPath, card_id: CardIdInPath, run_id: str
+    ) -> str:
+        """Answer 404 for an unknown run before the body is looked at."""
+        service.get_run(board, card_id, run_id)
+        return run_id
+
+    RunIdInPath = Annotated[str, Depends(known_run)]
+
+    @api.post(
+        "/boards/{board}/cards/{card_id}/runs",
+        status_code=201,
+        openapi_extra=write_operation(run_claim, identity_on),
+        responses=write_responses(CLAIM_RESPONSES, identity_on),
+        response_model=None,
+    )
+    async def claim_run(
+        board: BoardKeyInPath, card_id: CardIdInPath, request: Request
+    ) -> dict[str, Any]:
+        body = await read_body(request, run_claim)
+        run = await service.claim_run(
+            board,
+            card_id,
+            body.lane_revision,
+            claim(request, body.actor),
+            reporter=body.reporter,
+        )
+        return run_json(run)
+
+    @api.get(
+        "/boards/{board}/cards/{card_id}/runs",
+        responses={**RUNS_ANSWER, **RUN_NOT_FOUND},
+        response_model=None,
+    )
+    async def list_runs(board: BoardKeyInPath, card_id: CardIdInPath) -> dict[str, Any]:
+        return _runs_json(service.list_runs(board, card_id))
+
+    @api.get(
+        "/boards/{board}/cards/{card_id}/runs/{run_id}",
+        responses={**RUN_ANSWER, **RUN_NOT_FOUND},
+        response_model=None,
+    )
+    async def read_run(
+        board: BoardKeyInPath, card_id: CardIdInPath, run_id: RunIdInPath
+    ) -> dict[str, Any]:
+        return run_json(service.get_run(board, card_id, run_id))
+
+    @api.post(
+        "/boards/{board}/cards/{card_id}/runs/{run_id}/report",
+        openapi_extra=write_operation(run_report, identity_on),
+        responses=write_responses(REPORT_RESPONSES, identity_on),
+        response_model=None,
+    )
+    async def report_run(
+        board: BoardKeyInPath,
+        card_id: CardIdInPath,
+        run_id: RunIdInPath,
+        request: Request,
+    ) -> dict[str, Any]:
+        body = await read_body(request, run_report)
+        run = await service.report_run(
+            board,
+            card_id,
+            run_id,
+            body.state,
+            claim(request, body.actor),
+            note=body.note,
+            cost_usd=body.cost_usd,
+            question=body.question,
+        )
+        return run_json(run)
+
+    @api.get("/boards/{board}/open-runs", responses=RUNS_ANSWER, response_model=None)
+    async def open_runs(board: BoardKeyInPath) -> dict[str, Any]:
+        return _runs_json(service.open_runs(board))
+
+    @api.get(
+        "/whoami",
+        responses=whoami_responses(identity_on),
+        response_model=None,
+        openapi_extra={"security": [{BEARER_SCHEME: []}]} if identity_on else None,
+    )
+    async def whoami(request: Request) -> dict[str, Any]:
+        """Which actor the request's token acts as (the safety layer checked it)."""
+        if not identity_on:
+            return {"identity": False, "actor": None}
+        actor = proven_actor(request.scope)
+        if actor is None:  # a request that escaped the token check: fail closed
+            raise RuntimeError("whoami reached the route without a checked token")
+        return {"identity": True, "actor": actor}
 
     @api.get("/events/stream")
     async def stream(board: str | None = None) -> Response:
@@ -462,6 +633,30 @@ def create_app(
         # API route and its 404/405 answers stay as they are.
         app.router.default = WebApp(web_dir, app.router.default)
     return app
+
+
+def _runs_json(runs: list[Run]) -> dict[str, Any]:
+    return {"runs": [run_json(run) for run in runs]}
+
+
+def whoami_responses(identity_on: bool) -> dict[int | str, dict[str, Any]]:
+    """`whoami` is the one read that needs a token, and only with identity on."""
+    answer: dict[int | str, dict[str, Any]] = {
+        200: {
+            "model": WhoAmIOut,
+            "description": (
+                "`identity` false and `actor` null with identity off; else the "
+                "actor of the request's access token."
+            ),
+        }
+    }
+    if not identity_on:
+        return answer
+    return {
+        **answer,
+        UNAUTHORIZED_STATUS: IDENTITY_RESPONSES[UNAUTHORIZED_STATUS],
+        UNAVAILABLE_STATUS: IDENTITY_RESPONSES[UNAVAILABLE_STATUS],
+    }
 
 
 def _workflow(definition: object) -> Workflow:
@@ -633,7 +828,16 @@ def _add_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StaleRevisionError)
     async def stale(request: Request, exc: StaleRevisionError) -> Any:
-        body = {"error": str(exc), "card": card_json(exc.card, with_body=True)}
+        card = card_json(exc.card, with_body=False)
+        card["run"] = None if exc.run is None else run_summary(exc.run)
+        card["body"] = exc.card.body
+        return JSONResponse({"error": str(exc), "card": card}, status_code=409)
+
+    @app.exception_handler(RunConflict)
+    async def run_conflict(request: Request, exc: RunConflict) -> Any:
+        body: dict[str, Any] = {"error": str(exc), "reason": exc.reason}
+        if exc.run is not None:
+            body["run"] = run_summary(exc.run)
         return JSONResponse(body, status_code=409)
 
     @app.exception_handler(LanesInUseError)

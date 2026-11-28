@@ -360,7 +360,7 @@ def test_domain_and_storage_import_without_pydantic() -> None:
     code = (
         "import sys, kaban.config, kaban.lanes, kaban.markdown_store, "
         "kaban.board_service, kaban.store, kaban.models, kaban.text, "
-        "kaban.events, kaban.frontmatter\n"
+        "kaban.events, kaban.frontmatter, kaban.runs\n"
         "assert 'pydantic' not in sys.modules, 'pydantic was imported'\n"
         "assert 'fastapi' not in sys.modules, 'fastapi was imported'\n"
         "assert 'starlette' not in sys.modules, 'starlette was imported'\n"

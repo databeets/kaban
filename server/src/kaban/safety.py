@@ -2,6 +2,7 @@
 
 Host 421, then for POST, PATCH and PUT: Origin 403, the access token 401 or 503 (in
 the API space, with identity on only), and content type 415; then body size 413.
+With identity on, `GET /api/v1/whoami` has the same token check, after Host.
 They run before the app, so a refused request reaches no route.
 """
 
@@ -37,6 +38,8 @@ WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
 HOST_PATTERN = re.compile(_LOOPBACK, re.IGNORECASE)
 ORIGIN_PATTERN = re.compile(rf"http://{_LOOPBACK}", re.IGNORECASE)
 API_PATH = "/api"
+# The one read that needs a token when identity is on: it says whose it is.
+WHOAMI_PATH = "/api/v1/whoami"
 
 
 def in_api_space(path: str) -> bool:
@@ -87,18 +90,18 @@ class RequestGuard:
     ) -> JSONResponse | None:
         if HOST_PATTERN.fullmatch(headers.get("host", "")) is None:
             return _refuse(BAD_HOST_STATUS, "Host must be localhost or 127.0.0.1")
+        if self._tokens_file is not None and _asks_who_am_i(scope):
+            refused = self._token_refusal(scope, headers, self._tokens_file)
+            if refused is not None:
+                return refused
         if scope["method"] in WRITE_METHODS:
             origin = headers.get("origin")
             if origin is not None and ORIGIN_PATTERN.fullmatch(origin) is None:
                 return _refuse(BAD_ORIGIN_STATUS, "Origin is not allowed")
             if self._tokens_file is not None and in_api_space(scope["path"]):
-                verdict = check_access(headers, self._tokens_file)
-                refused = refusal_response(scope, verdict)
+                refused = self._token_refusal(scope, headers, self._tokens_file)
                 if refused is not None:
                     return refused
-                if verdict.actor is None:  # cannot happen; fail closed if it does
-                    raise RuntimeError("an access check found neither actor nor fault")
-                set_actor(scope, verdict.actor)
             media_type = headers.get("content-type", "").split(";")[0].strip().lower()
             if media_type != "application/json":
                 return _refuse(
@@ -107,6 +110,20 @@ class RequestGuard:
         length = headers.get("content-length", "")
         if length.isascii() and length.isdigit() and int(length) > self._max_body_bytes:
             return _refuse(BODY_TOO_LARGE_STATUS, "request body is too large")
+        return None
+
+    @staticmethod
+    def _token_refusal(
+        scope: Scope, headers: Headers, tokens_file: TokensPath
+    ) -> JSONResponse | None:
+        """The access token check: a refusal, or None with the actor in the scope."""
+        verdict = check_access(headers, tokens_file)
+        refused = refusal_response(scope, verdict)
+        if refused is not None:
+            return refused
+        if verdict.actor is None:  # cannot happen; fail closed if it does
+            raise RuntimeError("an access check found neither actor nor fault")
+        set_actor(scope, verdict.actor)
         return None
 
     async def _read_body(self, receive: Receive) -> list[Message] | None:
@@ -123,6 +140,11 @@ class RequestGuard:
                 return None
             if not message.get("more_body", False):
                 return messages
+
+
+def _asks_who_am_i(scope: Scope) -> bool:
+    """A read of `whoami` (a write there gets the write's checks anyway)."""
+    return scope["method"] not in WRITE_METHODS and scope["path"] == WHOAMI_PATH
 
 
 def _offer_abort(scope: Scope, receive: Receive) -> None:

@@ -19,7 +19,7 @@ from tests.helpers import (
 CARD_KEYS = {
     "id", "board", "title", "lane", "type", "goal", "impact", "urgency", "source",
     "repo", "change", "depends_on", "ai_budget_usd", "external_ref", "revision",
-    "lane_revision", "previous_lane", "created", "updated",
+    "lane_revision", "previous_lane", "created", "updated", "run",
 }  # fmt: skip
 
 
