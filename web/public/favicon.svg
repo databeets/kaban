@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Kaban</title>
+  <g transform="rotate(-5 512 512)">
+  <path fill="#CF9E14" d="M122 122 L902 122 L902 742 L742 902 L122 902 Z"/>
+  <path fill="#F7CD3E" d="M142 142 L142 882 L733.7 882 L882 733.7 L882 142 Z"/>
+  <path fill="#D9A617" d="M902 742 L742 742 L742 902 Z"/>
+  <path fill="#1B1E24" d="M460.7 550.7 L549.6 728 L685.6 728 L534 425.7 L693 256.6 L693 248 L534.2 248 L411 379.1 L411 248 L283 248 L283 728 L411 728 L411 556.7 L460.7 503.8 Z"/>
+  </g>
+</svg>

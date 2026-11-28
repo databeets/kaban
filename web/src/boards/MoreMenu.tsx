@@ -1,0 +1,161 @@
+import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
+import type { Board } from "../api/types";
+import { Icon } from "../ui/Icon";
+import { WaitingBadge, boardLabel } from "./BoardSwitcher";
+import { CreateBoardForm } from "./CreateBoardForm";
+
+/** Every board in key order, then `New board`. Opening it re-reads the board list. */
+export function MoreMenu({
+  boards,
+  current,
+  waiting,
+  onOpen,
+  onSelect,
+  onCreated,
+}: {
+  boards: readonly Board[];
+  current: string | null;
+  waiting: (key: string) => number;
+  /** Called when the menu opens, to re-read the board list. */
+  onOpen: () => void;
+  onSelect: (key: string) => void;
+  onCreated: (board: Board) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+
+  const close = (returnFocus: boolean) => {
+    setOpen(false);
+    setCreating(false);
+    if (returnFocus) button.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: MouseEvent) => {
+      if (wrap.current !== null && !wrap.current.contains(event.target as Node)) {
+        setOpen(false);
+        setCreating(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointer);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open && !creating) {
+      wrap.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    }
+  }, [open, creating]);
+
+  const sorted = [...boards].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+    if (creating) return;
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]"));
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    let target: HTMLElement | undefined;
+    if (event.key === "ArrowDown") target = items[(at + 1) % items.length];
+    else if (event.key === "ArrowUp") target = items[(at - 1 + items.length) % items.length];
+    if (target !== undefined) {
+      event.preventDefault();
+      target.focus();
+    }
+  };
+
+  return (
+    <div className="more-wrap" ref={wrap}>
+      <button
+        type="button"
+        ref={button}
+        className="btn quiet"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="More"
+        title="All boards"
+        onClick={() => {
+          if (!open) onOpen();
+          setOpen(!open);
+          setCreating(false);
+        }}
+      >
+        <span className="wide">More</span>
+        <Icon name="chevron" />
+      </button>
+      {open ? (
+        <div
+          className="menu open"
+          role={creating ? undefined : "menu"}
+          aria-label="Boards"
+          onKeyDown={onKeyDown}
+        >
+          {creating ? (
+            <CreateBoardForm
+              onCreated={(board) => {
+                close(false);
+                onCreated(board);
+              }}
+              onCancel={() => {
+                setCreating(false);
+              }}
+            />
+          ) : (
+            <>
+              <div className="mh">
+                <span>All boards</span>
+              </div>
+              {sorted.map((board) => {
+                const isCurrent = board.key === current;
+                const count = isCurrent ? 0 : waiting(board.key);
+                return (
+                  <button
+                    key={board.key}
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className={isCurrent ? "item cur" : "item"}
+                    aria-current={isCurrent ? "page" : undefined}
+                    aria-label={boardLabel(board, count)}
+                    onClick={() => {
+                      close(false);
+                      if (!isCurrent) onSelect(board.key);
+                    }}
+                  >
+                    <span className="tick">{isCurrent ? <Icon name="check" /> : null}</span>
+                    <span className="k">{board.key}</span>
+                    <span className="nm">{board.name}</span>
+                    <WaitingBadge count={count} />
+                  </button>
+                );
+              })}
+              <div className="sep" />
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="newb"
+                onClick={() => {
+                  setCreating(true);
+                }}
+              >
+                <Icon name="plus" />
+                New board
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}

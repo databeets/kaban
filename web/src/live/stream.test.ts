@@ -1,0 +1,282 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { ConnectionInfo, EventSourceLike, StreamHandlers } from "./stream";
+import { connectionLabel, createStream, parseEvent } from "./stream";
+
+class FakeSource implements EventSourceLike {
+  onopen: ((event: Event) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  closed = false;
+  listeners: ((event: MessageEvent<string>) => void)[] = [];
+  constructor(readonly url: string) {}
+  addEventListener(_type: "card.moved", listener: (event: MessageEvent<string>) => void) {
+    this.listeners.push(listener);
+  }
+  close() {
+    this.closed = true;
+  }
+  open() {
+    this.onopen?.(new Event("open"));
+  }
+  fail() {
+    this.onerror?.(new Event("error"));
+  }
+  send(data: string) {
+    for (const listener of this.listeners) listener(new MessageEvent("card.moved", { data }));
+  }
+}
+
+const eventJson = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    id: "e1",
+    at: "2026-01-02T00:00:00Z",
+    source: "board",
+    kind: "card.moved",
+    board: "alpha",
+    card: "task-0001",
+    lane: "propose",
+    from: "inbox",
+    revision: 2,
+    key: "task-0001:propose:2",
+    actor: "x",
+    ...overrides,
+  });
+
+const visible = { value: true };
+
+function setup(
+  check: () => Promise<"present" | "gone" | "unknown"> = () => Promise.resolve("present"),
+) {
+  const sources: FakeSource[] = [];
+  const states: ConnectionInfo[] = [];
+  const events: unknown[] = [];
+  const handlers = {
+    opens: 0,
+    gone: 0,
+  };
+  const windowTarget = new EventTarget();
+  const documentTarget = new EventTarget();
+  const wired: StreamHandlers = {
+    onOpen: () => {
+      handlers.opens += 1;
+    },
+    onEvent: (event) => events.push(event),
+    onState: (info) => states.push(info),
+    checkBoard: check,
+    onBoardGone: () => {
+      handlers.gone += 1;
+    },
+  };
+  const stream = createStream(
+    {
+      createSource: (url) => {
+        const source = new FakeSource(url);
+        sources.push(source);
+        return source;
+      },
+      now: () => Date.now(),
+      windowTarget,
+      documentTarget,
+      isVisible: () => visible.value,
+    },
+    wired,
+  );
+  return { stream, sources, states, events, handlers, windowTarget, documentTarget };
+}
+
+beforeEach(() => {
+  visible.value = true;
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-02-01T00:00:00Z"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("connecting", () => {
+  test("opens one unfiltered stream", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.url).toBe("/api/v1/events/stream");
+    expect(sources[0]?.url).not.toContain("board");
+  });
+
+  test("goes live on open, and asks for a re-read on every open", () => {
+    const { stream, sources, states, handlers } = setup();
+    stream.start();
+    sources[0]?.open();
+    expect(states.at(-1)).toEqual({ state: "live", lostAt: null });
+    expect(handlers.opens).toBe(1);
+    sources[0]?.fail();
+    vi.advanceTimersByTime(1000);
+    sources[1]?.open();
+    expect(handlers.opens).toBe(2);
+  });
+
+  test("delivers events and ignores malformed ones", () => {
+    const { stream, sources, events } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send("not json");
+    sources[0]?.send(JSON.stringify({ kind: "other" }));
+    sources[0]?.send(eventJson({ lane: "nowhere" }));
+    sources[0]?.send(eventJson({ revision: "2" }));
+    sources[0]?.send(eventJson());
+    expect(events).toHaveLength(1);
+  });
+});
+
+describe("losing the stream", () => {
+  test("closes the old source and reads Reconnecting, then Offline after 10 seconds", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.fail();
+    expect(sources[0]?.closed).toBe(true);
+    const lost = states.at(-1) as ConnectionInfo;
+    expect(lost.state).toBe("lost");
+    const lostAt = Date.now();
+    expect(connectionLabel(lost, lostAt + 9_999)).toBe("Reconnecting");
+    expect(connectionLabel(lost, lostAt + 10_000)).toBe("Offline");
+    expect(connectionLabel({ state: "live", lostAt: null }, lostAt)).toBe("Live");
+  });
+
+  test("retries after 1, 2, 4, 8, 10 and 10 seconds", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.fail();
+    for (const [index, seconds] of [1, 2, 4, 8, 10, 10].entries()) {
+      vi.advanceTimersByTime(seconds * 1000 - 1);
+      expect(sources).toHaveLength(index + 1);
+      vi.advanceTimersByTime(1);
+      expect(sources).toHaveLength(index + 2);
+      sources[index + 1]?.fail();
+    }
+  });
+
+  test("the delay starts again after an open", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    sources[0]?.fail();
+    vi.advanceTimersByTime(1000);
+    sources[1]?.fail();
+    vi.advanceTimersByTime(2000);
+    sources[2]?.open();
+    sources[2]?.fail();
+    vi.advanceTimersByTime(1000);
+    expect(sources).toHaveLength(4);
+  });
+
+  test("lostAt stays the time of the first loss across failed attempts", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.fail();
+    const first = states.at(-1);
+    vi.advanceTimersByTime(1000);
+    sources[1]?.fail();
+    expect(states.at(-1)?.lostAt).toBe(first?.lostAt);
+  });
+
+  test("retryNow connects at once", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.fail();
+    stream.retryNow();
+    expect(sources).toHaveLength(2);
+    // The delayed retry that was waiting does not open a third source.
+    vi.advanceTimersByTime(60_000);
+    expect(sources).toHaveLength(2);
+  });
+
+  test("online and the page becoming visible retry at once", () => {
+    const { stream, sources, windowTarget, documentTarget } = setup();
+    stream.start();
+    sources[0]?.fail();
+    windowTarget.dispatchEvent(new Event("online"));
+    expect(sources).toHaveLength(2);
+    sources[1]?.fail();
+    documentTarget.dispatchEvent(new Event("visibilitychange"));
+    expect(sources).toHaveLength(3);
+  });
+
+  test("checks the board list after each error and stops when the board is gone", async () => {
+    let answer: "present" | "gone" = "present";
+    const { stream, sources, handlers } = setup(() => Promise.resolve(answer));
+    stream.start();
+    sources[0]?.fail();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sources).toHaveLength(2);
+    answer = "gone";
+    sources[1]?.fail();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(handlers.gone).toBe(1);
+    expect(sources).toHaveLength(2);
+  });
+});
+
+describe("one stream for the page", () => {
+  test("stop closes it; start is idempotent", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    stream.start();
+    expect(sources).toHaveLength(1);
+    stream.stop();
+    expect(sources[0]?.closed).toBe(true);
+  });
+});
+
+describe("parseEvent", () => {
+  test("accepts a create event with from null", () => {
+    expect(parseEvent(eventJson({ from: null, lane: "inbox", revision: 1 }))?.from).toBeNull();
+  });
+});
+
+describe("a connection that may be dead without the browser knowing", () => {
+  test("coming back online or visible while live opens a fresh stream", () => {
+    const { stream, sources, windowTarget, documentTarget } = setup();
+    stream.start();
+    sources[0]?.open();
+    windowTarget.dispatchEvent(new Event("online"));
+    expect(sources).toHaveLength(2);
+    expect(sources[0]?.closed).toBe(true);
+    documentTarget.dispatchEvent(new Event("visibilitychange"));
+    expect(sources).toHaveLength(3);
+  });
+
+  test("a long gap between two looks (the machine slept) opens a fresh stream", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    sources[0]?.open();
+    vi.advanceTimersByTime(60_000);
+    expect(sources).toHaveLength(1);
+    // The timers did not run for a minute: the clock jumps, then a look happens.
+    vi.setSystemTime(Date.now() + 120_000);
+    vi.advanceTimersByTime(5_000);
+    expect(sources).toHaveLength(2);
+  });
+});
+
+describe("a hidden page", () => {
+  test("a timer gap alone never reopens the stream; becoming visible does, once", () => {
+    const { stream, sources, documentTarget } = setup();
+    stream.start();
+    sources[0]?.open();
+    visible.value = false;
+    documentTarget.dispatchEvent(new Event("visibilitychange"));
+    // A hidden tab's timers run about once a minute: every tick looks like a long gap.
+    for (let minute = 0; minute < 10; minute += 1) {
+      vi.setSystemTime(Date.now() + 60_000);
+      vi.advanceTimersByTime(5_000);
+    }
+    expect(sources).toHaveLength(1);
+    visible.value = true;
+    documentTarget.dispatchEvent(new Event("visibilitychange"));
+    expect(sources).toHaveLength(2);
+    // The gap it saw while hidden is not counted again once visible.
+    vi.advanceTimersByTime(5_000);
+    expect(sources).toHaveLength(2);
+  });
+});

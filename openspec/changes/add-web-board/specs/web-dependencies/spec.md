@@ -87,7 +87,7 @@ While a card with open dependencies is dragged over `Implement`, the page SHALL 
 - **AND** `<c>` is shown in the `Blocked` section, not in the workable part, and the blocked count went up by one
 
 ### Requirement: Becoming unblocked
-When the last open dependency of a blocked card in `Implement` reaches Archive, whether moved in the page or by a change from elsewhere, the card SHALL move from `Blocked` to the workable part, be marked `unblocked` for two minutes, and be announced to assistive technology. Losing one of several blockers SHALL only remove that blocker.
+When the last open dependency of a blocked card in `Implement` reaches Archive, whether moved in the page or by a change from elsewhere, the card SHALL move from `Blocked` to the workable part, be marked `unblocked` for exactly two minutes (timed as for `updated` in `web-live-updates`), and be announced to assistive technology. Losing one of several blockers SHALL only remove that blocker.
 
 #### Scenario: Last blocker archived in the page
 - **GIVEN** card `<c>` in `implement` is blocked only by `<a>`, which is in `verify`
@@ -108,6 +108,19 @@ When the last open dependency of a blocked card in `Implement` reaches Archive, 
 - **GIVEN** card `<c>` was just marked `unblocked`
 - **WHEN** two minutes pass on the page's clock
 - **THEN** `<c>` is no longer marked `unblocked`
+
+### Requirement: Unreadable dependencies block
+A `depends_on` entry whose id does not match `^[a-z]{4}-[0-9]{4,}$` SHALL count as an open dependency that cannot be read: the card stays on the board, is blocked (in Implement it is in the `Blocked` section), and its blocker text and accessible description contain `unreadable dependency`. It SHALL stay blocked until a read of the board's cards no longer has that entry.
+
+#### Scenario: Bad dependency id blocks
+- **GIVEN** the API's list for `alpha` has card `<c>` in `implement` with `depends_on` `["not-an-id"]`
+- **WHEN** the user opens `/boards/alpha`
+- **THEN** `<c>` is shown in the `Blocked` section, its blocker text contains `unreadable dependency`, and its accessible description contains `unreadable dependency`
+
+#### Scenario: Unblocked once the entry is gone
+- **GIVEN** card `<c>` is shown in `Blocked` because of the unreadable entry `not-an-id`, and its other dependencies are in `archive`
+- **WHEN** a later read of `alpha`'s cards answers with `<c>`'s `depends_on` no longer containing `not-an-id`
+- **THEN** `<c>` is in the workable part of `Implement`, marked `unblocked`
 
 ### Requirement: Becoming blocked again
 When a dependency leaves Archive, every card in `Implement` that depends on it SHALL move into the `Blocked` section.

@@ -7,7 +7,7 @@ Keeps finished work out of the way without losing it: Archive takes little room 
 ## ADDED Requirements
 
 ### Requirement: Archive rail
-Archive SHALL be shown as a narrow rail after `Needs input`, showing its name and its `<recent>/<total>` count (see `web-board-view`) and no cards, until the user opens it. Opening it SHALL show its cards as a lane; the user SHALL be able to close it again. The rail SHALL start closed when the page loads.
+Archive SHALL be shown as a narrow rail after `Needs input`, showing its name and its `<recent>/<total>` count (see `web-board-view`) and no cards, until the user opens it. Opening it SHALL show its cards as a lane; the user SHALL be able to close it again with a control whose accessible name contains its visible text. The rail SHALL start closed when the page loads.
 
 Illustration only, not normative: [Archive opened](../../../../../design/board-mockup/archive-open-compact-light-1440.png).
 
@@ -21,6 +21,11 @@ Illustration only, not normative: [Archive opened](../../../../../design/board-m
 - **WHEN** the user activates the rail
 - **THEN** card `<d>` is shown in the open Archive lane
 - **AND** when the user activates its close control, `<d>` is no longer shown and the rail shows `1/1`
+
+#### Scenario: Close control named by its text
+- **GIVEN** the Archive rail of `/boards/alpha` is open
+- **WHEN** the accessibility tree is read
+- **THEN** the control that closes the rail has an accessible name that contains the control's visible text
 
 ### Requirement: Drop on the closed rail
 Dropping a card on the closed Archive rail SHALL move it to `archive` like a drop on any lane, without opening the rail.

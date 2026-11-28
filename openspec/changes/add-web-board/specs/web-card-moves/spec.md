@@ -59,6 +59,40 @@ Illustration only, not normative: [leaving Approve](../../../../../design/board-
 - **WHEN** the user drags `<a>` onto lane `Approve`
 - **THEN** no confirmation is shown and the API receives the move at once
 
+### Requirement: Confirmation while disconnected
+While the live connection is down, an open gate confirmation SHALL disable its confirm control and say that the move cannot be sent until the connection is back; neither activating the control nor Enter SHALL send anything, and `Cancel` SHALL still close it.
+
+#### Scenario: Connection lost with the confirmation open
+- **GIVEN** the confirmation for moving `<a>` from `Approve` to `Implement` is open
+- **WHEN** the Kaban server is stopped
+- **THEN** within five seconds the control `Approve` is disabled and the confirmation contains `until the connection is back`
+- **AND** clicking `Approve` and pressing Enter send no move request
+
+#### Scenario: Cancel still works while disconnected
+- **GIVEN** the confirmation for moving `<a>` from `Verify` to `Archive` is open and the connection is down
+- **WHEN** the user activates `Cancel`
+- **THEN** the confirmation closes and `<a>` is still in `Verify`
+
+### Requirement: Confirmation for a card that changed
+A gate confirmation SHALL apply to the card as it was when it opened. If the card's lane or revision changes, or the card is gone, while the confirmation is open, the confirmation SHALL close without sending a request, a notice SHALL say that the card changed and the move was not sent, and, only if keyboard focus was inside the confirmation, focus SHALL go to the card if it still exists; focus elsewhere stays where it is.
+
+#### Scenario: Card moved elsewhere while confirming
+- **GIVEN** the live connection is up and the confirmation for moving `<a>` from `Approve` to `Implement` is open
+- **WHEN** a client outside the page moves `<a>` to `propose` through the API
+- **THEN** within two seconds the confirmation is closed, a notice containing `<a>` and `not sent` is shown, and `<a>` in `Propose` has keyboard focus
+- **AND** the page sends no move request for `<a>`
+
+#### Scenario: Card gone while confirming
+- **GIVEN** the confirmation for moving `<a>` from `Verify` to `Archive` is open
+- **WHEN** a re-read of the board's cards answers without `<a>`
+- **THEN** the confirmation is closed, a notice containing `<a>` and `not sent` is shown, and the page sends no move request
+
+#### Scenario: Focus elsewhere is left alone
+- **GIVEN** the live connection is up, the composer is open, the confirmation for moving `<a>` from `Approve` to `Implement` is open, and the user has then put keyboard focus in the composer's `Title`
+- **WHEN** a client outside the page moves `<a>` to `propose` through the API
+- **THEN** within two seconds the confirmation is closed and a notice containing `<a>` and `not sent` is shown
+- **AND** keyboard focus is still in `Title`
+
 ### Requirement: The confirm control names the decision
 The confirm control SHALL be named by what the move means: out of `Approve`, `Approve` to `Implement`, `Send back` to `Propose` or `Inbox`, `Drop` to `Archive`, and `Move` otherwise; out of `Verify`, `Accept` to `Archive`, `Reject` to `Implement`, and `Move` otherwise.
 
@@ -127,7 +161,7 @@ After a move succeeds, the app SHALL announce it to assistive technology with a 
 - **THEN** the page's status message contains `<a>` and `Implement`
 
 ### Requirement: Refused move
-When the API answers a move with any status other than 200 (such as 400, 404, 413 or 415), the app SHALL put the card back in the lane it was in, show a notice containing the card's id and the API's `error` text, and re-read the board's cards. For 403 and 421 it SHALL also show the address advice of the `web-app-shell` spec.
+When the API answers a move with any status other than a success, 502 or 504 (for example 400, 404, 413, 415, or 500 even without a JSON body), the app SHALL put the card back where it was, show a notice containing the card's id and the API's `error` text when there is one, and re-read the board's cards. For 403 and 421 it SHALL also show the address advice of `web-app-shell`.
 
 #### Scenario: Move refused with 400
 - **GIVEN** card `<a>` is in `Inbox` and the API answers the next move with 400 and `{"error": "lane: invalid"}`
@@ -147,8 +181,14 @@ When the API answers a move with any status other than 200 (such as 400, 404, 41
 - **WHEN** the user moves `<a>` to `Propose`
 - **THEN** `<a>` is shown in `Inbox` again and the page shows a notice containing `<a>` and `content type must be application/json`
 
+#### Scenario: Move refused with 500 and no JSON
+- **GIVEN** card `<a>` is in `Inbox` and the API answers the next move with 500 and the plain-text body `Internal Server Error`
+- **WHEN** the user moves `<a>` to `Propose`
+- **THEN** `<a>` is shown in `Inbox` again and the page shows a notice containing `<a>` that does not contain `Could not reach the Kaban server`
+- **AND** the API then receives `GET /api/v1/boards/alpha/cards`
+
 ### Requirement: Server unreachable during a move
-When a move gets no answer, because the connection fails or no answer arrives within 10 seconds, the app SHALL put the card back in the lane it was in and show a notice containing the card's id and `Could not reach the Kaban server`.
+When a move gets no usable answer, because the connection fails, no answer arrives within 10 seconds, the answer is 502 or 504 from something in between, or a success answer's body is not the expected JSON, the app SHALL put the card back in the lane it was in and show a notice containing the card's id and `Could not reach the Kaban server`.
 
 #### Scenario: Server stopped before the move
 - **GIVEN** card `<a>` is in `Inbox`, and the API refuses connections for the next move while the live connection still shows `Live`
@@ -160,11 +200,39 @@ When a move gets no answer, because the connection fails or no answer arrives wi
 - **WHEN** the user drags `<a>` to `Propose`
 - **THEN** no later than 11 seconds after the drop, `<a>` is shown in `Inbox` again and a notice containing `<a>` and `Could not reach the Kaban server` is shown
 
+#### Scenario: 502 from the proxy
+- **GIVEN** card `<a>` is in `Inbox` and the next move is answered with 502 and no JSON body
+- **WHEN** the user moves `<a>` to `Propose`
+- **THEN** `<a>` is shown in `Inbox` again and a notice containing `<a>` and `Could not reach the Kaban server` is shown
+
+#### Scenario: Success with a broken body
+- **GIVEN** card `<a>` is in `Inbox` and the next move is answered with 200 and the body `not json`
+- **WHEN** the user moves `<a>` to `Propose`
+- **THEN** `<a>` is shown in `Inbox` again and a notice containing `<a>` and `Could not reach the Kaban server` is shown
+
+### Requirement: Focus after a failed move
+After a refused or unreachable move, keyboard focus SHALL be on the card in the lane it was put back in.
+
+#### Scenario: Focus returns to the rolled-back card
+- **GIVEN** card `<a>` is in `Inbox` and the API answers the next move with 400 and `{"error": "lane: invalid"}`
+- **WHEN** the user, with the keyboard only, moves `<a>` to `Propose` with its move control
+- **THEN** `<a>` is shown in `Inbox` again and has keyboard focus
+
 ### Requirement: Notices stay until dismissed
-A notice SHALL stay visible until the user dismisses it with its close control, and SHALL be shown within the page, not as a dialog.
+A notice SHALL stay visible until the user dismisses it with its close control, and SHALL be shown within the page, not as a dialog. Closing a notice about a card SHALL put keyboard focus on that notice's own card if it still exists; closing any other notice SHALL put focus back where it was before that notice took it.
 
 #### Scenario: Dismiss a notice
 - **GIVEN** the page shows a notice about a refused move
 - **WHEN** 30 seconds pass
 - **THEN** the notice is still shown
 - **AND** when the user activates its close control, the notice is gone
+
+#### Scenario: Focus after closing a notice
+- **GIVEN** a refused keyboard move of `<a>` left `<a>` in `Inbox` with keyboard focus and a notice about it
+- **WHEN** the user moves focus to the notice's close control and activates it with the keyboard
+- **THEN** the notice is gone and keyboard focus is on `<a>`
+
+#### Scenario: Each notice returns focus to its own card
+- **GIVEN** cards `<a>` and `<b>` are in `Inbox` and the API answers the next two moves with 400 and `{"error": "lane: invalid"}`
+- **WHEN** the user moves `<a>` to `Propose`, then `<b>` to `Propose`, and then closes the notice about `<a>` with the keyboard
+- **THEN** keyboard focus is on `<a>`, not on `<b>`

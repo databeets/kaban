@@ -1,0 +1,404 @@
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { failureText } from "../api/client";
+import type { Failure } from "../api/client";
+import type { Board as BoardInfo, Card } from "../api/types";
+import { LaneNavigator } from "../app/LaneNavigator";
+import { addressAdvice, useDeps } from "../app/deps";
+import { Composer } from "../compose/Composer";
+import type { EventBus } from "../live/bus";
+import { LANES, laneDef } from "../lanes";
+import type { LaneSlug } from "../lanes";
+import { useClock } from "../ui/clock";
+import { useFeedback } from "../ui/notices";
+import { useSettings } from "../ui/settings";
+import { GateConfirm } from "./GateConfirm";
+import { ArchiveRail, ImplementLane, Lane } from "./Lane";
+import { BoardContext } from "./context";
+import type { BoardApi } from "./context";
+import { deriveBoard } from "./derive";
+import { useDnd } from "./dnd";
+import { cardSelector, idNumber } from "./format";
+import { leavesGate } from "./gates";
+import { createCoalescer } from "./reread";
+import { initialState, reducer } from "./state";
+
+const FLASH_MS = 2600;
+
+/** One shown board: its cards, lanes, moves, composer and live changes. */
+export function Board({
+  board,
+  locked,
+  openSeq,
+  bus,
+  composerOpen,
+  composerSeq,
+  onComposerClose,
+  onCards,
+  stamp,
+}: {
+  board: BoardInfo;
+  /** Writes are disabled: the live connection is not up. */
+  locked: boolean;
+  /** Counts up on every stream open: re-read the cards. */
+  openSeq: number;
+  bus: EventBus;
+  composerOpen: boolean;
+  composerSeq: number;
+  onComposerClose: () => void;
+  /** Reports a list read, for the waiting badges. */
+  onCards: (boardKey: string, cards: readonly Card[], since: number) => void;
+  /** The page's change counter for the waiting index, read when a list read starts. */
+  stamp: () => number;
+}) {
+  const { client } = useDeps();
+  const { notify, announce } = useFeedback();
+  const { density } = useSettings();
+  const { now, mono, refresh, source: clockSource } = useClock();
+  const [state, dispatch] = useReducer(reducer, undefined, initialState);
+  const [loadError, setLoadError] = useState<Failure | null>(null);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [showOlder, setShowOlder] = useState(false);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const [navigatorShown, setNavigatorShown] = useState(false);
+  const [, setLayoutTick] = useState(0);
+  const boardRef = useRef<HTMLElement>(null);
+  const afterRender = useRef<(() => void) | null>(null);
+  const onCardsRef = useRef(onCards);
+  const alive = useRef(true);
+  const mutationRef = useRef(0);
+  const stampRef = useRef(stamp);
+  const announced = useRef(0);
+
+  useEffect(() => {
+    onCardsRef.current = onCards;
+    stampRef.current = stamp;
+  }, [onCards, stamp]);
+  useEffect(() => {
+    mutationRef.current = state.mutation;
+  }, [state.mutation]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  // A mark ends when its two minutes are up, not at the next periodic tick: a timer wakes the page
+  // at the earliest expiry and brings the clock up to date.
+  const view = useMemo(() => deriveBoard(state, now, mono), [state, now, mono]);
+  useEffect(() => {
+    const ends = Object.values(state.markers).map((marker) => marker.until);
+    if (ends.length === 0) return;
+    const wait = Math.max(0, Math.min(...ends) - clockSource.mono()) + 1;
+    const timer = setTimeout(() => {
+      refresh();
+      dispatch({ type: "tick", now: clockSource.mono() });
+    }, wait);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [state.markers, mono, refresh, clockSource]);
+
+  // Reading the cards: once on mount, after every stream open, and when an event names a card the
+  // page does not hold. At most one read runs at a time and one waits.
+  const rereadRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    rereadRef.current = createCoalescer(async () => {
+      const since = mutationRef.current;
+      const stampSince = stampRef.current();
+      const result = await client.listCards(board.key);
+      if (!alive.current) return;
+      if (result.ok) {
+        dispatch({ type: "listLoaded", cards: result.value, since, now: clockSource.mono() });
+        onCardsRef.current(board.key, result.value, stampSince);
+        setLoadError(null);
+      } else {
+        setLoadError(result);
+      }
+    });
+    return () => {
+      rereadRef.current = null;
+    };
+  }, [client, board.key, clockSource]);
+  useEffect(() => {
+    rereadRef.current?.();
+  }, [openSeq, board.key, client]);
+  useEffect(() => {
+    if (state.rereadSeq > 0) rereadRef.current?.();
+  }, [state.rereadSeq]);
+
+  useEffect(
+    () =>
+      bus.subscribe((event) => {
+        if (event.board === board.key)
+          dispatch({ type: "eventReceived", event, now: clockSource.mono() });
+      }),
+    [bus, board.key, clockSource],
+  );
+
+  useEffect(() => {
+    dispatch({ type: "tick", now: mono });
+  }, [mono]);
+
+  useEffect(() => {
+    for (const message of state.announcements) {
+      if (message.seq > announced.current) {
+        announced.current = message.seq;
+        announce(message.text);
+      }
+    }
+  }, [state.announcements, announce]);
+
+  // A confirmation closed because its card changed under it: say so; nothing was sent.
+  const voidedSeen = useRef(0);
+  useEffect(() => {
+    const voided = state.voided;
+    if (voided !== null && voided.seq > voidedSeen.current) {
+      voidedSeen.current = voided.seq;
+      // The confirmation is gone by now: if focus was inside it, it fell to the page and goes to
+      // the card; if it was somewhere else (the composer's Title, say), it stays there.
+      const active = document.activeElement;
+      if (active === null || active === document.body) {
+        document.querySelector<HTMLElement>(cardSelector(voided.id))?.focus();
+      }
+      notify(
+        `${voided.id} changed while you were deciding, so the move was not sent. Check where it is now and try again.`,
+        voided.id,
+      );
+    }
+  }, [state.voided, notify]);
+
+  // Actions that need the DOM after the next render: focusing a moved card, scrolling to a lane.
+  useLayoutEffect(() => {
+    const action = afterRender.current;
+    if (action !== null) {
+      afterRender.current = null;
+      action();
+    }
+  });
+  const later = (action: () => void) => {
+    afterRender.current = action;
+    setLayoutTick((value) => value + 1);
+  };
+  const focusCard = (id: string, scroll: boolean) => {
+    later(() => {
+      const element = boardRef.current?.querySelector<HTMLElement>(cardSelector(id));
+      if (element === null || element === undefined) return;
+      element.focus({ preventScroll: true });
+      if (scroll && typeof element.scrollIntoView === "function") {
+        element.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+  };
+
+  // The lane navigator shows only while some lane is outside the board's visible area.
+  useEffect(() => {
+    const root = boardRef.current;
+    if (root === null || typeof IntersectionObserver === "undefined") return;
+    const ratios = new Map<Element, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) ratios.set(entry.target, entry.intersectionRatio);
+        setNavigatorShown([...ratios.values()].some((ratio) => ratio < 0.98));
+      },
+      { root, threshold: [0, 0.25, 0.5, 0.75, 0.98, 1] },
+    );
+    for (const lane of root.querySelectorAll("[data-lane]")) observer.observe(lane);
+    return () => {
+      observer.disconnect();
+    };
+  }, [density, state.loaded]);
+
+  const startMove = (id: string, to: LaneSlug) => {
+    // No move starts while the connection is down, whatever asked for it (the confirmation's
+    // button is disabled too, but this is the guard that cannot be forgotten).
+    if (locked) return;
+    dispatch({ type: "moveStarted", id, lane: to });
+    void client.moveCard(board.key, id, to).then((result) => {
+      if (!alive.current) return;
+      if (result.ok) {
+        dispatch({ type: "moveSucceeded", card: result.value, now: clockSource.mono() });
+        return;
+      }
+      dispatch({ type: "moveFailed", id });
+      // The rolled-back card is a new element: give it the focus the old one may have had.
+      // (The element holding it is about to be replaced, so look at it before that happens.)
+      const active = document.activeElement;
+      if (
+        active === null ||
+        active === document.body ||
+        active.closest(cardSelector(id)) !== null
+      ) {
+        focusCard(id, false);
+      }
+      const advice = result.kind === "address" ? ` ${addressAdvice()}` : "";
+      notify(`${id} was not moved: ${failureText(result)}${advice}`, id);
+      if (result.kind !== "unreachable") rereadRef.current?.();
+    });
+  };
+
+  const requestMove = (id: string, to: LaneSlug, keyboard: boolean) => {
+    if (locked) return;
+    const card = state.cards[id];
+    if (card === undefined || state.pending[id] !== undefined || card.lane === to) return;
+    if (leavesGate(card.lane)) {
+      dispatch({
+        type: "confirmRequested",
+        id,
+        to,
+        from: card.lane,
+        revision: card.revision,
+      });
+      return;
+    }
+    startMove(id, to);
+    if (keyboard) focusCard(id, false);
+  };
+
+  const dnd = useDnd((id, lane) => {
+    requestMove(id, lane, false);
+  });
+
+  const jumpTo = (id: string) => {
+    if (view.cardOf(id) === undefined) return;
+    if (view.laneOf(id) === "archive") {
+      setArchiveOpen(true);
+      if (view.archiveOlder.some((card) => card.id === id)) setShowOlder(true);
+    }
+    setFlashId(id);
+    focusCard(id, true);
+  };
+  useEffect(() => {
+    if (flashId === null) return;
+    const timer = setTimeout(() => {
+      setFlashId(null);
+    }, FLASH_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [flashId]);
+
+  const goToLane = (lane: LaneSlug) => {
+    if (lane === "archive") setArchiveOpen(true);
+    later(() => {
+      const element = boardRef.current?.querySelector<HTMLElement>(`[data-lane="${lane}"]`);
+      if (
+        element !== null &&
+        element !== undefined &&
+        typeof element.scrollIntoView === "function"
+      ) {
+        element.scrollIntoView({ block: "nearest", inline: "start", behavior: "smooth" });
+      }
+    });
+  };
+
+  const api: BoardApi = {
+    density,
+    now,
+    view,
+    pending: state.pending,
+    locked,
+    dnd,
+    flashId,
+    confirmingId: state.confirm?.id ?? null,
+    requestMove,
+    jumpTo,
+  };
+
+  const confirmCard = state.confirm === null ? undefined : state.cards[state.confirm.id];
+  const confirm = state.confirm;
+  const cards = Object.values(state.cards);
+
+  const counts = {
+    text: Object.fromEntries(
+      LANES.map((lane) => [
+        lane.slug,
+        lane.slug === "archive"
+          ? `${String(view.archiveRecent.length)}/${String(view.lanes.archive.length)}`
+          : String(view.lanes[lane.slug].length),
+      ]),
+    ) as Record<LaneSlug, string>,
+    blocked: view.blocked.length,
+  };
+
+  if (!state.loaded) {
+    return (
+      <main className="board-msg" aria-label={`${board.name} board`}>
+        {loadError === null ? (
+          <p>Loading cards…</p>
+        ) : loadError.kind === "address" ? (
+          <p>{addressAdvice()}</p>
+        ) : loadError.kind === "refused" ? (
+          <p>The server refused to give the cards: {loadError.error}</p>
+        ) : (
+          <p>Could not reach the Kaban server. The cards will load when it is back.</p>
+        )}
+      </main>
+    );
+  }
+
+  return (
+    <BoardContext.Provider value={api}>
+      {navigatorShown ? <LaneNavigator counts={counts} onGo={goToLane} /> : null}
+      <main className="board" ref={boardRef} aria-label={`${board.name} board`}>
+        {LANES.filter((lane) => lane.slug !== "archive").map((lane) =>
+          lane.slug === "implement" ? (
+            <ImplementLane key={lane.slug} def={lane} />
+          ) : (
+            <Lane
+              key={lane.slug}
+              def={lane}
+              cards={view.lanes[lane.slug]}
+              boardEmpty={cards.length === 0}
+              top={
+                lane.slug === "inbox" && composerOpen ? (
+                  <Composer
+                    boardKey={board.key}
+                    cards={cards}
+                    locked={locked}
+                    focusSeq={composerSeq}
+                    onClose={onComposerClose}
+                    onCreated={(card) => {
+                      dispatch({ type: "cardCreated", card, now: clockSource.mono() });
+                    }}
+                  />
+                ) : undefined
+              }
+            />
+          ),
+        )}
+        <ArchiveRail
+          def={laneDef("archive")}
+          open={archiveOpen}
+          onOpen={() => {
+            goToLane("archive");
+          }}
+          onClose={() => {
+            setArchiveOpen(false);
+          }}
+          showOlder={showOlder}
+          onToggleOlder={() => {
+            setShowOlder((value) => !value);
+          }}
+        />
+      </main>
+      {confirm !== null && confirmCard !== undefined ? (
+        <GateConfirm
+          card={confirmCard}
+          from={confirm.from}
+          locked={locked}
+          to={confirm.to}
+          waitsOn={view.blockersOf(confirmCard).map((blocker) => idNumber(blocker.id))}
+          onConfirm={() => {
+            startMove(confirm.id, confirm.to);
+            focusCard(confirm.id, false);
+          }}
+          onCancel={() => {
+            dispatch({ type: "confirmCancelled" });
+            focusCard(confirm.id, false);
+          }}
+        />
+      ) : null}
+    </BoardContext.Provider>
+  );
+}

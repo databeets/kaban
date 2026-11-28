@@ -1,0 +1,75 @@
+import type { CardCreate } from "../api/types";
+import { textProblem } from "../api/text";
+
+export type FieldName = "title" | "dutyName" | "goal" | "repo" | "source";
+
+export interface ComposerValues {
+  title: string;
+  /** "" (none), "change", "note" or "duty". */
+  type: string;
+  dutyName: string;
+  goal: string;
+  /** "" (none), "1", "2" or "3". */
+  impact: string;
+  urgency: string;
+  repo: string;
+  source: string;
+  /** Picked dependency ids, in the order picked. */
+  dependsOn: string[];
+}
+
+export const emptyValues: ComposerValues = {
+  title: "",
+  type: "",
+  dutyName: "",
+  goal: "",
+  impact: "",
+  urgency: "",
+  repo: "",
+  source: "",
+  dependsOn: [],
+};
+
+export type Errors = Partial<Record<FieldName, string>>;
+
+export type Built = { ok: true; body: Omit<CardCreate, "actor"> } | { ok: false; errors: Errors };
+
+/** Checks every text field the way the server will, and builds the request without empty fields. */
+export function buildCreateRequest(values: ComposerValues): Built {
+  const errors: Errors = {};
+  const title = values.title.trim();
+  const dutyName = values.dutyName.trim();
+  const goal = values.goal.trim();
+  const repo = values.repo.trim();
+  const source = values.source.trim();
+
+  if (title === "") errors.title = "A title is required.";
+  const titleProblem = textProblem(values.title);
+  if (titleProblem !== undefined) errors.title = titleProblem;
+  if (values.type === "duty") {
+    if (dutyName === "") errors.dutyName = "A duty needs a name.";
+    else if (/\s/u.test(dutyName)) errors.dutyName = "A duty name cannot contain spaces.";
+    const problem = textProblem(values.dutyName);
+    if (problem !== undefined) errors.dutyName = problem;
+  }
+  for (const [name, raw] of [
+    ["goal", values.goal],
+    ["repo", values.repo],
+    ["source", values.source],
+  ] as const) {
+    const problem = textProblem(raw);
+    if (problem !== undefined) errors[name] = problem;
+  }
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+
+  const body: Omit<CardCreate, "actor"> = { title };
+  if (values.type === "change" || values.type === "note") body.type = values.type;
+  if (values.type === "duty") body.type = `duty:${dutyName}`;
+  if (goal !== "") body.goal = goal;
+  if (values.impact !== "") body.impact = Number(values.impact);
+  if (values.urgency !== "") body.urgency = Number(values.urgency);
+  if (repo !== "") body.repo = repo;
+  if (source !== "") body.source = source;
+  if (values.dependsOn.length > 0) body.depends_on = [...values.dependsOn];
+  return { ok: true, body };
+}

@@ -1,0 +1,147 @@
+import type { LaneSlug } from "../lanes";
+
+export interface Board {
+  key: string;
+  name: string;
+  created: string;
+}
+
+/** A card as the list endpoint returns it. */
+export interface Card {
+  id: string;
+  board: string;
+  title: string;
+  lane: LaneSlug;
+  type: string | null;
+  goal: string | null;
+  impact: number | null;
+  urgency: number | null;
+  source: string | null;
+  repo: string | null;
+  change: string | null;
+  depends_on: string[];
+  ai_budget_usd: number | null;
+  external_ref: string | null;
+  revision: number;
+  created: string;
+  updated: string;
+}
+
+/** A card as the create endpoint returns it. */
+export interface CardCreated extends Card {
+  body: string;
+}
+
+export interface CardMovedEvent {
+  id: string;
+  at: string;
+  source: string;
+  kind: "card.moved";
+  board: string;
+  card: string;
+  lane: LaneSlug;
+  from: LaneSlug | null;
+  revision: number;
+  key: string;
+  actor: string;
+}
+
+export interface BoardCreate {
+  key: string;
+  name: string;
+  actor: string;
+}
+
+/** Unset optional fields are left out, never sent as null. */
+export interface CardCreate {
+  title: string;
+  actor: string;
+  type?: string;
+  goal?: string;
+  impact?: number;
+  urgency?: number;
+  source?: string;
+  repo?: string;
+  depends_on?: string[];
+}
+
+export interface CardMove {
+  lane: LaneSlug;
+  actor: string;
+}
+
+export interface ApiError {
+  error: string;
+}
+
+export type JsonType = "string" | "integer" | "number" | "boolean" | "array" | "object" | "null";
+
+/**
+ * The JSON type of every key, written out so that code can check the keys against the server's
+ * OpenAPI document and against answers at run time. Typed as a Record over the interface's keys,
+ * so adding or removing a key in one place without the other fails the type check.
+ */
+export const boardFields: Record<keyof Board, readonly JsonType[]> = {
+  key: ["string"],
+  name: ["string"],
+  created: ["string"],
+};
+
+export const cardFields: Record<keyof Card, readonly JsonType[]> = {
+  id: ["string"],
+  board: ["string"],
+  title: ["string"],
+  lane: ["string"],
+  type: ["string", "null"],
+  goal: ["string", "null"],
+  impact: ["integer", "null"],
+  urgency: ["integer", "null"],
+  source: ["string", "null"],
+  repo: ["string", "null"],
+  change: ["string", "null"],
+  depends_on: ["array"],
+  ai_budget_usd: ["number", "null"],
+  external_ref: ["string", "null"],
+  revision: ["integer"],
+  created: ["string"],
+  updated: ["string"],
+};
+
+export const cardCreatedFields: Record<keyof CardCreated, readonly JsonType[]> = {
+  ...cardFields,
+  body: ["string"],
+};
+
+export const boardCreateFields: Record<keyof BoardCreate, readonly JsonType[]> = {
+  key: ["string"],
+  name: ["string"],
+  actor: ["string"],
+};
+export const boardCreateRequired: readonly (keyof BoardCreate)[] = ["key", "name", "actor"];
+
+/** The request body schema also lists `body`, `change`, `ai_budget_usd` and `external_ref`. */
+export const cardCreateFields: Record<keyof CardCreate, readonly JsonType[]> = {
+  title: ["string"],
+  actor: ["string"],
+  type: ["string", "null"],
+  goal: ["string", "null"],
+  impact: ["integer", "null"],
+  urgency: ["integer", "null"],
+  source: ["string", "null"],
+  repo: ["string", "null"],
+  depends_on: ["array"],
+};
+export const cardCreateRequired: readonly (keyof CardCreate)[] = ["title", "actor"];
+/** Keys of the server's create schema that this app never sends. */
+export const cardCreateUnused: readonly string[] = [
+  "body",
+  "change",
+  "ai_budget_usd",
+  "external_ref",
+];
+
+export const cardMoveFields: Record<keyof CardMove, readonly JsonType[]> = {
+  lane: ["string"],
+  actor: ["string"],
+};
+export const cardMoveRequired: readonly (keyof CardMove)[] = ["lane", "actor"];

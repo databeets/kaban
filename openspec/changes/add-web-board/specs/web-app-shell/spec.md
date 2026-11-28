@@ -42,7 +42,7 @@ The app SHALL work fully when its page and files are served with `Content-Securi
 
 #### Scenario: Whole flow with the policy applied
 - **GIVEN** the app is served with that policy and `nosniff` header
-- **WHEN** the user opens a board, adds a card with every composer field, drags a card from `Inbox` to `Propose`, moves a card out of `Approve` and confirms, opens and closes the Archive rail, switches to `Comfortable` and `Dark`, and opens `More`
+- **WHEN** the user opens a board, adds a card with every composer field (opening `More fields`), drags a card from `Inbox` to `Propose`, moves a card out of `Approve` and confirms, opens and closes the Archive rail, switches to `Comfortable` and `Dark`, and opens `More`
 - **THEN** each step behaves as in the other specs
 - **AND** the browser reports no content security policy violation for the page
 
@@ -76,6 +76,22 @@ When the app cannot read the board list because the server does not answer or an
 - **WHEN** the user activates `Retry`
 - **THEN** the page shows board `alpha` with its lanes
 
+### Requirement: Refused card read
+When a read of a board's cards is answered with a refusal (any non-success other than 502 or 504), the app SHALL show the server's `error` text, or the status when there is none, as a refusal, and SHALL NOT say that the Kaban server cannot be reached. The refusal SHALL stay shown only until a later read of that board's cards succeeds (such as the read when the stream connects, or a retry), which then shows the board.
+
+#### Scenario: Card read refused with 500
+- **GIVEN** board `alpha` exists, the API answers the page's first `GET /api/v1/boards/alpha/cards` with 500 and `{"error": "store failed"}`, and answers later reads normally
+- **WHEN** the user opens `/boards/alpha`
+- **THEN** the page shows text containing `store failed`, possibly only briefly
+- **AND** at no point does the page show `Cannot reach the Kaban server` or `Could not reach the Kaban server`
+- **AND** once a later read of `alpha`'s cards has succeeded, the page shows `alpha`'s lanes and no longer shows `store failed`
+
+#### Scenario: Every card read refused
+- **GIVEN** board `alpha` exists and the API answers every `GET /api/v1/boards/alpha/cards` from the page with 500 and `{"error": "store failed"}`
+- **WHEN** the user opens `/boards/alpha`
+- **THEN** the page shows text containing `store failed`, and still shows it 5 seconds later
+- **AND** the page shows neither `Cannot reach the Kaban server` nor `Could not reach the Kaban server`
+
 ### Requirement: Address refused by the server
 When the API answers 421 or 403 to any request, the app SHALL show text telling the user to open Kaban at `http://127.0.0.1:<port>` or `http://localhost:<port>`, with the port of the address the page was loaded from.
 
@@ -102,3 +118,33 @@ The app SHALL NOT use the browser's built-in alert, confirm or prompt dialogs, o
 - **GIVEN** a card is in `Approve`
 - **WHEN** the user drags it to `Implement`
 - **THEN** the confirmation appears in the page and no browser dialog opens
+
+### Requirement: Status announcements
+Each status announcement (completed moves, new cards, unblocked cards, connection changes) SHALL be added to the page's polite status region as an entry of its own and stay there for about 15 seconds, so that a later announcement never replaces an earlier one before it has been read.
+
+#### Scenario: Two announcements at the same moment
+- **GIVEN** card `<c>` in `implement` is blocked only by `<a>`, which is in `verify`
+- **WHEN** the user moves `<a>` to `Archive`, confirms with `Accept`, and the move succeeds
+- **THEN** the status region holds, at the same time, an entry containing `<c>` and `unblocked` and an entry containing `<a>` and `Archive`
+- **AND** both entries are still there 10 seconds later
+
+#### Scenario: Entries leave after a while
+- **GIVEN** the user moved a card to `Propose` and the status region holds an entry about it
+- **WHEN** 20 seconds pass
+- **THEN** that entry is no longer in the status region
+
+### Requirement: Notices region
+The notices SHALL be inside a region exposed to assistive technology with an accessible name containing `Notices`.
+
+#### Scenario: Named notices region
+- **GIVEN** the page shows a notice about a refused move
+- **WHEN** the accessibility tree is read
+- **THEN** the notice is inside a region whose name contains `Notices`
+
+### Requirement: Page not found
+An address outside `/api/` that is neither `/`, `/index.html` nor `/boards/<key>` SHALL show text containing `Page not found` and no lanes.
+
+#### Scenario: Unknown page address
+- **GIVEN** board `alpha` exists
+- **WHEN** the user opens `/settings`
+- **THEN** the page shows `Page not found` and no lane is shown

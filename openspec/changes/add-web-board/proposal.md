@@ -139,3 +139,29 @@ These were not raised at review. The specs assume them; correct any at approval.
 18. Until `add-web-app-serving` lands, the black-box checks run against the built app on its preview server, with `/api/` forwarded to a real Kaban server; scenarios that need a refusal, a delay or a later date are produced by the checker intercepting requests or setting the page's clock. The preview server sends the same content security policy and `nosniff` header as `add-web-app-serving`; it differs from that server only in answering a missing file under `/assets/` and a malformed path with `index.html` instead of a JSON 404, which no scenario relies on.
 19. The development server (used only by the builder) does not send the content security policy, because its live-reload code is injected inline; the preview server and the real server do.
 20. The address `/index.html` is treated like `/`.
+
+## Amended after the build (2026-11-28)
+
+The app was built, checked from outside and reviewed. Behaviours fixed or added after an independent code review, and the verifier's open questions on the board (`More` timing, Comfortable labels, an emptied board list, simultaneous announcements, the dependency picker), are now requirements with scenarios. The design records the builder's declared deviations (decision 23) and a need for a later backend change: a periodic stream event the browser can observe, so a silent stream can be detected.
+
+## Decided by the owner after the build (2026-11-28)
+
+1. **The add-card form: "Toggle for optional fields".** Title, type, goal, impact and urgency show when the composer opens; repo, source and dependencies sit behind a disclosure labelled `More fields`, as in the approved mock-up (spec `web-card-create`, design decision 19).
+2. **Colours: "Accept the built colours".** The colours as built, darkened where needed to meet the contrast standard, are the reference from now on; the mock-up's palette is out of date on those values and is updated as documentation (design decision 12, task 8.7).
+
+## Decided at Verify (2026-11-28)
+
+The board was taken to the Verify gate with the evidence report and a second independent review. Decision: fix the small items, then archive. Two choices were made:
+
+1. **A refused create names its card.** When a create is refused after the next card has been started, the notice names the refused card by its title, and what was typed since stays untouched; there is no restore control.
+2. **A malformed dependency counts as blocking.** A `depends_on` entry that cannot be read keeps its card on the board, blocked (in Implement, in the Blocked section) and marked as having an unreadable dependency, until a list read no longer contains the entry.
+
+The second review's other points are settled as scenarios (a hidden tab does not reopen the stream; a voided confirmation does not take focus from elsewhere; each notice returns focus to its own card; the Archive close control is named by its text; a refused card read is shown as a refusal), or as known limits in `design.md` under Risks.
+
+## Known gaps
+
+- Task 4.12, a walk through every scenario by hand in a Chromium-based browser and in Safari, was not done by a person before archive; it is carried as a known gap and its box stays unticked. Safari itself was never used: the WebKit checks ran in a WebKit-based test browser. The automated checks (all scenarios, three consecutive full runs in Chromium and WebKit) stand in for it.
+
+## Open for the owner
+
+Nothing is open.

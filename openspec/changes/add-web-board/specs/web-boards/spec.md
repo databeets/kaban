@@ -64,7 +64,7 @@ Illustration only, not normative: [board tabs and More](../../../../../design/bo
 - **THEN** the top bar shows `alpha` alone, marked as current, and the `More` control
 
 ### Requirement: More boards
-The top bar SHALL have a control named `More` that, when opened, re-reads the board list and lists every board in key order with its name and key, the current one marked, followed by `New board`. Choosing a board there SHALL show it and put it in the top bar in place of the least recently opened board other than the current one.
+The top bar SHALL have a control named `More` that, when opened, lists every board in key order with its name and key, the current one marked, followed by `New board`, and re-reads the board list, showing the re-read list within 5 seconds of opening (the list already held MAY show until then). Choosing a board there SHALL show it and put it in the top bar in place of the least recently opened board other than the current one.
 
 #### Scenario: More lists every board
 - **GIVEN** boards `beta` (name `Beta work`), `alpha` (name `Alpha project`), `gamma` and `delta` exist
@@ -79,7 +79,7 @@ The top bar SHALL have a control named `More` that, when opened, re-reads the bo
 #### Scenario: Board created elsewhere appears in More
 - **GIVEN** the user is on `/boards/alpha` and a client then creates board `zeta` through the API
 - **WHEN** the user opens `More`
-- **THEN** it lists `zeta`
+- **THEN** within 5 seconds of opening, it lists `zeta`
 
 ### Requirement: Waiting badge
 In the top bar and in `More`, each board other than the current one SHALL show the number of its cards in `approve`, `verify` or `needs-input` when that number is above zero, and nothing when it is zero. The number SHALL follow changes on that board within two seconds of the API's response to the change.

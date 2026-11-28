@@ -2,13 +2,13 @@
 
 Kaban is a kanban board that acts as the system of record for a personal "AI factory". Cards move through lanes (Inbox, Propose, Approve, Implement, Verify, Needs input, Archive), and moving a card triggers AI agent work.
 
-Status: first slice built (boards, cards, move events); see `openspec/changes/`.
+Status: first backend slice built (boards, cards, move events) and the first web board slice built; see `openspec/changes/`.
 
 Stack: Python managed with `uv` (for now).
 
 ## Version 1 scope
 
-- Backend only.
+- The backend, and a web board in `web/` (the app is described under "Web app" below).
 - Cards stored as Markdown files with YAML frontmatter.
 - An HTTP API over those cards.
 - A stream of `card.moved` events, available live and by polling.
@@ -17,7 +17,7 @@ Stack: Python managed with `uv` (for now).
 ## Planned layout
 
 - `server/`: the backend (first).
-- `web/`: the web frontend (later, same repo).
+- `web/`: the web frontend (a single-page board app; see "Web app" below).
 - `design/`: the approved board mock-up (`design/board-mockup/`) and the Kaban logo (`design/logo/`), as references.
 - The macOS app will live in its own repo.
 
@@ -105,7 +105,7 @@ The preview server sends the same `Content-Security-Policy` and `X-Content-Type-
 
 The app's API types are written by hand in `src/api/types.ts` and checked against the server's OpenAPI document. With a server running, `npm run api:snapshot` saves that document to `src/api/openapi.snapshot.json` (it uses `KABAN_PORT` too); the contract test reads the saved file.
 
-Quality gate, all of which must exit 0 (`npm run check` runs them in this order):
+Quality gate, all of which must exit 0 (`npm run check` runs them in this order, then `npm run check:contrast`):
 
 ```
 npm ci

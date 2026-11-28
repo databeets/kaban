@@ -1,0 +1,191 @@
+import type { LaneSlug } from "../lanes";
+import { isLaneSlug } from "../lanes";
+import { CARD_ID } from "./ids";
+import type {
+  Board,
+  BoardCreate,
+  Card,
+  CardCreate,
+  CardCreated,
+  CardMove,
+  JsonType,
+} from "./types";
+import { boardFields, cardCreatedFields, cardFields } from "./types";
+
+export const ACTOR = "owner";
+export const REQUEST_TIMEOUT_MS = 10_000;
+
+export type ApiResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; kind: "refused"; status: number; error: string }
+  | { ok: false; kind: "address"; status: number; error: string }
+  | { ok: false; kind: "unreachable" };
+
+export type Failure = Exclude<ApiResult<never>, { ok: true }>;
+
+type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+
+function jsonTypeOf(value: unknown): JsonType | "other" {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  switch (typeof value) {
+    case "string":
+      return "string";
+    case "boolean":
+      return "boolean";
+    case "number":
+      return Number.isInteger(value) ? "integer" : "number";
+    case "object":
+      return "object";
+    default:
+      return "other";
+  }
+}
+
+function matchesShape(value: unknown, shape: Record<string, readonly JsonType[]>): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Object.entries(shape).every(([key, types]) => {
+    const actual = jsonTypeOf(record[key]);
+    // An integer is also a number.
+    return (
+      actual !== "other" &&
+      (types.includes(actual) || (actual === "integer" && types.includes("number")))
+    );
+  });
+}
+
+function isBoard(value: unknown): value is Board {
+  return matchesShape(value, boardFields);
+}
+
+function isCard(value: unknown): value is Card {
+  if (!matchesShape(value, cardFields)) return false;
+  const card = value as Card;
+  return (
+    CARD_ID.test(card.id) &&
+    isLaneSlug(card.lane) &&
+    card.depends_on.every((id) => typeof id === "string")
+  );
+}
+
+function isCardCreated(value: unknown): value is CardCreated {
+  return matchesShape(value, cardCreatedFields) && isCard(value);
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+const UNREACHABLE: Failure = { ok: false, kind: "unreachable" };
+
+export interface Client {
+  listBoards: () => Promise<ApiResult<Board[]>>;
+  createBoard: (key: string, name: string) => Promise<ApiResult<Board>>;
+  listCards: (board: string) => Promise<ApiResult<Card[]>>;
+  createCard: (board: string, fields: Omit<CardCreate, "actor">) => Promise<ApiResult<CardCreated>>;
+  moveCard: (board: string, id: string, lane: LaneSlug) => Promise<ApiResult<Card>>;
+}
+
+export function createClient(
+  fetchImpl: FetchLike = (input, init) => fetch(input, init),
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Client {
+  async function request<T>(
+    method: "GET" | "POST",
+    path: string,
+    body: object | undefined,
+    parse: (json: unknown) => T | undefined,
+  ): Promise<ApiResult<T>> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The timeout covers the whole exchange, even when the platform ignores the abort signal.
+    const timeout = new Promise<Failure>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve(UNREACHABLE);
+      }, timeoutMs);
+    });
+    const exchange = async (): Promise<ApiResult<T>> => {
+      try {
+        const init: RequestInit = { method, signal: controller.signal };
+        if (body !== undefined) {
+          init.headers = { "Content-Type": "application/json" };
+          init.body = JSON.stringify(body);
+        }
+        const response = await fetchImpl(path, init);
+        let json: unknown;
+        try {
+          json = await response.json();
+        } catch {
+          json = undefined;
+        }
+        if (response.ok) {
+          const value = json === undefined ? undefined : parse(json);
+          return value === undefined ? UNREACHABLE : { ok: true, value };
+        }
+        const message = field(json, "error");
+        const error = typeof message === "string" ? message : "";
+        if (response.status === 403 || response.status === 421) {
+          return { ok: false, kind: "address", status: response.status, error };
+        }
+        // A gateway that cannot reach the server answers 502 or 504: that is no answer from it.
+        if (response.status === 502 || response.status === 504) return UNREACHABLE;
+        // Any other status is the server's answer, a refusal, even without a JSON body.
+        return {
+          ok: false,
+          kind: "refused",
+          status: response.status,
+          error: error !== "" ? error : `The server answered ${String(response.status)}`,
+        };
+      } catch {
+        return UNREACHABLE;
+      }
+    };
+    try {
+      return await Promise.race([exchange(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const enc = encodeURIComponent;
+  return {
+    listBoards: () =>
+      request("GET", "/api/v1/boards", undefined, (json) => {
+        const boards = field(json, "boards");
+        return Array.isArray(boards) && boards.every(isBoard) ? boards : undefined;
+      }),
+    createBoard: (key, name) => {
+      const body: BoardCreate = { key, name, actor: ACTOR };
+      return request("POST", "/api/v1/boards", body, (json) => (isBoard(json) ? json : undefined));
+    },
+    listCards: (board) =>
+      request("GET", `/api/v1/boards/${enc(board)}/cards`, undefined, (json) => {
+        const cards = field(json, "cards");
+        // One malformed card is left out; the rest of the list still shows.
+        // An entry of `depends_on` that is not an id is kept: the card shows it as unreadable.
+        return Array.isArray(cards) ? cards.filter(isCard) : undefined;
+      }),
+    createCard: (board, fields) => {
+      const body: CardCreate = { ...fields, actor: ACTOR };
+      return request("POST", `/api/v1/boards/${enc(board)}/cards`, body, (json) =>
+        isCardCreated(json) ? json : undefined,
+      );
+    },
+    moveCard: (board, id, lane) => {
+      const body: CardMove = { lane, actor: ACTOR };
+      return request("POST", `/api/v1/boards/${enc(board)}/cards/${enc(id)}/move`, body, (json) =>
+        isCard(json) ? json : undefined,
+      );
+    },
+  };
+}
+
+/** The text a notice shows for a failed request. */
+export function failureText(failure: Failure): string {
+  if (failure.kind === "unreachable") return "Could not reach the Kaban server";
+  return failure.error;
+}

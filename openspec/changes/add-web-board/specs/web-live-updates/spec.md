@@ -51,7 +51,7 @@ When the stream delivers an event for a card of the shown board that the page do
 - **THEN** two seconds later the page does not show `Beta only`
 
 ### Requirement: Changed cards are marked
-A card moved or created by a change from elsewhere SHALL be marked `updated` for two minutes; the app's own moves and creates SHALL NOT be marked.
+A card moved or created by a change from elsewhere SHALL be marked `updated` for exactly two minutes from when the mark was set, not until a later periodic check, and a system clock stepping backwards SHALL NOT end or hide the mark early. The app's own moves and creates SHALL NOT be marked.
 
 #### Scenario: Marker on a change from elsewhere
 - **GIVEN** the user is on `/boards/alpha` with the live connection up
@@ -64,8 +64,18 @@ A card moved or created by a change from elsewhere SHALL be marked `updated` for
 - **WHEN** the user moves card `<a>` from `Inbox` to `Propose` and the move succeeds
 - **THEN** two seconds later `<a>` is not marked `updated`
 
+#### Scenario: Marker ends at two minutes
+- **GIVEN** card `<a>` was just marked `updated` by a change from elsewhere
+- **WHEN** time passes on the page's clock
+- **THEN** `<a>` is still marked after 1 minute 55 seconds and no longer marked after 2 minutes 5 seconds
+
+#### Scenario: Clock stepping back
+- **GIVEN** card `<a>` was just marked `updated` by a change from elsewhere
+- **WHEN** the page's system clock is set back by one hour
+- **THEN** `<a>` is still marked `updated`, and the mark ends two minutes after it was set
+
 ### Requirement: Connection indicator
-The page SHALL always show the state of the live connection: `Live` while the stream is connected, `Reconnecting` for the first 10 seconds after it is lost, and `Offline` after that until it is back.
+The page SHALL always show the state of the live connection: `Connecting` until the stream first connects, `Live` while it is connected, `Reconnecting` for the first 10 seconds after it is lost, and `Offline` after that until it is back.
 
 #### Scenario: Connected
 - **GIVEN** the Kaban server is running
@@ -77,6 +87,12 @@ The page SHALL always show the state of the live connection: `Live` while the st
 - **WHEN** the Kaban server is stopped
 - **THEN** within five seconds the indicator shows `Reconnecting`
 - **AND** 15 seconds after the stop it shows `Offline`, and the cards last shown stay on the page
+
+#### Scenario: Connecting at start
+- **GIVEN** the page's first `GET /api/v1/events/stream` is held without an answer
+- **WHEN** the user opens `/boards/alpha`
+- **THEN** the indicator shows `Connecting` and activating `New card` opens no composer
+- **AND** once the stream is allowed to connect, the indicator shows `Live` and `New card` opens the composer
 
 ### Requirement: Out-of-date banner
 From the moment the stream is lost until it is back, the page SHALL show a banner containing `may be out of date` and a control named `Retry now`, which tries to connect at once.
@@ -93,8 +109,17 @@ Illustration only, not normative: [the offline banner](../../../../../design/boa
 - **WHEN** the user activates `Retry now`
 - **THEN** within two seconds the indicator shows `Live` and the banner is gone
 
+### Requirement: Connection changes announced
+When the stream is lost, the out-of-date banner SHALL be exposed to assistive technology as an alert, and the status region SHALL get an entry about it; when the stream is back, the status region SHALL get another entry. Both entries SHALL contain the word `connection`.
+
+#### Scenario: Loss and return announced
+- **GIVEN** the user is on `/boards/alpha` and the indicator shows `Live`
+- **WHEN** the Kaban server is stopped and, 20 seconds later, started again
+- **THEN** within five seconds of the stop an alert containing `may be out of date` is exposed and the status region gets an entry containing `connection`
+- **AND** within 15 seconds of the start the status region gets a further entry containing `connection`
+
 ### Requirement: Writes disabled while disconnected
-While the stream is not connected, the app SHALL NOT start a card move or a card create: cards SHALL NOT be draggable, move controls and `Add card` SHALL be disabled, and `New card` and the `N` key SHALL NOT open the composer. Text already typed in an open composer SHALL be kept.
+While the stream is not connected, including before it first connects, the app SHALL NOT start a card move or a card create: cards SHALL NOT be draggable, move controls and `Add card` SHALL be disabled, and `New card` and the `N` key SHALL NOT open the composer. Text already typed in an open composer SHALL be kept.
 
 #### Scenario: Drag refused while offline
 - **GIVEN** the banner is shown on `/boards/alpha` and card `<a>` is in `Inbox`
@@ -116,6 +141,52 @@ While the stream is not connected, the app SHALL NOT start a card move or a card
 - **WHEN** the banner appears and the user presses Enter in `Title`
 - **THEN** the API receives no card create, the composer still shows `Half typed`, and `Add card` is disabled
 - **AND** after the connection is back, `Add card` is enabled and still sends `Half typed`
+
+### Requirement: A list read never loses newer facts
+When a read of a board's cards completes, a card that was created, moved or changed in the page after that read started SHALL keep its newer state and SHALL NOT be removed, even if the answer lacks it. The same SHALL hold for the waiting counts of other boards.
+
+#### Scenario: Stale list after the app's own changes
+- **GIVEN** the API answers each of the page's card-list reads 3 seconds late, with the cards as they were when the read was requested, and card `<a>` is in `Inbox`
+- **WHEN** a client outside the page creates a card on `alpha` (starting a re-read), and while that read waits the user adds a card titled `Mine` and moves `<a>` to `Propose`, both succeeding
+- **THEN** after the late answer has arrived, the page still shows `Mine` in `Inbox` and `<a>` in `Propose`
+
+#### Scenario: Stale list after a change from elsewhere
+- **GIVEN** the API answers each of the page's card-list reads 3 seconds late, with the cards as they were when the read was requested, and `beta` shows no waiting count
+- **WHEN** the page's stream is cut and allowed again (starting a re-read of every board), and while that read waits a client moves a `beta` card to `approve`
+- **THEN** after the late answers have arrived, `beta` shows a waiting count of 1
+
+### Requirement: Events for an unknown board
+Events naming a board the page does not know SHALL lead to reading the board list and that board's cards with at most one read of each running and at most one waiting, however many such events arrive.
+
+#### Scenario: Burst of events for a new board
+- **GIVEN** the user is on `/boards/alpha` with the live connection up, and a client then creates board `zeta` through the API
+- **WHEN** the client creates 20 cards on `zeta`, one after another without pause
+- **THEN** from the first create until two seconds after the last, the page sends at most two `GET /api/v1/boards` and at most two `GET /api/v1/boards/zeta/cards`
+- **AND** `More` then lists `zeta`
+
+### Requirement: Fresh stream after sleep or return
+While the indicator shows `Live`, the app SHALL open a fresh stream and re-read the board list and every board's cards when the page becomes visible again, when the browser reports it is back online, or, while the page is visible, when its own timer notices a gap of more than about 20 seconds (the machine slept). While the page is hidden, a timer gap alone SHALL NOT reopen the stream or re-read.
+
+#### Scenario: Page visible again
+- **GIVEN** the user is on `/boards/alpha` with the indicator showing `Live`
+- **WHEN** the page is hidden and then shown again
+- **THEN** the API receives a new `GET /api/v1/events/stream` and a `GET /api/v1/boards/alpha/cards` from the page
+
+#### Scenario: Back online
+- **GIVEN** the user is on `/boards/alpha` with the indicator showing `Live`
+- **WHEN** the browser goes offline and then online again
+- **THEN** the API receives a new `GET /api/v1/events/stream` and a `GET /api/v1/boards/alpha/cards` from the page
+
+#### Scenario: Timer gap after sleep
+- **GIVEN** the user is on `/boards/alpha`, the page is visible and the indicator shows `Live`
+- **WHEN** the page's clock jumps forward by 30 seconds at once, without its timers running in between
+- **THEN** the API receives a new `GET /api/v1/events/stream` and a `GET /api/v1/boards/alpha/cards` from the page
+
+#### Scenario: Hidden page does not reopen on timer gaps
+- **GIVEN** the user is on `/boards/alpha` with the indicator showing `Live`, and the page is then hidden
+- **WHEN** the page's clock is advanced by 10 minutes while it stays hidden
+- **THEN** during those 10 minutes the page sends no new `GET /api/v1/events/stream` and no card-list or board-list read
+- **AND** when the page is shown again, it sends one new `GET /api/v1/events/stream` and re-reads `alpha`'s cards
 
 ### Requirement: Reconnect by itself
 While a board is shown and after losing its stream, for any reason including an error answer, the app SHALL try again by itself, waiting at most 10 seconds between attempts and never giving up, without the user reloading the page.
@@ -139,9 +210,14 @@ Each time the stream connects after having been lost, the app SHALL re-read the 
 - **THEN** within 15 seconds of the stream being allowed, lane `Inbox` shows `Missed it`
 
 ### Requirement: Board gone from the stream's view
-When reconnecting finds that the shown board is no longer listed by `GET /api/v1/boards`, the app SHALL stop reconnecting and show `Board <key> not found` as for an unknown board.
+When reconnecting finds that the shown board is no longer listed by `GET /api/v1/boards`, the app SHALL stop reconnecting and show `Board <key> not found` as for an unknown board; when the list has no boards at all, it SHALL show `No boards yet` instead.
 
 #### Scenario: Board no longer listed
 - **GIVEN** the user is on `/boards/alpha`, the stream connection is cut, and the next `GET /api/v1/boards` answers without `alpha`
 - **WHEN** the page tries to reconnect
 - **THEN** the page shows `Board alpha not found` and no lanes
+
+#### Scenario: Last board gone
+- **GIVEN** the user is on `/boards/alpha`, the only board, the stream connection is cut, and the next `GET /api/v1/boards` answers `{"boards": []}`
+- **WHEN** the page tries to reconnect
+- **THEN** the page shows `No boards yet` and the create-board form, does not show `Board alpha not found`, and shows no lanes

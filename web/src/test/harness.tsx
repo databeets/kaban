@@ -1,0 +1,276 @@
+import { act, render } from "@testing-library/react";
+import type { ApiResult, Client, Failure } from "../api/client";
+import type { Board, Card, CardCreated, CardMovedEvent } from "../api/types";
+import { App } from "../app/App";
+import type { Deps } from "../app/deps";
+import type { EventSourceLike } from "../live/stream";
+import type { LaneSlug } from "../lanes";
+import { iso, makeCard } from "./factory";
+
+/** A stand-in for the platform's EventSource that the test drives by hand. */
+export class FakeSource implements EventSourceLike {
+  onopen: ((event: Event) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  closed = false;
+  private listeners: ((event: MessageEvent<string>) => void)[] = [];
+  constructor(readonly url: string) {}
+  addEventListener(_type: "card.moved", listener: (event: MessageEvent<string>) => void) {
+    this.listeners.push(listener);
+  }
+  close() {
+    this.closed = true;
+  }
+  open() {
+    this.onopen?.(new Event("open"));
+  }
+  fail() {
+    this.onerror?.(new Event("error"));
+  }
+  send(event: CardMovedEvent) {
+    for (const listener of this.listeners) {
+      listener(new MessageEvent("card.moved", { data: JSON.stringify(event) }));
+    }
+  }
+}
+
+type Kind = "listBoards" | "createBoard" | "listCards" | "createCard" | "moveCard";
+
+export interface Call {
+  kind: Kind;
+  board?: string;
+  id?: string;
+  lane?: LaneSlug;
+  body?: unknown;
+  key?: string;
+  name?: string;
+}
+
+/** An in-memory Kaban server behind the client's interface. */
+export class FakeServer {
+  boards: Board[];
+  cards: Card[];
+  calls: Call[] = [];
+  private overrides = new Map<Kind, (() => Promise<ApiResult<never>>)[]>();
+  private nextNumber: number;
+
+  constructor(boards: Board[], cards: Card[] = []) {
+    this.boards = boards;
+    this.cards = cards;
+    this.nextNumber =
+      Math.max(0, ...cards.map((card) => Number(card.id.slice(card.id.indexOf("-") + 1)))) + 1;
+  }
+
+  /** The next request of this kind gets this failure. */
+  failNext(kind: Kind, failure: Failure) {
+    this.overrideNext(kind, () => Promise.resolve(failure));
+  }
+
+  /** The next request of this kind waits until the returned function is called. */
+  holdNext(kind: Kind): { release: (result?: Failure | ApiResult<unknown>) => void } {
+    let release: (result?: Failure | ApiResult<unknown>) => void = () => undefined;
+    this.overrideNext(
+      kind,
+      () =>
+        new Promise((resolve) => {
+          release = (result) => {
+            resolve((result ?? undefined) as never);
+          };
+        }),
+    );
+    return { release: (result) => release(result) };
+  }
+
+  private overrideNext(kind: Kind, answer: () => Promise<ApiResult<never>>) {
+    const list = this.overrides.get(kind) ?? [];
+    list.push(answer);
+    this.overrides.set(kind, list);
+  }
+
+  private async answer<T>(kind: Kind, real: () => ApiResult<T>): Promise<ApiResult<T>> {
+    const override = this.overrides.get(kind)?.shift();
+    if (override !== undefined) {
+      const result = await override();
+      // A held request released without a result goes on to the real answer.
+      if ((result as unknown) !== undefined) return result;
+    }
+    return real();
+  }
+
+  count(kind: Kind): number {
+    return this.calls.filter((call) => call.kind === kind).length;
+  }
+  callsOf(kind: Kind): Call[] {
+    return this.calls.filter((call) => call.kind === kind);
+  }
+
+  cardsOf(board: string): Card[] {
+    return this.cards.filter((card) => card.board === board);
+  }
+
+  /** Changes a card as another client would, returning the event the stream would carry. */
+  moveElsewhere(id: string, lane: LaneSlug): CardMovedEvent {
+    const card = this.cards.find((candidate) => candidate.id === id);
+    if (card === undefined) throw new Error(`no card ${id}`);
+    const from = card.lane;
+    card.lane = lane;
+    card.revision += 1;
+    card.updated = iso(0);
+    return this.eventFor(card, from);
+  }
+
+  createElsewhere(card: Card): CardMovedEvent {
+    this.cards.push(card);
+    return this.eventFor(card, null);
+  }
+
+  private eventFor(card: Card, from: LaneSlug | null): CardMovedEvent {
+    return {
+      id: `evt-${card.id}-${String(card.revision)}`,
+      at: card.updated,
+      source: "board",
+      kind: "card.moved",
+      board: card.board,
+      card: card.id,
+      lane: card.lane,
+      from,
+      revision: card.revision,
+      key: `${card.id}:${card.lane}:${String(card.revision)}`,
+      actor: "agent:test",
+    };
+  }
+
+  client: Client = {
+    listBoards: () => {
+      this.calls.push({ kind: "listBoards" });
+      return this.answer("listBoards", () => ({
+        ok: true,
+        value: this.boards.map((board) => ({ ...board })),
+      }));
+    },
+    createBoard: (key, name) => {
+      this.calls.push({ kind: "createBoard", key, name });
+      return this.answer("createBoard", () => {
+        const board: Board = { key, name, created: "2026-01-01T00:00:00Z" };
+        this.boards.push(board);
+        return { ok: true, value: board };
+      });
+    },
+    listCards: (board) => {
+      this.calls.push({ kind: "listCards", board });
+      return this.answer("listCards", () => ({
+        ok: true,
+        value: this.cardsOf(board).map((card) => ({ ...card })),
+      }));
+    },
+    createCard: (board, fields) => {
+      this.calls.push({ kind: "createCard", board, body: fields });
+      return this.answer<CardCreated>("createCard", () => {
+        const id = `task-${String(this.nextNumber).padStart(4, "0")}`;
+        this.nextNumber += 1;
+        const card: Card = makeCard({
+          id,
+          board,
+          title: fields.title,
+          type: fields.type ?? null,
+          goal: fields.goal ?? null,
+          impact: fields.impact ?? null,
+          urgency: fields.urgency ?? null,
+          repo: fields.repo ?? null,
+          source: fields.source ?? null,
+          depends_on: fields.depends_on ?? [],
+        });
+        this.cards.push(card);
+        return { ok: true, value: { ...card, body: "" } };
+      });
+    },
+    moveCard: (board, id, lane) => {
+      this.calls.push({ kind: "moveCard", board, id, lane });
+      return this.answer("moveCard", () => {
+        const card = this.cards.find((candidate) => candidate.id === id);
+        if (card === undefined) {
+          return { ok: false, kind: "refused", status: 404, error: "card not found" };
+        }
+        card.lane = lane;
+        card.revision += 1;
+        card.updated = iso(0);
+        return { ok: true, value: { ...card } };
+      });
+    },
+  };
+}
+
+export const board = (key: string, name = key): Board => ({
+  key,
+  name,
+  created: "2026-01-01T00:00:00Z",
+});
+
+export interface Rendered {
+  sources: FakeSource[];
+  /** The newest stream the page opened. */
+  source(): FakeSource;
+  /** Makes the stream connect, as the server answering would. */
+  connect(): Promise<void>;
+  /** Delivers events as the server's stream would. */
+  deliver(...events: CardMovedEvent[]): Promise<void>;
+}
+
+/** Lets pending promises and effects run. */
+export async function settle(times = 4): Promise<void> {
+  for (let index = 0; index < times; index += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+export async function renderApp(
+  server: FakeServer,
+  options: { path?: string; connect?: boolean } = {},
+): Promise<Rendered> {
+  window.history.replaceState(null, "", options.path ?? "/");
+  const sources: FakeSource[] = [];
+  const deps: Deps = {
+    client: server.client,
+    createSource: (url) => {
+      const source = new FakeSource(url);
+      sources.push(source);
+      return source;
+    },
+  };
+  render(<App deps={deps} />);
+  const rendered: Rendered = {
+    sources,
+    source: () => {
+      const source = sources.at(-1);
+      if (source === undefined) throw new Error("the page has not opened a stream");
+      return source;
+    },
+    connect: async () => {
+      await settle();
+      act(() => {
+        rendered.source().open();
+      });
+      await settle(8);
+    },
+    deliver: async (...events) => {
+      act(() => {
+        for (const event of events) rendered.source().send(event);
+      });
+      await settle(6);
+    },
+  };
+  await settle(8);
+  if (options.connect !== false && sources.length > 0) await rendered.connect();
+  return rendered;
+}
+
+/** The count shown in a lane's header (or on the closed Archive rail). */
+export function laneCount(name: string): string | undefined {
+  const lane = document.querySelector(`[role="group"][aria-label="${name}"]`);
+  return (
+    lane?.querySelector(".lane-h .cnt")?.textContent ??
+    lane?.querySelector(".rail .cnt")?.textContent ??
+    undefined
+  );
+}

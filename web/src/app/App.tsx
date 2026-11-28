@@ -1,0 +1,379 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { ApiResult } from "../api/client";
+import type { Board as BoardInfo, Card } from "../api/types";
+import { Board } from "../board/Board";
+import { createCoalescer } from "../board/reread";
+import { CreateBoardForm } from "../boards/CreateBoardForm";
+import { defaultBoard, parseRecent, pushRecent } from "../boards/recent";
+import { applyEvent, keepBoards, readAll, replaceBoard, waitingCount } from "../boards/waiting";
+import type { WaitingIndex } from "../boards/waiting";
+import { createBus } from "../live/bus";
+import { OfflineBanner } from "../live/ConnectionStatus";
+import { useLive } from "../live/useLive";
+import { FeedbackProvider, useFeedback } from "../ui/notices";
+import { SettingsProvider } from "../ui/settings";
+import { TopBar } from "./TopBar";
+import { DepsContext, addressAdvice, defaultDeps, useDeps } from "./deps";
+import type { Deps } from "./deps";
+import { boardPath, parsePath, pushPath, replacePath } from "./router";
+import type { Route } from "./router";
+import { STORAGE_KEYS, readStored, writeStored } from "./storage";
+
+type Load = "loading" | "ready" | "unreachable" | "address";
+
+function isTextField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLSelectElement ||
+    target instanceof HTMLTextAreaElement ||
+    target.isContentEditable
+  );
+}
+
+function Message({ children }: { children: ReactNode }) {
+  return <main className="board-msg">{children}</main>;
+}
+
+function Shell() {
+  const { client } = useDeps();
+  const { announce } = useFeedback();
+  const [boards, setBoards] = useState<BoardInfo[]>([]);
+  const [load, setLoad] = useState<Load>("loading");
+  const [route, setRoute] = useState<Route>(() => parsePath(window.location.pathname));
+  const [recent, setRecent] = useState<string[]>(() =>
+    parseRecent(readStored(STORAGE_KEYS.recentBoards)),
+  );
+  const [index, setIndex] = useState<WaitingIndex>({});
+  const [openSeq, setOpenSeq] = useState(0);
+  const [composer, setComposer] = useState<{ board: string | null; seq: number }>({
+    board: null,
+    seq: 0,
+  });
+  const bus = useMemo(() => createBus(), []);
+
+  const indexRef = useRef(index);
+  const boardsRef = useRef(boards);
+  const routeRef = useRef(route);
+  const recentRef = useRef(recent);
+  const started = useRef(false);
+  const stampRef = useRef(0);
+  const wasLost = useRef(false);
+
+  const updateIndex = useCallback((change: (current: WaitingIndex) => WaitingIndex) => {
+    indexRef.current = change(indexRef.current);
+    setIndex(indexRef.current);
+  }, []);
+
+  const currentKey: string | null =
+    route.kind === "board" && boards.some((board) => board.key === route.key) ? route.key : null;
+  const currentBoard = boards.find((board) => board.key === currentKey);
+  const currentKeyRef = useRef(currentKey);
+
+  useEffect(() => {
+    boardsRef.current = boards;
+    routeRef.current = route;
+    recentRef.current = recent;
+    currentKeyRef.current = currentKey;
+  });
+
+  const remember = useCallback((key: string) => {
+    const next = pushRecent(recentRef.current, key);
+    recentRef.current = next;
+    setRecent(next);
+    writeStored(STORAGE_KEYS.recentBoards, JSON.stringify(next));
+  }, []);
+
+  /** Shows a board: updates the address and the recency list. */
+  const show = useCallback(
+    (key: string, how: "push" | "replace") => {
+      if (how === "push") pushPath(boardPath(key));
+      else replacePath(boardPath(key));
+      const next: Route = { kind: "board", key };
+      routeRef.current = next;
+      setRoute(next);
+      remember(key);
+    },
+    [remember],
+  );
+
+  /** Takes a board list answer; the first success also settles which board `/` opens. */
+  const applyBoards = useCallback(
+    (result: ApiResult<BoardInfo[]>): BoardInfo[] | null => {
+      if (!result.ok) {
+        if (!started.current) setLoad(result.kind === "address" ? "address" : "unreachable");
+        return null;
+      }
+      boardsRef.current = result.value;
+      setBoards(result.value);
+      if (!started.current) {
+        started.current = true;
+        const keys = result.value.map((board) => board.key);
+        const where = routeRef.current;
+        if (where.kind === "root" && keys.length > 0) {
+          const key = defaultBoard(keys, recentRef.current);
+          if (key !== null) show(key, "replace");
+        } else if (where.kind === "board" && keys.includes(where.key)) {
+          remember(where.key);
+        }
+        setLoad("ready");
+      }
+      updateIndex((current) =>
+        keepBoards(
+          current,
+          result.value.map((board) => board.key),
+        ),
+      );
+      return result.value;
+    },
+    [remember, show, updateIndex],
+  );
+
+  const loadBoards = useCallback(
+    async (): Promise<BoardInfo[] | null> => applyBoards(await client.listBoards()),
+    [client, applyBoards],
+  );
+
+  useEffect(() => {
+    void client.listBoards().then(applyBoards);
+  }, [client, applyBoards]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const next = parsePath(window.location.pathname);
+      routeRef.current = next;
+      setRoute(next);
+      if (next.kind === "board" && boardsRef.current.some((board) => board.key === next.key)) {
+        remember(next.key);
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+    };
+  }, [remember]);
+
+  /** Reads the cards of the boards the index does not hold yet. */
+  const readNewBoards = useCallback(
+    async (list: readonly BoardInfo[]) => {
+      const keys = list
+        .map((board) => board.key)
+        .filter((key) => indexRef.current[key] === undefined);
+      const since = stampRef.current;
+      const results = await readAll(keys, (key) => client.listCards(key));
+      results.forEach((result, position) => {
+        const key = keys[position];
+        if (result.ok && key !== undefined) {
+          updateIndex((current) => replaceBoard(current, key, result.value, since));
+        }
+      });
+    },
+    [client, updateIndex],
+  );
+
+  const refreshBoards = useCallback(async () => {
+    const list = await loadBoards();
+    if (list !== null) await readNewBoards(list);
+  }, [loadBoards, readNewBoards]);
+
+  /** After every stream open: the board list, and the cards of every other board. */
+  const refreshAll = useCallback(async () => {
+    const list = await loadBoards();
+    if (list === null) return;
+    const keys = list.map((board) => board.key).filter((key) => key !== currentKeyRef.current);
+    const since = stampRef.current;
+    const results = await readAll(keys, (key) => client.listCards(key));
+    results.forEach((result, position) => {
+      const key = keys[position];
+      if (result.ok && key !== undefined) {
+        updateIndex((current) => replaceBoard(current, key, result.value, since));
+      }
+    });
+  }, [client, loadBoards, updateIndex]);
+
+  // Events for a board the page does not know yet come in bursts: one board-list read and one
+  // read of its cards at a time, with at most one more waiting.
+  const refreshRef = useRef(refreshBoards);
+  const coalescedRefresh = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    refreshRef.current = refreshBoards;
+    coalescedRefresh.current ??= createCoalescer(() => refreshRef.current());
+  }, [refreshBoards]);
+
+  const streamEnabled =
+    load === "ready" && !(route.kind === "board" && currentKey === null) && route.kind !== "other";
+  const live = useLive(streamEnabled, {
+    onOpen: () => {
+      setOpenSeq((value) => value + 1);
+      void refreshAll();
+    },
+    onEvent: (event) => {
+      stampRef.current += 1;
+      const result = applyEvent(indexRef.current, event, stampRef.current);
+      if (result.index !== indexRef.current) updateIndex(() => result.index);
+      if (result.unknownBoard) coalescedRefresh.current?.();
+      bus.emit(event);
+    },
+    checkBoard: async () => {
+      const list = await loadBoards();
+      if (list === null) return "unknown";
+      const key = currentKeyRef.current;
+      return key === null || list.some((board) => board.key === key) ? "present" : "gone";
+    },
+    onBoardGone: () => undefined,
+    onStateChange: (info) => {
+      // Say it, so that a screen-reader user hears that moves and adds are paused.
+      if (info.state === "lost" && !wasLost.current) {
+        wasLost.current = true;
+        announce("The connection to the Kaban server was lost; moving and adding cards is paused.");
+      } else if (info.state === "live" && wasLost.current) {
+        wasLost.current = false;
+        announce("The connection is back; moving and adding cards works again.");
+      }
+    },
+  });
+  const locked = live.info.state !== "live";
+
+  // `N` opens the composer, unless typing in a field, holding a modifier, or the stream is down.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "n" && event.key !== "N") return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      if (isTextField(event.target) || currentKeyRef.current === null || locked) return;
+      // Not while a confirmation or a move menu is open: Escape would then close both.
+      if (document.querySelector("dialog.confirm, .move-menu") !== null) return;
+      event.preventDefault();
+      setComposer((value) => ({ board: currentKeyRef.current, seq: value.seq + 1 }));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [locked]);
+
+  const onCards = useCallback(
+    (key: string, cards: readonly Card[], since: number) => {
+      updateIndex((current) => replaceBoard(current, key, cards, since));
+    },
+    [updateIndex],
+  );
+
+  const waiting = (key: string) => waitingCount(index, key);
+
+  let content: ReactNode;
+  if (load === "loading") {
+    content = <Message>Loading…</Message>;
+  } else if (load === "unreachable") {
+    content = (
+      <Message>
+        <p>Cannot reach the Kaban server.</p>
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => {
+            void loadBoards();
+          }}
+        >
+          Retry
+        </button>
+      </Message>
+    );
+  } else if (load === "address") {
+    content = (
+      <Message>
+        <p>The Kaban server refused this address. {addressAdvice()}</p>
+      </Message>
+    );
+  } else if (boards.length === 0) {
+    content = (
+      <Message>
+        <h1>No boards yet</h1>
+        <p>Create the first board to start.</p>
+        <CreateBoardForm
+          onCreated={(board) => {
+            setBoards([board]);
+            show(board.key, route.kind === "root" ? "replace" : "push");
+            void refreshBoards();
+          }}
+        />
+      </Message>
+    );
+  } else if (route.kind === "board" && currentBoard === undefined) {
+    content = (
+      <Message>
+        <h1>Board {route.key} not found</h1>
+        <p>Choose a board above, or create one under More.</p>
+      </Message>
+    );
+  } else if (route.kind === "other") {
+    content = (
+      <Message>
+        <h1>Page not found</h1>
+        <p>Choose a board above.</p>
+      </Message>
+    );
+  } else if (currentBoard !== undefined) {
+    content = (
+      <Board
+        key={currentBoard.key}
+        board={currentBoard}
+        locked={locked}
+        openSeq={openSeq}
+        bus={bus}
+        composerOpen={composer.board === currentBoard.key}
+        composerSeq={composer.seq}
+        onComposerClose={() => {
+          setComposer((value) => ({ ...value, board: null }));
+        }}
+        onCards={onCards}
+        stamp={() => stampRef.current}
+      />
+    );
+  }
+
+  const showingBoard = load === "ready" && currentBoard !== undefined;
+  return (
+    <div className="app">
+      <TopBar
+        boards={load === "ready" ? boards : []}
+        recent={recent}
+        current={currentKey}
+        waiting={waiting}
+        connection={load === "ready" && streamEnabled ? live.info : null}
+        canAdd={showingBoard}
+        addDisabled={locked}
+        onNewCard={() => {
+          setComposer((value) => ({ board: currentKey, seq: value.seq + 1 }));
+        }}
+        onSelectBoard={(key) => {
+          show(key, "push");
+        }}
+        onMoreOpen={() => {
+          void refreshBoards();
+        }}
+        onBoardCreated={(board) => {
+          setBoards((list) =>
+            list.some((item) => item.key === board.key) ? list : [...list, board],
+          );
+          show(board.key, "push");
+          void refreshBoards();
+        }}
+      />
+      {showingBoard ? <OfflineBanner info={live.info} onRetry={live.retryNow} /> : null}
+      {content}
+    </div>
+  );
+}
+
+export function App({ deps = defaultDeps }: { deps?: Deps }) {
+  return (
+    <DepsContext.Provider value={deps}>
+      <SettingsProvider>
+        <FeedbackProvider>
+          <Shell />
+        </FeedbackProvider>
+      </SettingsProvider>
+    </DepsContext.Provider>
+  );
+}

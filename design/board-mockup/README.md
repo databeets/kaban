@@ -22,6 +22,10 @@ The proposal of `add-web-board` sorts every behaviour shown here into one of thr
 - **Visual design:** follow this mock-up, but are not specified or checked as behaviour (colours, tags, goal colours, drag lift, empty-lane texts, explanatory copy in the gate confirmation, and similar).
 - **Later:** shown here but not built in the first slice (the live-change toast with Show, Undo, the per-lane `+`, the card detail panel, card totals per board in More). The waiting badges on the board tabs and in More are a requirement.
 
+## Palette update (2026-11-28)
+
+The owner accepted the colours the built app uses as the reference. The colour values in `index.html` now match `web/src/styles/tokens.css` in both themes: in the light set `--ink3` is `#555e6b`, `--ok` is `#167a3d` and `--bad` is `#b5312a`, darkened so that text meets WCAG AA contrast; `--g6` to `--g8` were added to both sets for the app's eight goal colours; the count in the "Needs input" header is no longer drawn at 80% opacity and archived cards at 90% instead of 82%. Layout and content are unchanged. The screenshots below were taken before this update and show the earlier values.
+
 ## Screenshots
 
 At 1x, from the final revision.
