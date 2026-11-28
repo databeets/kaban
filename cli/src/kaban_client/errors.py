@@ -1,0 +1,39 @@
+"""The three ways a call to the Kaban API can fail.
+
+Each carries a message that is ready to show to a person, and `status`, the
+HTTP status when there was an answer (the command line prints it with `--json`).
+"""
+
+
+class ClientError(Exception):
+    """Base class, so a caller can catch every failure of the client at once."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+class ApiRefused(ClientError):
+    """The server answered with a 4xx status and its own `error` text.
+
+    `message` is that text, unchanged.
+    """
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message, status)
+
+
+class Unreachable(ClientError):
+    """No HTTP answer arrived: nothing listens, the name did not resolve, the
+    server stayed silent too long, or an event stream broke off."""
+
+    def __init__(self, address: str, reason: str) -> None:
+        super().__init__(f"cannot reach {address}: {reason}")
+        self.address = address
+        self.reason = reason
+
+
+class UnexpectedAnswer(ClientError):
+    """Something answered, but not as the Kaban API does: a 3xx or 5xx status,
+    a body that is not JSON, or JSON of the wrong shape. Often a wrong `--url`."""

@@ -18,6 +18,7 @@ Stack: Python managed with `uv` (for now).
 
 - `server/`: the backend (first).
 - `web/`: the web frontend (a single-page board app; see "Web app" below).
+- `cli/`: the command-line client `kaban` (see "Command-line client" below).
 - `design/`: the approved board mock-up (`design/board-mockup/`) and the Kaban logo (`design/logo/`), as references.
 - The macOS app will live in its own repo.
 
@@ -36,8 +37,10 @@ Stack: Python managed with `uv` (for now).
 From the repository root:
 
 ```
-KABAN_DATA_DIR=/absolute/path/to/data uv run --project server kaban
+KABAN_DATA_DIR=/absolute/path/to/data uv run --project server kaban-server
 ```
+
+The server's command was renamed from `kaban` to `kaban-server`: the plain name `kaban` now belongs to the command-line client.
 
 Settings, all environment variables:
 
@@ -68,7 +71,7 @@ Build the app, then start the server with the built folder, from the repository 
 
 ```
 (cd web && npm run build)
-KABAN_WEB_DIR=web/dist uv run --project server kaban
+KABAN_WEB_DIR=web/dist uv run --project server kaban-server
 ```
 
 Open `http://127.0.0.1:4100/`. The app's own addresses such as `/boards/factory` answer with `index.html`, so a reload works. A missing file under `/assets/` answers 404. Files are read on each request, so a rebuild is served without a restart. Files under `assets/` are sent with `Cache-Control: public, max-age=31536000, immutable`, so every file there must have a fingerprinted name (Vite does this); a file whose bytes change under the same name would stay stale in browsers for a year.
@@ -81,6 +84,80 @@ uv run ruff check .
 uv run mypy
 uv run pytest
 ```
+
+## Command-line client
+
+`kaban` works a board from any shell, through the server's HTTP API alone. It is a separate `uv` project in `cli/` with no dependencies beyond the Python standard library, and it imports nothing from the server.
+
+Run it from the repository root without installing anything:
+
+```
+uv run --project cli kaban board list
+```
+
+Or install it once, so `kaban` is on your `PATH` (`--editable` makes it follow the checkout; after a change to `cli/pyproject.toml` add `--reinstall`):
+
+```
+uv tool install --editable ./cli
+```
+
+If the server was ever installed as a `uv` tool before it was renamed, that tool also owns the command `kaban` and the install above refuses. Run `uv tool uninstall kaban` first, then check that the remaining `kaban` is the client: `uv tool list` shows `kaban-cli`, and `command -v kaban` points into `uv`'s tool directory. An old checkout environment that is still activated can shadow the client until `uv sync --project server` is run again.
+
+Settings, each a flag or an environment variable (the flag wins), set once in the shell profile or the agent's environment:
+
+| What | Flag | Environment | Default |
+| --- | --- | --- | --- |
+| Server address | `--url` | `KABAN_URL`, else `KABAN_PORT` (meaning `http://127.0.0.1:<port>`) | `http://127.0.0.1:4100` |
+| Board | `--board`, `-b` | `KABAN_BOARD` | none: card commands refuse |
+| Actor | `--actor` | `KABAN_ACTOR` | none: every write refuses (use `owner`, or `agent:<name>`) |
+| Output | `--json` | none | readable text |
+
+An address is `http://` or `https://`, a host and an optional port, with no path. The settings flags may come before or after the command. Proxy variables are ignored.
+
+Commands, with the board and actor taken from the settings above (examples are for a server on port 4100):
+
+```
+export KABAN_ACTOR=owner KABAN_BOARD=factory
+kaban board create factory "The factory"       # one line: key and name
+kaban board list                               # one line per board, ordered by key
+kaban card add "Fix the login page" --body "The button does nothing."
+kaban card add "Write tests" --type duty:triage --impact 2 --urgency 3 --depends-on task-0001
+echo "A longer text" | kaban card add "From a pipe" --body-file -
+kaban card list --lane inbox                   # id, lane and title per card
+kaban card move task-0001 needs_input          # id, lane and revision
+kaban card wait task-0001 approve --timeout 600  # returns once the card is in the lane
+kaban watch                                    # one line per card move, as they happen
+```
+
+`card add` also takes `--goal`, `--source`, `--repo`, `--change`, `--external-ref`, `--ai-budget-usd` and a repeatable `--depends-on`. Lane names are accepted in any letter case with `_` or a space for `-`, so `needs_input` and `"Needs input"` both mean `needs-input`; the server judges the result. `watch` follows one board (`--board` or `KABAN_BOARD`) unless `--all-boards` is given, and ends with exit code 3 when the connection is lost, because the stream has no replay: restart it and read the card list again.
+
+A value follows its option after a space or `=` (a short option glued to its value, `-balpha`, is refused), and is always taken as it is, also when it starts with `-` (`--body "-v"`). Any other argument that starts with `-` must be an option (`-WIP`, `-5` and `-` are refused with exit code 2); text that starts with `-` goes after `--`, which comes after the command and its options (a `--` before the command is refused): `kaban card add --board factory -- "-WIP"`. With `--json`, standard output is only ever the API's JSON, so `--help` together with `--json` is a usage error (exit code 2). Text that cannot be encoded as UTF-8 in an argument is also a usage error.
+
+Text output is for people and may change; control characters and direction overrides in what the server sends are written as `\u001b` or `\u202e` in it and in error lines (a tab inside a title too). With `--json`, a command prints exactly the API's JSON response on one line (`watch` prints one event per line), and errors go to standard error as `{"error": "...", "status": 404}` with `status` `null` when there was no HTTP answer. **Agents should use `--json`, and `--timeout` on `card wait`** (a harness may cut off a long call; exit code 7 tells "still waiting" apart from failure).
+
+Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | success |
+| 1 | refused: the server answered 4xx other than 404 and 409; its own message is on standard error |
+| 2 | usage error, found before any request |
+| 3 | server unreachable (nothing listens, no complete answer in 10 seconds, `watch` lost its connection, or `card wait` could not reach the server at its start) |
+| 4 | not found (404) |
+| 5 | conflict (409) |
+| 6 | unexpected answer: a 3xx or 5xx, or something that is not the Kaban API (often a wrong `--url`) |
+| 7 | `card wait` ran out of time (the limit is on the whole call; after the server has once answered, `card wait` reconnects until then) |
+
+Quality gate, run from `cli/`:
+
+```
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy
+uv run pytest
+```
+
+The tests include a contract check against `cli/tests/openapi.snapshot.json`, a saved copy of the server's OpenAPI document. After any change to the server's API, start the server and run `uv run python scripts/snapshot_openapi.py [address]` from `cli/` to refresh it. An end-to-end test starts the real server with `uv run --project ../server kaban-server`.
 
 ## Web app
 
