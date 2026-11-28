@@ -17,7 +17,8 @@ The changes before this one (proposal, "Order with the changes in flight") add t
 - Revision list and current revision: `https://modelcontextprotocol.io/specification/versioning` names **`2026-07-28` as current**.
 - `2026-07-28`: `basic/index.md` (JSON-RPC rules, `_meta` keys, error-code ranges, statelessness), `basic/versioning.md` (per-request version, `UnsupportedProtocolVersionError` -32022, dual-era servers, the compatibility matrix), `basic/transports.md` and `basic/transports/stdio.md` (newline-delimited framing, standard error, shutdown, the `server/discover` probe), `basic/patterns/cancellation.md`, `server/discover.md`, `server/tools.md` (listing, calling, structured content, tool errors versus protocol errors, annotations, names), `server/utilities/caching.md` (`ttlMs` and `cacheScope` required on `server/discover` and `tools/list`), all under `https://modelcontextprotocol.io/specification/2026-07-28/`, and the schema source `schema/2026-07-28/schema.ts` in the `modelcontextprotocol/specification` repository (method list: there is no `ping` in this revision; `resultType` is required on every result; `CallToolResult`, `DiscoverResult`, `ServerCapabilities`, `ToolAnnotations`).
 - Legacy: `https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle.md` (the `initialize` handshake and its version negotiation) and `.../2025-11-25/server/tools.md` (`structuredContent` must be an object there; input validation errors are tool errors). The `2025-06-18` pages were not read separately: that revision is served exactly as `2025-11-25`, using only what both share (tools, `structuredContent`, `isError`), which is an assumption (Risks).
-- The Python SDK: its PyPI metadata (`mcp` 2.3.0 of 2026-10-02, with its dependency list), its repository README and its migration guide at `https://py.sdk.modelcontextprotocol.io/migration/`.
+- `2026-07-28` subscriptions: `.../2026-07-28/basic/patterns/subscriptions.md` (`subscriptions/listen`, its acknowledgement, its end).
+- The Python SDK: its PyPI metadata (`mcp` 2.3.0 of 2026-10-02, with its dependency list), its repository README, its migration guide at `https://py.sdk.modelcontextprotocol.io/migration/`, its client page `https://py.sdk.modelcontextprotocol.io/client/` and its protocol-versions page `https://py.sdk.modelcontextprotocol.io/protocol-versions/` (the client's three modes, used by the checks in decision 13).
 
 What the specs rely on from the protocol, in one place:
 
@@ -31,6 +32,7 @@ What the specs rely on from the protocol, in one place:
 | Errors | unknown tool and malformed call: -32602; input validation and business errors: `isError` results | same |
 | Transport | one JSON-RPC message per line, no embedded line feed, UTF-8; only MCP messages on stdout; stderr free; exit on end of input | same |
 | Cancellation | `notifications/cancelled`; the server may ignore it for a request already answered | same |
+| Subscriptions | `subscriptions/listen`: acknowledge with the honoured filter, then notifications; a completion result when the server ends it | none |
 
 ## Goals / Non-Goals
 
@@ -42,7 +44,7 @@ What the specs rely on from the protocol, in one place:
 
 **Non-Goals:**
 
-- Resources, prompts, completions, logging, sampling, elicitation, subscriptions, the Tasks extension, progress notifications.
+- Resources, prompts, completions, logging, sampling, elicitation, subscriptions that deliver anything, the Tasks extension, progress notifications.
 - The Streamable HTTP transport, authorization, several clients on one process.
 - A tool that waits on the event stream.
 - Dispatcher and owner operations (proposal, "Not offered").
@@ -98,7 +100,9 @@ No request is sent at start (proposal item 15). The tool list depends only on `a
 - **Reading:** `sys.stdin.buffer.readline(LIMIT + 1)` with `LIMIT = 4_194_304`. A read that returns more than `LIMIT` bytes without a line feed marks the line too long: the rest of it is read and dropped in chunks up to its line feed, and -32600 with `id` `null` is written. A trailing `\r\n` or `\n` is removed. A line that is empty or only spaces and tabs is skipped. End of input ends the loop, and the program exits 0.
 - **Writing:** at the very start of `run`, the program duplicates file descriptor 1 for its own use and points descriptor 1 and `sys.stdout` at standard error. So nothing else in the process (a stray `print`, a warning, a library) can ever write to the protocol channel. Each message is serialised (decision 11), encoded as UTF-8, written with one line feed and flushed. A failed write (the harness went away) ends the program quietly with exit 0, as `kaban watch` does for a closed pipe.
 - **Standard error** gets one line when the session starts (`kaban mcp: serving board alpha as agent:test`, or `all boards`, never the token) and nothing else in normal operation. An unexpected exception inside a call is caught around the handler: it is answered with -32603 (internal error), one line naming the exception type goes to standard error, and the loop goes on. No traceback is printed, because a traceback can show argument values.
-- **One at a time:** each line is answered before the next is read. Every HTTP request has the client core's 10-second limit, and a tool makes at most three, so no call blocks the loop for long. `notifications/cancelled` is therefore always about a request already answered and is ignored, which the cancellation page allows. Threads, a second reader and request ids in flight were rejected as unneeded for what is offered.
+- **Rate limit:** the start times of the last 10 `tools/call` requests are kept on the monotonic clock; a call whose start is less than one second after the tenth-last is answered at once with the tool error `{"error": "rate limit: at most 10 tool calls per second", "status": null, "hint": "Too many calls at once; wait a second and call again."}` and sends no request. Refused calls count too, so a harness looping on a refusal is slowed as well. The security section of the tools page says servers must rate limit tool invocations (decision 15).
+- **Subscriptions:** a modern `subscriptions/listen` request is acknowledged at once with `notifications/subscriptions/acknowledged`, `params: {"notifications": {}, "_meta": {"io.modelcontextprotocol/subscriptionId": <id>}}` (no notification type is honoured, so the filter is empty), and its id is kept in a set of open subscriptions. A `notifications/cancelled` naming it removes it, and nothing more is ever sent for it. At end of input, before exiting, each open one is answered with `{"resultType": "complete", "_meta": {"io.modelcontextprotocol/subscriptionId": <id>}}`, the graceful closure the subscriptions page describes. This is the only request that is not answered before the next line is read.
+- **One at a time:** each other request is answered before the next line is read. Every HTTP request has the client core's 10-second limit, and a tool makes at most three, so no call blocks the loop for long. `notifications/cancelled` is therefore always about a request already answered, which the cancellation page lets a server ignore, or about an open subscription. Threads, a second reader and request ids in flight were rejected as unneeded for what is offered.
 - **SIGINT and SIGTERM** keep their default behaviour (the process ends). The harness's normal way to stop the program is closing its input.
 
 ### 5. Opening, versions and protocol errors
@@ -112,15 +116,15 @@ No request is sent at start (proposal item 15). The tool list depends only on `a
 
 A request is then served in one of two eras, decided per request:
 
-- **Modern** when `params._meta` holds `io.modelcontextprotocol/protocolVersion`. Then `clientCapabilities` must be an object (else -32602), and the version must be `2026-07-28` (else -32022, `data: {"supported": ["2026-07-28"], "requested": <sent>}`). Results carry `resultType: "complete"` and, per the per-response fields, `_meta: {"io.modelcontextprotocol/serverInfo": {"name": "kaban", "version": <kaban-cli version>}}`.
-- **Legacy** when the process has answered an `initialize` and the request carries no protocol version in `_meta`. Results are the same objects without `resultType` and `_meta`.
+- **Modern** when `params._meta` holds `io.modelcontextprotocol/protocolVersion`. Then `clientCapabilities` must be an object (else -32602), and the version must be one of `2026-07-28`, `2025-11-25` and `2025-06-18` (else -32022, `data: {"supported": ["2026-07-28", "2025-11-25", "2025-06-18"], "requested": <sent>}`). With `2026-07-28`, results carry `resultType: "complete"` and, per the per-response fields, `_meta: {"io.modelcontextprotocol/serverInfo": {"name": "kaban", "version": <kaban-cli version>}}`.
+- **Legacy** when the process has answered an `initialize` and the request carries no protocol version in `_meta`, or when `_meta` names `2025-11-25` or `2025-06-18` (a client that took that version from the supported list). Results are the same objects without `resultType` and `_meta`.
 - `initialize` is always answered (legacy negotiation): `protocolVersion` is the client's when it is `2025-11-25` or `2025-06-18`, else `2025-11-25`; `capabilities: {"tools": {}}`; `serverInfo`; `instructions`. A second `initialize` is answered the same way.
 - `ping` is answered with `{}` in either era and before anything else (it is not in `2026-07-28`, but answering it costs nothing and legacy clients send it).
 - Anything else with neither modern `_meta` nor a prior `initialize`: -32602, message `missing _meta protocol fields; this server speaks 2026-07-28, or 2025-11-25 and 2025-06-18 after initialize`.
 
-Methods: `initialize`, `ping`, `server/discover` (served in either era, a legacy answer simply lacking `resultType`), `tools/list`, `tools/call`; every other method -32601. `tools/list` with a `cursor` is -32602, because the program never hands one out. `tools/call` with a `name` that is not a string or not a tool of the session, or `arguments` present and not an object, is -32602.
+Methods: `initialize`, `ping`, `server/discover` (served in either era, a legacy answer simply lacking `resultType`), `subscriptions/listen` (modern only, decision 4), `tools/list`, `tools/call`; every other method -32601. `tools/list` with a `cursor` is -32602, because the program never hands one out. `tools/call` with a `name` that is not a string or not a tool of the session, or `arguments` present and not an object, is -32602.
 
-`supportedVersions` and `data.supported` name only `2026-07-28` (proposal item 32). `capabilities` is `{"tools": {}}`: no `listChanged`, because the list never changes. `ttlMs` is 3,600,000 and `cacheScope` `"private"` on `server/discover` and `tools/list`: the answer depends on this process's settings, so it must not be shared across configurations.
+`supportedVersions` and `data.supported` are `["2026-07-28", "2025-11-25", "2025-06-18"]`, newest first (proposal item 32). The versioning page of `2026-07-28` (`https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning.md`, "Protocol Version Negotiation") says: "If the server does not implement the requested version (whether the version is unknown to the server, or is a known version the server has chosen not to support), it **MUST** respond with an `UnsupportedProtocolVersionError` listing the versions it does support:", and its example that follows, from a server that also serves the handshake, lists `"supported": ["2026-07-28", "2025-11-25"]`. This program supports `2025-06-18` as well, so it lists all three, and it serves a request whose `_meta` names a listed legacy version rather than refusing a version it claims. `capabilities` is `{"tools": {}}`: no `listChanged`, because the list never changes. `ttlMs` is 3,600,000 and `cacheScope` `"private"` on `server/discover` and `tools/list`: the answer depends on this process's settings, so it must not be shared across configurations.
 
 The `instructions` text, the same in both eras:
 
@@ -224,9 +228,16 @@ Rejected: escaping inside `structuredContent` too (it would no longer equal the 
 
 The name is the session's actor, or with a token the actor of `whoami` when identity is on (a token's holder may not know its name; the server does). With identity off and only a token set there is no name, and the tool says so. The workflow is read at each call, so a replaced workflow is seen at once. The result reflects the rules, not the moment: the server still judges the move, and `lane_revision` on `move_card` guards against a card that moved meanwhile.
 
-### 13. The builder's tests and the quality gate
+### 13. How the change is checked
 
-Run from `cli/`, as the client project documents:
+**The external checks** (the verifier's, not written by the builder) use two clients:
+
+- their own small client, which writes exact lines and compares exact fields, for every scenario that names messages;
+- an independent implementation, the protocol's official Python SDK client, `mcp` 2.3.0 (released 2026-10-02, so within the projects' `exclude-newer` rule), for "An independent client" in `mcp-server`. Its documentation offers three ways to open a session over standard input (`StdioServerParameters` with the command and environment): `mode="auto"`, the default, which sends one `server/discover` probe at `2026-07-28` and falls back to `initialize` only on an error; a pin, `mode="2026-07-28"`, which sends nothing before the first call; and `mode="legacy"`, which runs the `initialize` handshake and, by that page's example, lands on `2025-11-25`. In each, the checks open a session, list the tools (`list_tools()`), call `list_cards` (`call_tool(...)`, expecting `is_error` false) and call `show_card` for a missing card (expecting `is_error` true with `status` 404 in `structured_content`, and no raised `MCPError`, which the SDK raises for a JSON-RPC error). Its documentation gives no way to choose the version the handshake offers, so `2025-06-18` is covered by the checker's own client only.
+
+The SDK is installed in the checks' environment only. It is never a dependency of `cli/`.
+
+**The builder's own tests and the quality gate**, run from `cli/`, as the client project documents:
 
 ```
 uv run ruff format --check .
@@ -243,23 +254,44 @@ New tests, all in `cli/tests/`:
 - `test_mcp_process.py`: the program as a subprocess (`uv run kaban mcp`), checking that standard output holds only protocol lines, that a start-up refusal is exit 2 with one standard-error line and nothing read, that end of input is exit 0, and that the token appears nowhere.
 - The end-to-end test gains one session against the real server: the agent's run of the `mcp-tools` scenario with identity off, plus `allowed_moves` on a board with the `document-review` workflow.
 - The contract test gains the workflow path if `get_workflow` is added.
+- `test_mcp_sdk.py`: the same four steps in the SDK's three modes, run from a throwaway environment outside the project with `uv run --isolated --no-project --exclude-newer 2026-11-13T00:00:00Z --with mcp==2.3.0 python -I <script>`, where the script is a file under `cli/tests/sdk/` that pytest does not collect and that receives the program's command line and a stand-in's address as arguments. `--isolated --no-project --with` gives `uv` a temporary environment that is not the project's, so neither `pyproject.toml` nor `uv.lock` changes, and a test checks that `mcp` is absent from both. The test is skipped, with the reason printed, when `uv` cannot fetch the package (no network and an empty cache); it is not skipped otherwise.
 
 ### 14. Deliberately simple
 
 - One call at a time; cancellations ignored.
-- No resources, prompts, subscriptions, progress or logging notifications.
+- No resources, prompts, progress or logging notifications; subscriptions are acknowledged and deliver nothing.
 - A fixed tool list; no `listChanged`.
 - No output schemas; the API specs define the shapes.
 - The program checks schemas and leaves every other judgement to the server.
 - No reconnect logic: each call is a fresh request, so a server that went away and came back simply works again at the next call.
 - No configuration file; the harness's environment and options only.
 
+### 15. Where the specification asks more, and where this does less
+
+The rule for this design: where the specification gives a normative rule or an example for a behaviour specified here, it wins over a simpler choice. Followed beyond what the tools themselves need:
+
+- the supported-versions list of a dual-era server (decision 5, quoted there);
+- `server/discover` with cache hints, `resultType` and `serverInfo` on every modern result (basic/index, caching);
+- `subscriptions/listen` acknowledged and closed gracefully ("All implementations MUST support the base protocol, versioning, and the message patterns", basic/index);
+- the rate limit and the sanitised outputs ("Servers MUST: Validate all tool inputs; Implement proper access controls; Rate limit tool invocations; Sanitize tool outputs", server/tools, Security Considerations);
+- structured content also as serialised JSON text, deterministic tool order, tool names of the allowed characters (server/tools);
+- the legacy negotiation answer (`2025-11-25` lifecycle);
+- error codes only from the JSON-RPC set and those the specification defines (-32022), never others from its reserved range.
+
+Where this knowingly does less than the specification allows, each allowed by it:
+
+- cancellation of a running call is not acted on (calls are short and answered before the next line is read; a server MAY ignore a cancellation for a completed request);
+- no `listChanged`, icons, `title`s, output schemas, progress notifications, multi round-trip requests (input-required results) or extensions;
+- no notification types honoured on a subscription;
+- `ping` is also answered in the modern era, where the method no longer exists (an addition, harmless to clients that do not send it).
+
 ## Risks / Trade-offs
 
 - [Harnesses differ in which revision they speak, and the modern revision is four months old] → the program serves both eras on the same process. A harness that speaks only an older legacy revision such as `2024-11-05` is answered with `2025-11-25` and may disconnect; its results use only fields that revision also has, except `structuredContent`, which it ignores.
 - [`2025-06-18` served as `2025-11-25` without reading its pages separately] → only the fields both share are used; the builder reads the `2025-06-18` lifecycle and tools pages once (task 1.3) and stops if anything used here differs.
-- [`supportedVersions` names only `2026-07-28` while the versioning page's example of a dual-era server lists `2025-11-25` too] → a modern client that read `2025-11-25` from that list would have to fall back to `initialize`, which works; a modern request naming a legacy version in `_meta` is refused with -32022 either way. This is the orchestrator's to overrule (proposal item 32).
-- [The protocol's own advice is that servers rate limit tool calls] → not done: one harness, one process, one call at a time, and the server is local.
+- [A modern client reads `2025-11-25` from the supported list and sends it per request] → served as a legacy request, not refused (decision 5). A legacy client never does this.
+- [The dual-era opening is read from the specification by the same people who wrote the program] → the official SDK client drives it in all three of its modes, in the external checks and in the builder's own tests (decision 13).
+- [The rate limit refuses a burst from a harness that runs calls in parallel] → 10 per second is far above a model's pace; the refusal is a tool error that says to wait, so the model retries.
 - [A model edits on an old revision and loses the race] → the tool error carries the current card and says what to do; nothing is written.
 - [Untrusted text still reaches the model] → it is marked by JSON and declared as data in two places; it cannot be made harmless, only visible. The tools cannot act beyond the session's actor, board and the workflow's rules, which bounds what an injected instruction can do.
 - [A harness shows a protocol error for a tool name it cached from an older program version] → the tool list's `ttlMs` is one hour and the list is fixed per process; restarting the harness refreshes it.
