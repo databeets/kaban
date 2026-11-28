@@ -16,7 +16,15 @@ from kaban.board_service import (
 )
 from kaban.events import Event, EventHub, EventIdGenerator, Subscription
 from kaban.markdown_store import MarkdownStore
-from kaban.models import Board, Card, CardFileChanged, NewCard, card_number
+from kaban.models import (
+    Board,
+    Card,
+    CardFileChanged,
+    NewCard,
+    WorkflowFileChanged,
+    card_number,
+)
+from kaban.workflow import DEFAULT_WORKFLOW, Workflow
 
 
 class MemoryStore:
@@ -28,6 +36,9 @@ class MemoryStore:
         self.saves = 0
         # Ids of cards whose file a person is pretended to have changed.
         self.hand_edited: set[str] = set()
+        self.workflows: dict[str, Workflow] = {}
+        # Boards whose workflow file a person is pretended to have changed.
+        self.hand_edited_workflows: set[str] = set()
 
     def list_boards(self) -> list[Board]:
         return list(self.boards.values())
@@ -35,9 +46,23 @@ class MemoryStore:
     def get_board(self, key: str) -> Board | None:
         return self.boards.get(key)
 
-    def save_board(self, board: Board) -> None:
+    def save_board(self, board: Board, workflow: Workflow | None = None) -> None:
         self.saves += 1
+        if workflow is not None:
+            self.workflows[board.key] = workflow
         self.boards[board.key] = board
+
+    def get_workflow(self, board: str) -> Workflow:
+        return self.workflows.get(board, DEFAULT_WORKFLOW)
+
+    def check_workflow_file(self, board: str) -> None:
+        if board in self.hand_edited_workflows:
+            raise WorkflowFileChanged("changed on the disk")
+
+    def save_workflow(self, board: str, workflow: Workflow) -> None:
+        self.check_workflow_file(board)
+        self.saves += 1
+        self.workflows[board] = workflow
 
     def list_cards(self, board: str, lane: str | None = None) -> list[Card]:
         found = [c for (b, _), c in self.cards.items() if b == board]
@@ -193,6 +218,7 @@ def test_move_card() -> None:
             lane="propose",
             revision=2,
             lane_revision=2,
+            previous_lane="inbox",
             updated="2026-11-27T18:01:00Z",
         )
         assert s.store.cards[("alpha", card.id)] == moved

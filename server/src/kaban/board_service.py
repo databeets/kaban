@@ -5,21 +5,30 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 
-from kaban.events import Event, EventHub, EventIdGenerator, UpdatedEvent
+from kaban.events import (
+    Event,
+    EventHub,
+    EventIdGenerator,
+    UpdatedEvent,
+    WorkflowReplaced,
+)
 from kaban.models import (
     EDITABLE_FIELDS,
     Board,
+    BoardFolderNotEmpty,
     Card,
     CardChanges,
     CardFileChanged,
     CardIdTaken,
     InvalidValue,
     NewCard,
+    WorkflowFileChanged,
     check_actor,
     format_timestamp,
     utc_now,
 )
 from kaban.store import Store
+from kaban.workflow import MoveCheck, Workflow
 
 
 class ServiceError(Exception):
@@ -45,6 +54,31 @@ class StaleRevisionError(ConflictError):
             f"the card is at revision {card.revision}, not the revision sent"
         )
         self.card = card
+
+
+class MoveNotAllowedError(ConflictError):
+    """No transition of the board's workflow leads from the card's lane there.
+
+    A 409: the move clashes with where the card is now.
+    """
+
+
+class LanesInUseError(ConflictError):
+    """A workflow replacement would remove lanes that still hold cards.
+
+    It carries those lanes' slugs, in the current workflow's order.
+    """
+
+    def __init__(self, lanes: list[str]) -> None:
+        super().__init__(
+            f"the new workflow has no lane {', '.join(lanes)}, which still holds "
+            "cards; move the cards out first"
+        )
+        self.lanes = lanes
+
+
+class ForbiddenError(ServiceError):
+    """The actor's kind may not do this under the board's workflow. A 403."""
 
 
 class InvalidError(ServiceError):
@@ -85,16 +119,25 @@ class BoardService:
 
     def list_cards(self, board: str, lane: str | None = None) -> list[Card]:
         self.get_board(board)
+        if lane is not None:
+            self._check_lane(board, lane)
         return self._store.list_cards(board, lane)
 
-    async def create_board(self, key: str, name: str) -> Board:
+    def get_workflow(self, board: str) -> Workflow:
+        self.get_board(board)
+        return self._store.get_workflow(board)
+
+    async def create_board(
+        self, key: str, name: str, workflow: Workflow | None = None
+    ) -> Board:
+        """Create a board, with its own workflow or (without one) the default."""
         async with self._lock:
             if self._store.get_board(key) is not None:
                 raise ConflictError("a board with that key already exists")
             board = self._build(
                 lambda: Board(key=key, name=name, created=format_timestamp(self._now()))
             )
-            await self._save_board(board)
+            await self._save_board(board, workflow)
             return board
 
     async def create_card(self, board: str, new: NewCard, actor: str) -> Card:
@@ -119,7 +162,7 @@ class BoardService:
                 id=self._store.next_card_id(),
                 board=board,
                 title=new.title,
-                lane="inbox",
+                lane=self._store.get_workflow(board).start,
                 revision=1,
                 created=stamp,
                 updated=stamp,
@@ -197,9 +240,20 @@ class BoardService:
         actor: str,
         revision: int | None = None,
     ) -> Card:
+        """Move a card, if the board's workflow allows it to this actor.
+
+        The checks run in the order of the "Order of checks" spec: a malformed
+        move (400), then the workflow's rules (409 for no transition, then 403
+        for the wrong kind of actor), then the conflicts (a stale revision, a
+        hand-edited file).
+        """
         async with self._lock:
             self._build(lambda: check_actor(actor))
             card = self.get_card(board, card_id)
+            self._check_lane(board, lane)
+            # A move to the current lane is not a transition: no rules apply.
+            if card.lane != lane:
+                self._check_transition(board, card, lane, actor)
             if revision is not None:
                 self._check_revision(card, revision)
             # Before the no-op: a hand-edited card blocks every move, even one
@@ -213,12 +267,82 @@ class BoardService:
                     lane=lane,
                     revision=card.revision + 1,
                     lane_revision=card.revision + 1,
+                    previous_lane=card.lane,
                     updated=format_timestamp(self._now()),
                 )
             )
             await self._save_card(moved)
             self._publish(moved, from_lane=card.lane, actor=actor)
             return moved
+
+    async def replace_workflow(
+        self, board: str, workflow: Workflow, actor: str
+    ) -> Workflow:
+        """Make `workflow` the board's workflow; only an owner may.
+
+        In order: 403 for an actor who is not an owner under the current
+        workflow, 409 with the lanes that hold cards and would disappear, 409
+        for a workflow file changed by hand, then the no-op, then the write.
+        """
+        async with self._lock:
+            self._build(lambda: check_actor(actor))
+            self.get_board(board)
+            current = self._store.get_workflow(board)
+            if current.actor_kind(actor) != "owner":
+                raise ForbiddenError(
+                    f"only an owner of board {board} may replace its workflow, and "
+                    f"{actor} does not count as one"
+                )
+            occupied = {card.lane for card in self._store.list_cards(board)}
+            missing = [
+                slug
+                for slug in current.slugs
+                if slug in occupied and not workflow.has_lane(slug)
+            ]
+            if missing:
+                raise LanesInUseError(missing)
+            # Checked here, before the no-op, so that sending the same workflow
+            # after a hand edit is refused too; `save_workflow` checks again
+            # because the store never overwrites, whoever calls it.
+            try:
+                self._store.check_workflow_file(board)
+            except WorkflowFileChanged as error:
+                raise ConflictError(str(error)) from None
+            if workflow == current:
+                return current
+            try:
+                self._store.save_workflow(board, workflow)
+            except WorkflowFileChanged as error:
+                raise ConflictError(str(error)) from None
+            self._hub.publish(
+                WorkflowReplaced(
+                    id=self._event_ids.next_id(),
+                    at=format_timestamp(self._now()),
+                    board=board,
+                    actor=actor,
+                )
+            )
+            return workflow
+
+    def _check_lane(self, board: str, lane: str) -> None:
+        """A 400 for a lane the board's workflow does not have."""
+        if not self._store.get_workflow(board).has_lane(lane):
+            raise InvalidError(f'lane "{lane}" is not a lane of board {board}')
+
+    def _check_transition(self, board: str, card: Card, lane: str, actor: str) -> None:
+        """The workflow's rules for a move to another lane: 409, then 403."""
+        workflow = self._store.get_workflow(board)
+        kind = workflow.actor_kind(actor)
+        check = workflow.check_move(card.lane, lane, card.previous_lane, kind)
+        if check is MoveCheck.NO_TRANSITION:
+            raise MoveNotAllowedError(
+                f"the workflow of board {board} has no move from {card.lane} to {lane}"
+            )
+        if check is MoveCheck.WRONG_KIND:
+            raise ForbiddenError(
+                f"the move from {card.lane} to {lane} is not for {actor}, who counts "
+                f"as {kind} on board {board}"
+            )
 
     @staticmethod
     def _build[T](make: Callable[[], T]) -> T:
@@ -231,8 +355,11 @@ class BoardService:
     # The two saves are async so that a store which waits (a database, or a file
     # write moved to a thread) can be used inside the writer lock, which is what
     # keeps the check, the id and the save together.
-    async def _save_board(self, board: Board) -> None:
-        self._store.save_board(board)
+    async def _save_board(self, board: Board, workflow: Workflow | None) -> None:
+        try:
+            self._store.save_board(board, workflow)
+        except (BoardFolderNotEmpty, WorkflowFileChanged) as error:
+            raise ConflictError(str(error)) from None
 
     async def _save_card(self, card: Card) -> None:
         try:

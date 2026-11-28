@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from kaban.markdown_store import MarkdownStore
 from kaban.models import Board, Card
+from kaban.workflow import Workflow
 
 if TYPE_CHECKING:  # config imports this module, so import it for types only
     from kaban.config import Settings
@@ -18,7 +19,29 @@ class Store(Protocol):
 
     def get_board(self, key: str) -> Board | None: ...
 
-    def save_board(self, board: Board) -> None: ...
+    def save_board(self, board: Board, workflow: Workflow | None = None) -> None:
+        """Write a new board, with its own workflow if given (else the default).
+
+        The workflow is written first: a crash between the two leaves a board
+        folder without its board file, which refuses the next start, rather
+        than a board that silently runs with the default workflow.
+        """
+        ...
+
+    def get_workflow(self, board: str) -> Workflow:
+        """The board's workflow: its own, or the default if it was given none."""
+        ...
+
+    def check_workflow_file(self, board: str) -> None:
+        """Raise `WorkflowFileChanged` if the board's workflow file is not as the
+        store left it, including one that appeared or disappeared. A store with
+        nothing outside itself that can change does nothing."""
+        ...
+
+    def save_workflow(self, board: str, workflow: Workflow) -> None:
+        """Replace the board's workflow. Raises `WorkflowFileChanged` rather than
+        overwrite a file changed from outside; nothing is written then."""
+        ...
 
     def list_cards(self, board: str, lane: str | None = None) -> list[Card]:
         """The board's cards in ascending card number, optionally in one lane."""

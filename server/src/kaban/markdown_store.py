@@ -16,15 +16,25 @@ from kaban.frontmatter import (
 )
 from kaban.models import (
     Board,
+    BoardFolderNotEmpty,
     Card,
     CardFileChanged,
     CardIdTaken,
     StoreError,
+    WorkflowFileChanged,
     card_number,
     format_card_id,
 )
+from kaban.workflow import DEFAULT_WORKFLOW, Workflow
+from kaban.workflow_file import (
+    MAX_WORKFLOW_FILE_BYTES,
+    workflow_from_bytes,
+    workflow_to_text,
+)
 
-# What the store remembers of a card file's bytes: their length and SHA-256. Any
+WORKFLOW_FILE = "workflow.yaml"
+
+# What the store remembers of a file's bytes: their length and SHA-256. Any
 # method that notices a changed file would do; this one needs no clock or inode.
 type Fingerprint = tuple[int, str]
 
@@ -42,6 +52,12 @@ class MarkdownStore:
         self._cards: dict[str, dict[str, Card]] = {}
         # Per (board, card id): the card file as last read or written by us.
         self._fingerprints: dict[tuple[str, str], Fingerprint] = {}
+        # Boards with a workflow file; every other board has the default workflow.
+        self._workflows: dict[str, Workflow] = {}
+        # Per board: its workflow file as last read or written by us, or None when
+        # there was no file. "No file" is remembered too, so that a file a person
+        # adds to a default board is not overwritten either.
+        self._workflow_prints: dict[str, Fingerprint | None] = {}
         self._last_number = 0
         try:
             data_dir.mkdir(parents=True, exist_ok=True)
@@ -55,12 +71,97 @@ class MarkdownStore:
     def get_board(self, key: str) -> Board | None:
         return self._boards.get(key)
 
-    def save_board(self, board: Board) -> None:
-        path = self._boards_dir / board.key / "board.md"
+    def save_board(self, board: Board, workflow: Workflow | None = None) -> None:
+        folder = self._boards_dir / board.key
+        if board.key not in self._boards:
+            self._check_no_leftover_workflow(board.key)
+        path = folder / "board.md"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(board_to_text(board), encoding="utf-8", newline="")
+        # The workflow first: see `Store.save_board`.
+        if workflow is not None:
+            self._write_workflow(board.key, workflow)
+        try:
+            path.write_text(board_to_text(board), encoding="utf-8", newline="")
+        except BaseException:
+            if workflow is not None:
+                self._forget_new_workflow(board.key)
+            raise
         self._boards[board.key] = board
         self._cards.setdefault(board.key, {})
+        self._workflow_prints.setdefault(board.key, None)
+
+    def _check_no_leftover_workflow(self, key: str) -> None:
+        """Refuse a new board whose folder already holds a `workflow.yaml`.
+
+        That file is not ours. A board created over it would run with the
+        default workflow (or its own) now, and with that file after a restart.
+        """
+        path = self._workflow_path(key)
+        if path.exists() or path.is_symlink():
+            raise BoardFolderNotEmpty(
+                f"the folder of board {key} already holds a workflow.yaml the "
+                "server did not write; remove it, or move it out of the way, first"
+            )
+
+    def _forget_new_workflow(self, board: str) -> None:
+        """Undo `_write_workflow` for a board whose create failed after it.
+
+        The file is ours (we just created it), so it goes too: memory and disk are
+        then as they were before the create.
+        """
+        self._workflows.pop(board, None)
+        self._workflow_prints.pop(board, None)
+        self._workflow_path(board).unlink(missing_ok=True)
+
+    def get_workflow(self, board: str) -> Workflow:
+        return self._workflows.get(board, DEFAULT_WORKFLOW)
+
+    def check_workflow_file(self, board: str) -> None:
+        """Refuse if the workflow file differs from what we last read or wrote.
+
+        As for card files, a hand edit is not picked up while the server runs, so
+        writing over it would lose the person's change. A restart reads it.
+        """
+        path = self._workflow_path(board)
+        known = self._workflow_prints.get(board)
+        try:
+            on_disk: Fingerprint | None = _fingerprint(_read_regular_file(path))
+        except FileNotFoundError:
+            on_disk = None
+        except OSError as error:
+            raise WorkflowFileChanged(
+                f"the workflow file of board {board} cannot be read from the disk "
+                f"({error.strerror or error}); it counts as changed and the server "
+                "will not overwrite it"
+            ) from None
+        if on_disk != known:
+            raise WorkflowFileChanged(
+                f"the workflow file of board {board} was changed, added or removed "
+                "on the disk and the server will not overwrite it; a restart picks "
+                "the change up only if the file is still a valid workflow"
+            )
+
+    def save_workflow(self, board: str, workflow: Workflow) -> None:
+        self.check_workflow_file(board)
+        self._write_workflow(board, workflow)
+
+    def _write_workflow(self, board: str, workflow: Workflow) -> None:
+        """Write the file in one step, and remember it as ours."""
+        path = self._workflow_path(board)
+        data = workflow_to_text(workflow).encode("utf-8")
+        if self._workflow_prints.get(board) is None:
+            # No file of ours: never replace one that appeared in the meantime.
+            try:
+                _create_new_file(path, data)
+            except FileExistsError:
+                raise WorkflowFileChanged(
+                    f"a workflow file for board {board} appeared on the disk and "
+                    "the server will not overwrite it"
+                ) from None
+        else:
+            _replace_file(path, data)
+        self._workflow_prints[board] = _fingerprint(data)
+        self._workflows[board] = workflow
 
     def list_cards(self, board: str, lane: str | None = None) -> list[Card]:
         cards = self._cards.get(board, {}).values()
@@ -138,6 +239,9 @@ class MarkdownStore:
             for board in self._boards
         )
 
+    def _workflow_path(self, board: str) -> Path:
+        return self._boards_dir / board / WORKFLOW_FILE
+
     def _card_path(self, board: str, card_id: str) -> Path:
         return self._boards_dir / board / "cards" / f"{card_id}.md"
 
@@ -153,20 +257,47 @@ class MarkdownStore:
         board = _read(board_path, board_from_text)
         if board.key != board_dir.name:
             raise FileFormatError(f"{board_path}: key is not the folder name")
+        workflow = self._load_workflow(board.key, board_dir / WORKFLOW_FILE)
         self._boards[board.key] = board
         self._cards[board.key] = {}
         # Temporary names left by a crash in the middle of a write.
         for leftover in (board_dir / "cards").glob(".task-*.md.tmp"):
             leftover.unlink(missing_ok=True)
+        (board_dir / f".{WORKFLOW_FILE}.tmp").unlink(missing_ok=True)
         for card_path in sorted((board_dir / "cards").glob("*.md")):
             if _hidden(card_path):
                 continue
             card, fingerprint = _read_card(card_path)
             if card.board != board.key or card.id != card_path.stem:
                 raise FileFormatError(f"{card_path}: board or id does not match")
+            # Only the current lane: a previous lane may be one a replacement
+            # removed (it was empty then), and the card still loads.
+            if not workflow.has_lane(card.lane):
+                raise FileFormatError(
+                    f"{card_path}: lane {card.lane} is not a lane of the workflow "
+                    f"of board {board.key}"
+                )
             self._fingerprints[board.key, card.id] = fingerprint
             self._cards[board.key][card.id] = card
             self._last_number = max(self._last_number, card_number(card.id))
+
+    def _load_workflow(self, board: str, path: Path) -> Workflow:
+        """The board's workflow file if there is one, else the default.
+
+        Anything at that path counts as a file: a dangling link or a folder
+        there is an error, not "no workflow".
+        """
+        if not path.exists() and not path.is_symlink():
+            self._workflow_prints[board] = None
+            return DEFAULT_WORKFLOW
+        workflow, fingerprint = _read_bytes(
+            path,
+            lambda data: (workflow_from_bytes(data), _fingerprint(data)),
+            max_bytes=MAX_WORKFLOW_FILE_BYTES,
+        )
+        self._workflows[board] = workflow
+        self._workflow_prints[board] = fingerprint
+        return workflow
 
 
 def _write_temporary(path: Path) -> Path:
@@ -228,8 +359,11 @@ def _create_new_file(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _read_regular_file(path: Path) -> bytes:
+def _read_regular_file(path: Path, max_bytes: int | None = None) -> bytes:
     """Read a file's bytes, never blocking: a pipe or a directory is refused.
+
+    With `max_bytes`, at most one byte more than that is read, enough for the
+    caller to see that the file is too large without reading all of it.
 
     Opening a named pipe for reading would wait for a writer, and the server holds
     its writer lock while it reads. `O_NONBLOCK` returns at once, and the type is
@@ -240,7 +374,7 @@ def _read_regular_file(path: Path) -> bytes:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise OSError(errno.EINVAL, "not a regular file")
         with os.fdopen(descriptor, "rb", closefd=False) as handle:
-            return handle.read()
+            return handle.read(-1 if max_bytes is None else max_bytes + 1)
     finally:
         os.close(descriptor)
 
@@ -262,9 +396,11 @@ def _read_card(path: Path) -> tuple[Card, Fingerprint]:
     )
 
 
-def _read_bytes[T](path: Path, parse: Callable[[bytes], T]) -> T:
+def _read_bytes[T](
+    path: Path, parse: Callable[[bytes], T], max_bytes: int | None = None
+) -> T:
     try:
-        return parse(_read_regular_file(path))
+        return parse(_read_regular_file(path, max_bytes))
     except (OSError, UnicodeDecodeError) as error:
         raise FileFormatError(f"{path}: cannot read: {error}") from error
     except FileFormatError as error:

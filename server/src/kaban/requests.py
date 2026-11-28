@@ -1,13 +1,20 @@
 """Strict Pydantic models for request bodies. Strict mode refuses coercion."""
 
-from typing import Annotated, Any, ClassVar, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Self, cast
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SkipValidation,
+    model_validator,
+)
 from pydantic import StringConstraints as Str
 
-from kaban.lanes import Lane
 from kaban.models import BOARD_KEY_PATTERN, EDITABLE_FIELDS, CardChanges, NewCard
 from kaban.text import check_body, check_line, check_single_line
+from kaban.workflow import ActorKind, Display, LaneKind
 
 Line = Annotated[str, AfterValidator(check_line)]
 Body = Annotated[str, AfterValidator(check_body)]
@@ -29,6 +36,9 @@ class StrictModel(BaseModel):
     # A model for which null means something else (an edit clears the field, a
     # move refuses it) turns this off and handles null itself.
     null_means_unset: ClassVar[bool] = True
+    # Optional fields for which null is not "unset": it is kept, and the field's
+    # own check refuses it.
+    null_is_kept: ClassVar[frozenset[str]] = frozenset()
 
     @model_validator(mode="before")
     @classmethod
@@ -38,7 +48,9 @@ class StrictModel(BaseModel):
         return {
             key: value
             for key, value in data.items()
-            if value is not None or not _is_optional_field(cls, key)
+            if value is not None
+            or key in cls.null_is_kept
+            or not _is_optional_field(cls, key)
         }
 
 
@@ -51,10 +63,103 @@ def _is_optional_field(model: type[BaseModel], key: str) -> bool:
     return field is not None and not field.is_required()
 
 
+# A workflow definition in the request form. These models describe it in the
+# OpenAPI document only. The definition itself is not validated by them:
+# `parse_workflow` judges all of it, as it does a file, so every refusal names
+# its place the same way (`workflow.lanes[2].kind ...`), whichever rule it breaks.
+
+
+class LaneIn(StrictModel):
+    slug: str
+    name: SingleLine
+    kind: LaneKind
+    display: Display | None = None  # left out or null: column
+    skill: SingleLine | None = None
+    runner: SingleLine | None = None
+
+
+class TransitionIn(StrictModel):
+    # `from` is a Python keyword; the JSON key is still `from`.
+    source: str = Field(alias="from")
+    to: str
+    by: list[ActorKind]
+
+
+class ActorsIn(StrictModel):
+    """Names that count as owner or dispatcher; every other name is an agent."""
+
+    owner: list[Actor] | None = None
+    dispatcher: list[Actor] | None = None
+
+
+class WorkflowIn(StrictModel):
+    start: str
+    lanes: list[LaneIn]
+    transitions: list[TransitionIn]
+    actors: ActorsIn | None = None
+
+
+# A field holding a definition: Pydantic describes it as `WorkflowIn` and passes
+# the JSON on exactly as sent, unchecked. Its value can be any JSON value, which
+# is the type the type checker is given.
+if TYPE_CHECKING:
+    Definition = object
+else:
+    Definition = SkipValidation[WorkflowIn]
+
+
 class BoardCreate(StrictModel):
+    # A missing `workflow` means the default workflow. `null` is not "missing":
+    # it is kept and refused by `parse_workflow`, like any value that is not an
+    # object.
+    null_is_kept: ClassVar[frozenset[str]] = frozenset({"workflow"})
+
     key: BoardKey
     name: SingleLine
     actor: Actor
+    workflow: Definition = None
+
+    @property
+    def has_workflow(self) -> bool:
+        """True when the body names `workflow` (even as null, which is refused)."""
+        return "workflow" in self.model_fields_set
+
+
+class WorkflowReplace(StrictModel):
+    actor: Actor
+    workflow: Definition
+
+
+# The full form the API answers with: every key present.
+
+
+class LaneOut(BaseModel):
+    slug: str
+    name: str
+    kind: LaneKind
+    display: Display
+    skill: str | None
+    runner: str | None
+
+
+class TransitionOut(BaseModel):
+    source: str = Field(alias="from")
+    to: str
+    by: list[ActorKind]
+
+
+class ActorsOut(BaseModel):
+    owner: list[str]
+    dispatcher: list[str]
+
+
+class WorkflowOut(BaseModel):
+    """A board's workflow as `GET` and a successful `PUT` answer it."""
+
+    start: str
+    lanes: list[LaneOut]
+    transitions: list[TransitionOut]
+    actors: ActorsOut
 
 
 class CardCreate(StrictModel):
@@ -99,7 +204,9 @@ class CardCreate(StrictModel):
 class CardMove(StrictModel):
     null_means_unset: ClassVar[bool] = False
 
-    lane: Lane
+    # Any string: which lanes exist is the board's workflow's to say (a 400 from
+    # the service), not this model's.
+    lane: str
     actor: Actor
     revision: Revision | None = None
 
