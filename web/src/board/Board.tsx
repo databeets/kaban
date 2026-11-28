@@ -4,23 +4,26 @@ import { failureText } from "../api/client";
 import type { Failure } from "../api/client";
 import type { Board as BoardInfo, Card } from "../api/types";
 import { LaneNavigator } from "../app/LaneNavigator";
+import type { NavigatorEntry } from "../app/LaneNavigator";
 import { addressAdvice, useDeps } from "../app/deps";
 import { Composer } from "../compose/Composer";
+import { draftReducer, initialDraft } from "../compose/draft";
 import type { EventBus } from "../live/bus";
-import { LANES, laneDef } from "../lanes";
-import type { LaneSlug } from "../lanes";
 import { PanelHost } from "../panel/PanelHost";
 import type { PanelSync } from "../panel/usePanelCard";
 import { usePanelRoot } from "../panel/root";
 import { useClock } from "../ui/clock";
 import { useFeedback } from "../ui/notices";
 import { useSettings } from "../ui/settings";
+import { wordingFor } from "../workflow/wording";
+import type { LaneSlug, Workflow } from "../workflow/types";
 import { GateConfirm } from "./GateConfirm";
-import { ArchiveRail, ImplementLane, Lane } from "./Lane";
+import { LaneView } from "./Lane";
 import { BoardContext } from "./context";
 import type { BoardApi } from "./context";
-import { deriveBoard } from "./derive";
+import { countText, deriveBoard } from "./derive";
 import { useDnd } from "./dnd";
+import { useFolds } from "./folds";
 import { cardSelector, idNumber } from "./format";
 import { leavesGate } from "./gates";
 import { createCoalescer } from "./reread";
@@ -31,6 +34,9 @@ const FLASH_MS = 2600;
 /** One shown board: its cards, lanes, moves, composer and live changes. */
 export function Board({
   board,
+  workflow,
+  workflowFailure,
+  onWorkflowRead,
   locked,
   openSeq,
   bus,
@@ -46,6 +52,12 @@ export function Board({
   onDirtyChange,
 }: {
   board: BoardInfo;
+  /** The board's workflow, once the page holds it; the board is drawn only then. */
+  workflow: Workflow | null;
+  /** Why the workflow could not be read, while the page holds none. */
+  workflowFailure: Failure | null;
+  /** Reads the board's workflow again (`Retry`, and after a refused move or an unknown lane). */
+  onWorkflowRead: () => void;
   /** Writes are disabled: the live connection is not up. */
   locked: boolean;
   /** Counts up on every stream open: re-read the cards. */
@@ -70,16 +82,22 @@ export function Board({
   const { notify, announce } = useFeedback();
   const { density } = useSettings();
   const { now, mono, refresh, source: clockSource } = useClock();
-  const [state, dispatch] = useReducer(reducer, undefined, initialState);
+  const [state, dispatch] = useReducer(reducer, workflow, initialState);
+  const [draft, dispatchDraft] = useReducer(draftReducer, undefined, initialDraft);
   const [loadError, setLoadError] = useState<Failure | null>(null);
-  const [archiveOpen, setArchiveOpen] = useState(false);
-  const [showOlder, setShowOlder] = useState(false);
+  const folds = useFolds(state.workflow);
+  /** The control of the composer that holds the focus; a closed composer starts at `Title`. */
+  const composerFocus = useRef<number | null>(0);
+  useEffect(() => {
+    if (!composerOpen) composerFocus.current = 0;
+  }, [composerOpen]);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [navigatorShown, setNavigatorShown] = useState(false);
   const [, setLayoutTick] = useState(0);
   const boardRef = useRef<HTMLElement>(null);
   const afterRender = useRef<(() => void) | null>(null);
   const onCardsRef = useRef(onCards);
+  const onWorkflowReadRef = useRef(onWorkflowRead);
   const alive = useRef(true);
   const mutationRef = useRef(0);
   const stampRef = useRef(stamp);
@@ -97,8 +115,17 @@ export function Board({
 
   useEffect(() => {
     onCardsRef.current = onCards;
+    onWorkflowReadRef.current = onWorkflowRead;
     stampRef.current = stamp;
-  }, [onCards, stamp]);
+  }, [onCards, onWorkflowRead, stamp]);
+  // The workflow the page holds is the one the board is drawn and judged by: it goes through the
+  // reducer, which closes a confirmation offered under rules that no longer hold.
+  useEffect(() => {
+    if (workflow !== null) dispatch({ type: "workflowLoaded", workflow });
+  }, [workflow]);
+  useEffect(() => {
+    if (state.workflowRereadSeq > 0) onWorkflowReadRef.current();
+  }, [state.workflowRereadSeq]);
   useEffect(() => {
     mutationRef.current = state.mutation;
     stateRef.current = state;
@@ -113,6 +140,8 @@ export function Board({
   // A mark ends when its two minutes are up, not at the next periodic tick: a timer wakes the page
   // at the earliest expiry and brings the clock up to date.
   const view = useMemo(() => deriveBoard(state, now, mono), [state, now, mono]);
+  const drawn = state.loaded && state.workflow !== null;
+  const laneKey = view.workflow.lanes.map((lane) => lane.slug).join(",");
   useEffect(() => {
     const ends = Object.values(state.markers).map((marker) => marker.until);
     if (ends.length === 0) return;
@@ -189,7 +218,7 @@ export function Board({
   useEffect(
     () =>
       bus.subscribe((event) => {
-        if (event.board !== board.key) return;
+        if (event.board !== board.key || event.kind === "workflow.replaced") return;
         if (event.kind === "card.moved") {
           dispatch({ type: "eventReceived", event, now: clockSource.mono() });
           return;
@@ -245,6 +274,11 @@ export function Board({
     }
   }, [state.voided, notify]);
 
+  // The view as last drawn, for actions that run after the next render.
+  const viewRef = useRef(view);
+  useLayoutEffect(() => {
+    viewRef.current = view;
+  });
   // Actions that need the DOM after the next render: focusing a moved card, scrolling to a lane.
   useLayoutEffect(() => {
     const action = afterRender.current;
@@ -265,7 +299,16 @@ export function Board({
         return;
       }
       const element = boardRef.current?.querySelector<HTMLElement>(cardSelector(id));
-      if (element === null || element === undefined) return;
+      if (element === null || element === undefined) {
+        // A card now in a closed rail is not drawn: its rail's open control takes the focus.
+        const lane = viewRef.current.laneOf(id);
+        if (lane !== undefined) {
+          boardRef.current
+            ?.querySelector<HTMLElement>(`[data-lane="${lane}"] .rail`)
+            ?.focus({ preventScroll: true });
+        }
+        return;
+      }
       element.focus({ preventScroll: true });
       if (scroll && typeof element.scrollIntoView === "function") {
         element.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -289,7 +332,7 @@ export function Board({
     return () => {
       observer.disconnect();
     };
-  }, [density, state.loaded]);
+  }, [density, drawn, laneKey]);
 
   const startMove = (id: string, to: LaneSlug) => {
     // No move starts while the connection is down, whatever asked for it (the confirmation's
@@ -319,6 +362,11 @@ export function Board({
       const advice = result.kind === "address" ? ` ${addressAdvice()}` : "";
       notify(`${id} was not moved: ${failureText(result)}${advice}`, id);
       if (result.kind !== "unreachable") rereadRef.current?.();
+      // A move the server refuses for its rules means the page's rules may be out of date.
+      const rules =
+        (result.kind === "address" && result.status === 403) ||
+        (result.kind === "refused" && result.status === 409);
+      if (rules) onWorkflowReadRef.current();
     });
   };
 
@@ -326,9 +374,11 @@ export function Board({
     if (locked) return;
     const card = state.cards[id];
     if (card === undefined || state.pending[id] !== undefined || card.lane === to) return;
+    // The guard that cannot be forgotten: whatever asked, only a move the workflow allows goes on.
+    if (!view.allowedOf(id).includes(to)) return;
     if (revision === undefined) moveRevisions.current.delete(id);
     else moveRevisions.current.set(id, revision);
-    if (leavesGate(card.lane)) {
+    if (leavesGate(view.workflow, card.lane)) {
       dispatch({
         type: "confirmRequested",
         id,
@@ -342,16 +392,78 @@ export function Board({
     if (keyboard) focusCard(id, false);
   };
 
-  const dnd = useDnd((id, lane) => {
-    requestMove(id, lane, false);
+  const dnd = useDnd(
+    (id, lane) => {
+      requestMove(id, lane, false);
+    },
+    (id, lane) => view.allowedOf(id).includes(lane),
+  );
+
+  const isRail = (slug: LaneSlug) =>
+    view.workflow.lanes.some((lane) => lane.slug === slug && lane.display === "rail");
+
+  // `New card` opens the start lane first when it is a rail, so that the composer can be seen.
+  const openStartRail = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    openStartRail.current = () => {
+      if (isRail(view.workflow.start)) folds.openRail(view.workflow.start);
+    };
   });
+  // It also does so when a replacement changes the start lane or draws it as a rail.
+  const startLane = view.workflow.start;
+  const startIsRail = isRail(startLane);
+  useEffect(() => {
+    if (composerOpen) openStartRail.current();
+  }, [composerOpen, composerSeq, startLane, startIsRail]);
+
+  // Focus is never left on the page when a replacement takes away what held it: the lane that
+  // held it, if it is now a closed rail, gets it back on its open control, otherwise the first
+  // lane's heading takes it.
+  const focusedLane = useRef<string | null>(null);
+  useEffect(() => {
+    // Focus dropped to nothing while its element is still there (a click on empty space): nothing
+    // is remembered. An element removed from under the focus keeps its lane remembered.
+    const onBlur = (event: FocusEvent) => {
+      const target = event.target;
+      if (event.relatedTarget !== null || !(target instanceof Element)) return;
+      setTimeout(() => {
+        if (document.activeElement === document.body && target.isConnected) {
+          focusedLane.current = null;
+        }
+      }, 0);
+    };
+    const onFocus = (event: FocusEvent) => {
+      const target = event.target;
+      focusedLane.current =
+        target instanceof Element
+          ? (target.closest("[data-lane]")?.getAttribute("data-lane") ?? null)
+          : null;
+    };
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onBlur);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("focusout", onBlur);
+    };
+  }, []);
+  useEffect(() => {
+    const lane = focusedLane.current;
+    const active = document.activeElement;
+    if (lane === null || (active !== null && active !== document.body)) return;
+    const root = boardRef.current;
+    const held = root?.querySelector(`[data-lane="${lane}"]`);
+    const rail = held?.querySelector<HTMLElement>(".rail");
+    // Only a lane the replacement took away, or turned into a closed rail, takes the focus along.
+    if (held !== null && held !== undefined && rail === null) return;
+    const first = root?.querySelector("[data-lane]");
+    (rail ?? first?.querySelector<HTMLElement>("h2, .rail"))?.focus({ preventScroll: true });
+  }, [state.workflow]);
 
   const jumpTo = (id: string) => {
-    if (view.cardOf(id) === undefined) return;
-    if (view.laneOf(id) === "archive") {
-      setArchiveOpen(true);
-      if (view.archiveOlder.some((card) => card.id === id)) setShowOlder(true);
-    }
+    const lane = view.laneOf(id);
+    if (view.cardOf(id) === undefined || lane === undefined) return;
+    if (isRail(lane)) folds.openRail(lane);
+    if (view.older[lane]?.some((card) => card.id === id) === true) folds.showOlder(lane);
     setFlashId(id);
     focusCard(id, true);
   };
@@ -366,7 +478,7 @@ export function Board({
   }, [flashId]);
 
   const goToLane = (lane: LaneSlug) => {
-    if (lane === "archive") setArchiveOpen(true);
+    if (isRail(lane)) folds.openRail(lane);
     later(() => {
       const element = boardRef.current?.querySelector<HTMLElement>(`[data-lane="${lane}"]`);
       if (
@@ -391,23 +503,33 @@ export function Board({
     requestMove,
     openCard: onOpenCard,
     jumpTo,
+    openRails: folds.openRails,
+    olderShown: folds.olderShown,
+    openRail: folds.openRail,
+    closeRail: (slug) => {
+      // Closing the start lane's rail closes the composer in it, as Escape does.
+      if (composerOpen && slug === view.workflow.start) {
+        composerFocus.current = null;
+        dispatchDraft({ type: "reset" });
+        onComposerClose();
+      }
+      folds.closeRail(slug);
+    },
+    toggleOlder: folds.toggleOlder,
   };
 
   const confirmCard = state.confirm === null ? undefined : state.cards[state.confirm.id];
   const confirm = state.confirm;
   const cards = Object.values(state.cards);
 
-  const counts = {
-    text: Object.fromEntries(
-      LANES.map((lane) => [
-        lane.slug,
-        lane.slug === "archive"
-          ? `${String(view.archiveRecent.length)}/${String(view.lanes.archive.length)}`
-          : String(view.lanes[lane.slug].length),
-      ]),
-    ) as Record<LaneSlug, string>,
-    blocked: view.blocked.length,
-  };
+  const entries: NavigatorEntry[] = view.workflow.lanes.map((lane) => ({
+    slug: lane.slug,
+    name: lane.name,
+    short: wordingFor(lane).short,
+    tone: wordingFor(lane).tone,
+    count: countText(view, lane.slug),
+    blocked: view.blocked[lane.slug]?.length ?? 0,
+  }));
 
   const sync: PanelSync = {
     saveStarted: (id) => {
@@ -436,7 +558,7 @@ export function Board({
         id={openCardId}
         boardCard={state.cards[openCardId]}
         cards={cards}
-        laneOf={(id) => view.laneOf(id)}
+        view={view}
         now={now}
         locked={locked}
         moving={state.pending[openCardId] !== undefined}
@@ -450,12 +572,27 @@ export function Board({
       />
     );
 
-  if (!state.loaded) {
+  if (!drawn) {
     return (
       <>
         <main className="board-msg" aria-label={`${board.name} board`}>
-          {loadError === null ? (
-            <p>Loading cards…</p>
+          {state.workflow === null && workflowFailure !== null ? (
+            <>
+              {workflowFailure.kind === "address" ? (
+                <p>{addressAdvice()}</p>
+              ) : workflowFailure.kind === "refused" ? (
+                <p>The server refused to give the workflow: {workflowFailure.error}</p>
+              ) : workflowFailure.kind === "unreachable" ? (
+                <p>Could not reach the Kaban server. The board will load when it is back.</p>
+              ) : (
+                <p>{workflowFailure.error}</p>
+              )}
+              <button type="button" className="btn primary" onClick={onWorkflowRead}>
+                Retry
+              </button>
+            </>
+          ) : loadError === null || state.loaded ? (
+            <p>Loading the board…</p>
           ) : loadError.kind === "address" ? (
             <p>{addressAdvice()}</p>
           ) : loadError.kind === "refused" ? (
@@ -469,14 +606,22 @@ export function Board({
     );
   }
 
+  const fromLane =
+    confirm === null ? undefined : view.workflow.lanes.find((lane) => lane.slug === confirm.from);
+  const toLane =
+    confirm === null ? undefined : view.workflow.lanes.find((lane) => lane.slug === confirm.to);
   const gate =
-    confirm !== null && confirmCard !== undefined ? (
+    confirm !== null &&
+    confirmCard !== undefined &&
+    fromLane !== undefined &&
+    toLane !== undefined ? (
       <GateConfirm
         card={confirmCard}
-        from={confirm.from}
+        from={fromLane}
         locked={locked}
-        to={confirm.to}
+        to={toLane}
         waitsOn={view.blockersOf(confirmCard).map((blocker) => idNumber(blocker.id))}
+        nameOf={view.nameOf}
         onConfirm={() => {
           startMove(confirm.id, confirm.to);
           focusCard(confirm.id, false);
@@ -489,51 +634,35 @@ export function Board({
       />
     ) : null;
 
+  const composer = composerOpen ? (
+    <Composer
+      boardKey={board.key}
+      draft={draft}
+      dispatch={dispatchDraft}
+      cards={cards}
+      locked={locked}
+      focusSeq={composerSeq}
+      focusRef={composerFocus}
+      onClose={onComposerClose}
+      onCreated={(card) => {
+        dispatch({ type: "cardCreated", card, now: clockSource.mono() });
+      }}
+    />
+  ) : undefined;
+
   return (
     <>
       <BoardContext.Provider value={api}>
-        {navigatorShown ? <LaneNavigator counts={counts} onGo={goToLane} /> : null}
+        {navigatorShown ? <LaneNavigator entries={entries} onGo={goToLane} /> : null}
         <main className="board" ref={boardRef} aria-label={`${board.name} board`}>
-          {LANES.filter((lane) => lane.slug !== "archive").map((lane) =>
-            lane.slug === "implement" ? (
-              <ImplementLane key={lane.slug} def={lane} />
-            ) : (
-              <Lane
-                key={lane.slug}
-                def={lane}
-                cards={view.lanes[lane.slug]}
-                boardEmpty={cards.length === 0}
-                top={
-                  lane.slug === "inbox" && composerOpen ? (
-                    <Composer
-                      boardKey={board.key}
-                      cards={cards}
-                      locked={locked}
-                      focusSeq={composerSeq}
-                      onClose={onComposerClose}
-                      onCreated={(card) => {
-                        dispatch({ type: "cardCreated", card, now: clockSource.mono() });
-                      }}
-                    />
-                  ) : undefined
-                }
-              />
-            ),
-          )}
-          <ArchiveRail
-            def={laneDef("archive")}
-            open={archiveOpen}
-            onOpen={() => {
-              goToLane("archive");
-            }}
-            onClose={() => {
-              setArchiveOpen(false);
-            }}
-            showOlder={showOlder}
-            onToggleOlder={() => {
-              setShowOlder((value) => !value);
-            }}
-          />
+          {view.workflow.lanes.map((lane) => (
+            <LaneView
+              key={lane.slug}
+              lane={lane}
+              boardEmpty={cards.length === 0}
+              top={lane.slug === view.workflow.start ? composer : undefined}
+            />
+          ))}
         </main>
         {openCardId !== null && gate !== null ? createPortal(gate, panelRoot) : gate}
       </BoardContext.Provider>

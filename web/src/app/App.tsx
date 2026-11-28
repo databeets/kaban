@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ReactNode } from "react";
 import type { AccessTokenRefused, ApiResult } from "../api/client";
 import { forgetToken, getToken, saveToken } from "../api/token";
@@ -15,6 +23,9 @@ import { OfflineBanner } from "../live/ConnectionStatus";
 import { useLive } from "../live/useLive";
 import { FeedbackProvider, useFeedback } from "../ui/notices";
 import { SettingsProvider } from "../ui/settings";
+import { lanesOfKind } from "../workflow/rules";
+import { createWorkflowStore } from "../workflow/store";
+import type { LaneSlug } from "../workflow/types";
 import { AccessTokenDialog } from "./AccessTokenDialog";
 import { TopBar } from "./TopBar";
 import { DepsContext, addressAdvice, defaultDeps, useDeps } from "./deps";
@@ -93,6 +104,17 @@ function Shell() {
     seq: 0,
   });
   const bus = useMemo(() => createBus(), []);
+  // The workflow of every board the page knows: the shown board is drawn by its own, and the
+  // waiting badge of every other board counts the cards in its own `gate` lanes.
+  const workflows = useMemo(() => createWorkflowStore((key) => client.getWorkflow(key)), [client]);
+  const workflowEntries = useSyncExternalStore(workflows.subscribe, workflows.snapshot);
+  const gateLanes = useMemo(() => {
+    const sets: Record<string, ReadonlySet<LaneSlug>> = {};
+    for (const [key, entry] of Object.entries(workflowEntries)) {
+      if (entry.workflow !== null) sets[key] = lanesOfKind(entry.workflow, "gate");
+    }
+    return sets;
+  }, [workflowEntries]);
 
   const indexRef = useRef(index);
   const boardsRef = useRef(boards);
@@ -101,6 +123,8 @@ function Shell() {
   const started = useRef(false);
   const stampRef = useRef(0);
   const wasLost = useRef(false);
+  /** The stream has opened at least once since the page loaded. */
+  const openedBefore = useRef(false);
   /** The open panel holds unsaved changes. */
   const dirtyRef = useRef(false);
   /** The open card's history entry was added by opening it from the board, so closing goes back. */
@@ -168,15 +192,12 @@ function Shell() {
         }
         setLoad("ready");
       }
-      updateIndex((current) =>
-        keepBoards(
-          current,
-          result.value.map((board) => board.key),
-        ),
-      );
+      const keys = result.value.map((board) => board.key);
+      updateIndex((current) => keepBoards(current, keys));
+      workflows.keep(keys);
       return result.value;
     },
-    [remember, show, updateIndex],
+    [remember, show, updateIndex, workflows],
   );
 
   const loadBoards = useCallback(
@@ -260,22 +281,29 @@ function Shell() {
     target?.focus();
   }, [openCardId]);
 
-  /** Reads the cards of the boards the index does not hold yet. */
+  // The shown board is drawn only once its workflow is read: read it as soon as the board is shown.
+  useEffect(() => {
+    if (currentKey === null) return;
+    // A board whose workflow is not held, or whose last read failed, is read when it is shown.
+    const held = workflows.get(currentKey);
+    if (held.workflow === null || held.failure !== null) void workflows.read(currentKey);
+  }, [currentKey, workflows]);
+
+  /** Reads the cards and the workflow of the boards the index does not hold yet. */
   const readNewBoards = useCallback(
     async (list: readonly BoardInfo[]) => {
       const keys = list
         .map((board) => board.key)
         .filter((key) => indexRef.current[key] === undefined);
       const since = stampRef.current;
-      const results = await readAll(keys, (key) => client.listCards(key));
-      results.forEach((result, position) => {
-        const key = keys[position];
-        if (result.ok && key !== undefined) {
-          updateIndex((current) => replaceBoard(current, key, result.value, since));
-        }
+      await readAll(keys, async (key) => {
+        const workflow = workflows.read(key);
+        const cards = await client.listCards(key);
+        if (cards.ok) updateIndex((current) => replaceBoard(current, key, cards.value, since));
+        await workflow;
       });
     },
-    [client, updateIndex],
+    [client, updateIndex, workflows],
   );
 
   const refreshBoards = useCallback(async () => {
@@ -283,20 +311,31 @@ function Shell() {
     if (list !== null) await readNewBoards(list);
   }, [loadBoards, readNewBoards]);
 
-  /** After every stream open: the board list, and the cards of every other board. */
+  /**
+   * After every stream open: the board list, the workflow of every board, and the cards of every
+   * other board (the shown board reads its own cards).
+   */
   const refreshAll = useCallback(async () => {
+    // The first connection of a page load does not read the shown board's workflow again: it is
+    // being read already, and a failed read must stay on screen until `Retry` or a reconnect.
+    // The connection counts as the first whatever the board list read does after it.
+    const firstOpen = !openedBefore.current;
+    openedBefore.current = true;
     const list = await loadBoards();
     if (list === null) return;
-    const keys = list.map((board) => board.key).filter((key) => key !== currentKeyRef.current);
+    const keys = list.map((board) => board.key);
     const since = stampRef.current;
-    const results = await readAll(keys, (key) => client.listCards(key));
-    results.forEach((result, position) => {
-      const key = keys[position];
-      if (result.ok && key !== undefined) {
-        updateIndex((current) => replaceBoard(current, key, result.value, since));
+    await readAll(keys, async (key) => {
+      const workflow =
+        firstOpen && key === currentKeyRef.current ? workflows.settled(key) : workflows.read(key);
+      if (key !== currentKeyRef.current) {
+        // Each board's cards count as soon as they arrive, whatever the other reads are doing.
+        const cards = await client.listCards(key);
+        if (cards.ok) updateIndex((current) => replaceBoard(current, key, cards.value, since));
       }
+      await workflow;
     });
-  }, [client, loadBoards, updateIndex]);
+  }, [client, loadBoards, updateIndex, workflows]);
 
   // Events for a board the page does not know yet come in bursts: one board-list read and one
   // read of its cards at a time, with at most one more waiting.
@@ -315,8 +354,24 @@ function Shell() {
       void refreshAll();
     },
     onEvent: (event) => {
+      if (event.kind === "workflow.replaced") {
+        void workflows.read(event.board);
+        bus.emit(event);
+        return;
+      }
       stampRef.current += 1;
       const result = applyEvent(indexRef.current, event, stampRef.current);
+      // A card in a lane the held workflow lacks: that workflow may be out of date.
+      const held = workflows.get(event.board).workflow;
+      // (The shown board's own `Board` asks for that read, so that it happens once.)
+      if (
+        held !== null &&
+        event.board !== currentKeyRef.current &&
+        event.kind === "card.moved" &&
+        !held.lanes.some((lane) => lane.slug === event.lane)
+      ) {
+        void workflows.read(event.board);
+      }
       if (result.index !== indexRef.current) updateIndex(() => result.index);
       if (result.unknownBoard) coalescedRefresh.current?.();
       bus.emit(event);
@@ -369,7 +424,7 @@ function Shell() {
     [updateIndex],
   );
 
-  const waiting = (key: string) => waitingCount(index, key);
+  const waiting = (key: string) => waitingCount(index, key, gateLanes[key]);
 
   let content: ReactNode;
   if (load === "loading") {
@@ -424,10 +479,16 @@ function Shell() {
       </Message>
     );
   } else if (currentBoard !== undefined) {
+    const entry = workflows.get(currentBoard.key);
     content = (
       <Board
         key={currentBoard.key}
         board={currentBoard}
+        workflow={entry.workflow}
+        workflowFailure={entry.failure}
+        onWorkflowRead={() => {
+          void workflows.read(currentBoard.key);
+        }}
         locked={locked}
         openSeq={openSeq}
         bus={bus}

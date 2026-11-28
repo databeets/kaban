@@ -627,13 +627,13 @@ ul.cards:empty {
   padding: 8px 10px;
 }
 
-/* The Archive rail */
-.lane.collapsed {
+/* A rail: any lane whose display is `rail`, closed */
+.lane.rail-lane.collapsed {
   width: 40px;
   background: transparent;
   border: 1px dashed var(--line);
 }
-.lane.collapsed:hover {
+.lane.rail-lane.collapsed:hover {
   background: var(--lane);
 }
 .rail {
@@ -658,11 +658,11 @@ ul.cards:empty {
   font: 600 12px var(--mono);
   color: var(--ink3);
 }
-.lane.collapsed.is-target {
+.lane.rail-lane.collapsed.is-target {
   border: 1px solid var(--focus);
   background: var(--focus-soft);
 }
-.lane.archive .card {
+.lane.tone-done .card {
   opacity: 0.9;
 }
 .collapse-btn {
@@ -1060,7 +1060,7 @@ ul.cards:empty {
   border-color: var(--focus);
 }
 
-/* ---------- Blocked section (Implement only) ---------- */
+/* ---------- Blocked section (agent lanes) ---------- */
 .lane-h .bpill {
   display: inline-flex;
   align-items: center;

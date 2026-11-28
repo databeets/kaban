@@ -1,0 +1,74 @@
+import { LANE_DISPLAYS, LANE_KINDS, LANE_SLUG_PATTERN } from "./types";
+import type { Actors, Lane, LaneDisplay, LaneKind, Transition, Workflow } from "./types";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** A kind this page does not know (a newer server) is drawn as a queue. */
+function kindOf(value: unknown): LaneKind {
+  return LANE_KINDS.find((kind) => kind === value) ?? "queue";
+}
+
+/** A display this page does not know is drawn as a column. */
+function displayOf(value: unknown): LaneDisplay {
+  return LANE_DISPLAYS.find((display) => display === value) ?? "column";
+}
+
+function parseLane(value: unknown): Lane | null {
+  if (!isRecord(value)) return null;
+  const { slug, name } = value;
+  if (typeof slug !== "string" || !LANE_SLUG_PATTERN.test(slug)) return null;
+  if (typeof name !== "string" || name === "") return null;
+  return { slug, name, kind: kindOf(value["kind"]), display: displayOf(value["display"]) };
+}
+
+function parseTransition(value: unknown): Transition | null {
+  if (!isRecord(value)) return null;
+  const { from, to, by } = value;
+  if (typeof from !== "string" || typeof to !== "string" || !isStringList(by)) return null;
+  return { from, to, by };
+}
+
+function parseActors(value: unknown): Actors | null {
+  if (value === undefined || value === null) return { owner: [], dispatcher: [] };
+  if (!isRecord(value)) return null;
+  const owner = value["owner"] ?? [];
+  const dispatcher = value["dispatcher"] ?? [];
+  if (!isStringList(owner) || !isStringList(dispatcher)) return null;
+  return { owner, dispatcher };
+}
+
+/**
+ * Reads a workflow answer defensively. Anything that is not a usable workflow is `null`: lanes
+ * that are not a non-empty list of named lanes with distinct slugs, a start that names no lane,
+ * or transitions that are not well formed. Unknown keys are ignored.
+ */
+export function parseWorkflow(value: unknown): Workflow | null {
+  if (!isRecord(value)) return null;
+  const { start, lanes: rawLanes, transitions: rawTransitions } = value;
+  if (typeof start !== "string") return null;
+  if (!Array.isArray(rawLanes) || rawLanes.length === 0) return null;
+  const lanes: Lane[] = [];
+  for (const raw of rawLanes) {
+    const lane = parseLane(raw);
+    if (lane === null) return null;
+    lanes.push(lane);
+  }
+  const slugs = new Set(lanes.map((lane) => lane.slug));
+  if (slugs.size !== lanes.length || !slugs.has(start)) return null;
+  if (!Array.isArray(rawTransitions)) return null;
+  const transitions: Transition[] = [];
+  for (const raw of rawTransitions) {
+    const transition = parseTransition(raw);
+    if (transition === null) return null;
+    transitions.push(transition);
+  }
+  const actors = parseActors(value["actors"]);
+  if (actors === null) return null;
+  return { start, lanes, transitions, actors };
+}

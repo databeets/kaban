@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { MutableRefObject } from "react";
 import type { Card } from "../api/types";
-import type { LaneSlug } from "../lanes";
+import type { BoardView } from "../board/derive";
+import type { LaneSlug } from "../workflow/types";
 import { CardPanel } from "./CardPanel";
 import { usePanelCard } from "./usePanelCard";
 import type { PanelSync } from "./usePanelCard";
@@ -15,7 +16,7 @@ export function PanelHost({
   id,
   boardCard,
   cards,
-  laneOf,
+  view,
   now,
   locked,
   moving,
@@ -32,7 +33,7 @@ export function PanelHost({
   /** The card as the board's own list holds it, when it holds it. */
   boardCard: Card | undefined;
   cards: readonly Card[];
-  laneOf: (id: string) => LaneSlug | undefined;
+  view: BoardView;
   now: number;
   locked: boolean;
   /** A move of this card is in flight. */
@@ -86,7 +87,7 @@ export function PanelHost({
       titleHint={boardCard?.title}
       panel={panel}
       cards={cards}
-      laneOf={laneOf}
+      view={view}
       now={now}
       locked={locked}
       canMove={boardCard !== undefined && !moving}

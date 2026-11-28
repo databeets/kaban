@@ -13,6 +13,7 @@ import {
 } from "../api/token";
 import type { Card } from "../api/types";
 import { drag } from "../test/drag";
+import { DEFAULT_JSON } from "../workflow/fixtures";
 import { makeCard } from "../test/factory";
 import { FakeServer, board, renderApp, settle } from "../test/harness";
 import { madeUpToken } from "../test/tokens";
@@ -32,6 +33,7 @@ function server401(cards: Card[]) {
   const fetchImpl = (path: string, init: RequestInit) => {
     if ((init.method ?? "GET") === "GET") {
       if (path === "/api/v1/boards") return answer(200, { boards: [board("alpha")] });
+      if (path.endsWith("/workflow")) return answer(200, DEFAULT_JSON);
       return answer(200, { cards });
     }
     writes.push((init.headers as Record<string, string> | undefined)?.["Authorization"]);

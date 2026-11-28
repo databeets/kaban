@@ -20,15 +20,20 @@ Lets people and agents keep a thread of comments on a card, ask a question there
 - **THEN** `comments` holds exactly one entry, equal to that response
 
 ### Requirement: Comment values
-A comment's `author` SHALL be the actor named in the request, `created` the time it was added in the `cards` spec's timestamp form, and `text` exactly the text sent, tabs, line feeds and carriage returns included.
+A comment's `author` SHALL be the request's actor (with identity on, the token's actor, as `actor-identity` says), `created` the time it was added in the `cards` spec's timestamp form, and `text` exactly the text sent, tabs, line feeds and carriage returns included.
 
 #### Scenario: Text kept exactly
 - **GIVEN** a card `<id>` on `alpha`
 - **WHEN** a client adds a comment with `"text": "Line one\n\tLine two\r\n"`
 - **THEN** the response's `text` is exactly `"Line one\n\tLine two\r\n"` and its `created` matches `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`
 
+#### Scenario: Author from the token
+- **GIVEN** identity is on, as the `actor-identity` spec describes, `<D>` is the dispatcher's token, and a card `<id>` exists on `alpha`
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/comments` with `Authorization: Bearer <D>` and `{"text": "x"}`
+- **THEN** the response status is 201 with `author` `"dispatcher"`
+
 ### Requirement: Comment ids
-A card's first comment SHALL have the id `c1`, and each further comment on that card the id `c<n+1>`, where `c<n>` is the card's last comment. Ids SHALL be counted per card and SHALL never be reused.
+A card's first comment SHALL have the id `c1`, and each further comment on that card the id `c<n+1>`, where `c<n>` is the card's last comment. Ids SHALL be counted per card.
 
 #### Scenario: Ids on one card
 - **GIVEN** a card `<id>` on `alpha` with no comments
@@ -52,6 +57,7 @@ A card's first comment SHALL have the id `c1`, and each further comment on that 
 - **GIVEN** a card `<id>` on `alpha` that never got a comment
 - **WHEN** a client sends `GET /api/v1/boards/alpha/cards/<id>/comments`
 - **THEN** the response status is 200 and the body is `{"comments": []}`
+- **AND** the data directory has no file `boards/alpha/cards/<id>.comments.jsonl`, and no event is emitted
 
 ### Requirement: Ask a question
 A comment added with `"kind": "question"` SHALL be a question: its `kind` SHALL be `question` and its `answers` `null`. Adding it SHALL NOT move the card.
@@ -87,6 +93,21 @@ Every card the API returns SHALL carry `comment_count`, the number of its commen
 - **WHEN** a client answers `c1`
 - **THEN** `GET /api/v1/boards/alpha/cards/<id>` has `comment_count` 3 and `open_questions` `["c2"]`
 
+#### Scenario: Move answer carries the open questions
+- **GIVEN** card `<id>` in `inbox` on `alpha` has the question `c1`
+- **WHEN** a client moves it to `propose` with actor `owner`
+- **THEN** the response status is 200 with `comment_count` 1 and `open_questions` `["c1"]`
+
+#### Scenario: Edit answer carries the open questions
+- **GIVEN** card `<id>` on `alpha` at revision 1 has the question `c1`
+- **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/<id>` with `{"revision": 1, "actor": "owner", "title": "New"}`
+- **THEN** the response status is 200 with `comment_count` 1 and `open_questions` `["c1"]`
+
+#### Scenario: Card in a conflict carries the open questions
+- **GIVEN** card `<id>` on `alpha` was edited once, so it is at revision 2, and has the question `c1`
+- **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/<id>` with `{"revision": 1, "actor": "owner", "title": "Late"}`
+- **THEN** the response status is 409 and its `card` has `comment_count` 1 and `open_questions` `["c1"]`
+
 ### Requirement: A comment leaves the card as it is
 Adding a comment SHALL NOT change the card's own fields, `lane`, `revision`, `lane_revision`, `previous_lane`, `created` or `updated`, SHALL leave the card's file byte-for-byte unchanged, and SHALL emit no `card.moved` or `card.updated` event.
 
@@ -117,8 +138,20 @@ A comment, a question or an answer SHALL be accepted on a card in any lane, a la
 Listing or adding comments SHALL answer 404 when the board does not exist or has no card with that id, including a card on another board. A refused add SHALL write no file and emit no event.
 
 #### Scenario: List for a card that does not exist
+- **GIVEN** board `alpha` exists and has no card `task-999999`
 - **WHEN** a client sends `GET /api/v1/boards/alpha/cards/task-999999/comments`
 - **THEN** the response status is 404 with a JSON `error` body
+
+#### Scenario: Comments on a board that does not exist
+- **GIVEN** no board `nosuch` exists
+- **WHEN** a client sends `GET /api/v1/boards/nosuch/cards/task-0001/comments`
+- **THEN** the response status is 404 with a JSON `error` body
+
+#### Scenario: Add to a card that does not exist
+- **GIVEN** board `alpha` exists and has no card `task-999999`
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards/task-999999/comments` with `{"actor": "owner", "text": "Hello"}`
+- **THEN** the response status is 404 with a JSON `error` body
+- **AND** the data directory has no file `boards/alpha/cards/task-999999.comments.jsonl`, and no event is emitted
 
 #### Scenario: Add through another board
 - **GIVEN** card `<b>` exists on board `beta`, and board `alpha` exists
@@ -127,13 +160,28 @@ Listing or adding comments SHALL answer 404 when the board does not exist or has
 - **AND** no file is added under `boards/alpha/cards/` or `boards/beta/cards/`, `<b>` has no comments, and no event is emitted
 
 ### Requirement: Invalid comment is refused without effect
-An add SHALL answer 400 when the body is not a JSON object, `actor` is missing, empty or only whitespace, `text` is missing, not a string, empty or only whitespace, `kind` is not `comment`, `question` or `answer`, or the body has any other key. A refused add SHALL change no file and emit no event.
+An add SHALL answer 400 when the body is not a JSON object, `actor` is missing (with identity off), empty or only whitespace, `text` is missing, not a string, empty or only whitespace, `kind` is not `comment`, `question` or `answer`, or the body has any other key. A refused add SHALL change no file and emit no event.
 
 #### Scenario: Whitespace-only text
 - **GIVEN** a card `<id>` on `alpha` with no comments
 - **WHEN** a client adds a comment with `{"actor": "owner", "text": " \n\t "}`
 - **THEN** the response status is 400 with a JSON `error` body
 - **AND** `GET /api/v1/boards/alpha/cards/<id>/comments` answers `{"comments": []}`, no file is added under `boards/alpha/cards/`, and no event is emitted
+
+#### Scenario: Body that is not an object
+- **GIVEN** a card `<id>` on `alpha` with no comments
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/comments` with the JSON body `["owner", "x"]`
+- **THEN** the response status is 400, the card has no comments, and no event is emitted
+
+#### Scenario: Blank actor
+- **GIVEN** a card `<id>` on `alpha` with no comments
+- **WHEN** a client adds a comment with `{"actor": "  ", "text": "x"}`
+- **THEN** the response status is 400, the card has no comments, and no event is emitted
+
+#### Scenario: Text that is not a string
+- **GIVEN** a card `<id>` on `alpha` with no comments
+- **WHEN** a client adds a comment with `{"actor": "owner", "text": 5}`
+- **THEN** the response status is 400, the card has no comments, and no event is emitted
 
 #### Scenario: Unknown kind
 - **GIVEN** a card `<id>` on `alpha`
@@ -151,12 +199,37 @@ An add SHALL answer 400 when the body is not a JSON object, `actor` is missing, 
 - **THEN** the response status is 400, the card's file is byte-for-byte unchanged, and no event is emitted
 
 ### Requirement: Kind and answers agree
-`answers` SHALL be a comment id given exactly when `kind` is `answer`. An answer without `answers`, or `answers` with any other kind or without `kind`, SHALL be refused with 400 and change nothing. `kind` or `answers` given as `null` SHALL count as not given.
+`answers` SHALL be a string naming a comment, given exactly when `kind` is `answer`. An answer without `answers`, `answers` of another type, or `answers` with any other kind or without `kind`, SHALL be refused with 400 and change nothing. `kind` or `answers` given as `null` SHALL count as not given.
 
 #### Scenario: Answer without a question named
 - **GIVEN** card `<id>` on `alpha` has the question `c1`
 - **WHEN** a client adds a comment with `{"actor": "owner", "kind": "answer", "text": "Yes"}`
 - **THEN** the response status is 400 and `c1` is still in the card's `open_questions`
+
+#### Scenario: Null answers on an answer
+- **GIVEN** card `<id>` on `alpha` has the question `c1`
+- **WHEN** a client adds a comment with `{"actor": "owner", "kind": "answer", "answers": null, "text": "Yes"}`
+- **THEN** the response status is 400 and `c1` is still in the card's `open_questions`
+
+#### Scenario: Answers that is not a string
+- **GIVEN** card `<id>` on `alpha` has the question `c1`
+- **WHEN** a client adds a comment with `{"actor": "owner", "kind": "answer", "answers": 1, "text": "Yes"}`
+- **THEN** the response status is 400 and `c1` is still in the card's `open_questions`
+
+#### Scenario: Answers without a kind
+- **GIVEN** card `<id>` on `alpha` has the question `c1`
+- **WHEN** a client adds a comment with `{"actor": "owner", "answers": "c1", "text": "Yes"}`
+- **THEN** the response status is 400 and the card's `comment_count` is still 1
+
+#### Scenario: Answers with a null kind
+- **GIVEN** card `<id>` on `alpha` has the question `c1`
+- **WHEN** a client adds a comment with `{"actor": "owner", "kind": null, "answers": "c1", "text": "Yes"}`
+- **THEN** the response status is 400 and the card's `comment_count` is still 1
+
+#### Scenario: Answers on a plain comment
+- **GIVEN** card `<id>` on `alpha` has the question `c1`
+- **WHEN** a client adds a comment with `{"actor": "owner", "kind": "comment", "answers": "c1", "text": "Yes"}`
+- **THEN** the response status is 400 and the card's `comment_count` is still 1
 
 #### Scenario: A question that names a question
 - **GIVEN** card `<id>` on `alpha` has the question `c1`
@@ -196,27 +269,37 @@ An answer to a question that already has an answer SHALL be refused with 409 and
 - **AND** the card's `comment_count` is still 2, its comments file is byte-for-byte unchanged, and no event is emitted
 
 ### Requirement: Comments per card
-A card SHALL hold at most 500 comments, and the `text` values of its comments SHALL together hold at most 10,485,760 bytes (10 MiB) of UTF-8. An add that would take the card past either limit SHALL be refused with 409 and a JSON error body whose `error` says the card's comments are full, and SHALL change nothing.
+A card SHALL hold at most 500 comments, and the `text` values of its comments SHALL together hold at most 10,485,760 bytes (10 MiB) of UTF-8; reaching either limit exactly is allowed. An add that would take the card past either limit SHALL be refused with 409 and a JSON error body whose `error` contains `full`, and SHALL change nothing.
 
 #### Scenario: The 501st comment
 - **GIVEN** card `<id>` on `alpha` has 500 comments
 - **WHEN** a client adds another comment to it
-- **THEN** the response status is 409 with a JSON `error` body
+- **THEN** the response status is 409 with a JSON `error` body whose `error` contains `full`
 - **AND** `comment_count` is still 500, its comments file is byte-for-byte unchanged, and no event is emitted
+
+#### Scenario: Comments at exactly 10 MiB of text
+- **GIVEN** card `<id>` on `alpha` got, through the API, ten comments each with `{"actor": "owner", "text": <1,000,000 characters a>}`, all answered 201 (10,000,000 bytes of text in all)
+- **WHEN** a client adds `{"actor": "owner", "text": <485,760 characters a>}` to it, which makes exactly 10,485,760 bytes
+- **THEN** the response status is 201 and the card has `comment_count` 11
 
 #### Scenario: Comments past 10 MiB of text
 - **GIVEN** card `<id>` on `alpha` got, through the API, ten comments each with `{"actor": "owner", "text": <1,000,000 characters a>}`, all answered 201 (10,000,000 bytes of text in all)
 - **WHEN** a client adds `{"actor": "owner", "text": <485,761 characters a>}` to it, which would make 10,485,761 bytes
-- **THEN** the response status is 409 with a JSON `error` body containing `full`
+- **THEN** the response status is 409 with a JSON `error` body whose `error` contains `full`
 - **AND** `comment_count` is still 10, its comments file is byte-for-byte unchanged, and no event is emitted
 
 ### Requirement: Comment size
-A comment's text SHALL be accepted at any length that keeps the request within the request size limit of `request-safety`; a larger request SHALL be refused with 413 as that spec says.
+A comment's text SHALL be accepted at any length that keeps the request within the request size limit of `request-safety` (a body of at most 1,048,576 bytes); a larger request SHALL be refused with 413 as that spec says.
 
 #### Scenario: Long comment
 - **GIVEN** a card `<id>` on `alpha`
 - **WHEN** a client adds a comment whose text is 1,000,000 characters `a`
 - **THEN** the response status is 201 and the listed comment's `text` equals the text sent
+
+#### Scenario: Comment at the request limit
+- **GIVEN** a card `<id>` on `alpha` with no comments
+- **WHEN** a client sends, with `Content-Length`, the body `{"actor": "owner", "text": "<1,048,546 characters a>"}`, written with exactly those separators, which is exactly 1,048,576 bytes
+- **THEN** the response status is 201 and the listed comment's `text` is those 1,048,546 characters
 
 #### Scenario: Comment over the limit
 - **GIVEN** a card `<id>` on `alpha` with no comments

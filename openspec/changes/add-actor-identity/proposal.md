@@ -28,17 +28,19 @@ The change is done when, from outside the server, one can:
 - **Order of checks.** The token check comes after Host (421) and Origin (403) and before content type (415), size (413) and everything else. The actor check (403) comes after body validation (400) and before the workflow's rules.
 - **Tokens.** A token is `kaban_` followed by 64 lowercase hexadecimal characters (256 random bits): easy to tell from other text and safe to paste into a shell or a form.
 - **The tokens file** is JSON. For each token it holds an id, the actor name, the time of creation and the SHA-256 of the token, never the token itself.
-  - It must be a regular file that neither group nor others may read or write, and it must lie outside the data directory and the web app folder.
+  - It must be a regular file with a single hard link that neither group nor others may read or write, and it must lie outside the data directory and the web app folder, judged by file identity rather than by the text of the paths.
+  - A named pipe, a device, a folder or a symbolic link at that path is refused without waiting on it.
   - A missing, unreadable, invalid or too open file stops the server from starting.
   - The server reads it again for every write, so adding or removing a token needs no restart. If the file becomes unusable while the server runs, writes are refused with 503 and reads go on.
-- **Server commands.** `kaban-server token add <actor>` prints a new token once on standard output and stores only its hash. `kaban-server token list` prints id, actor and creation time. `kaban-server token remove <id>` removes one token. Bare `kaban-server` starts the server as before. Any other argument is a usage error and starts nothing.
-- **Never shown again.** The server never writes a token in a response, an event, a card, the tokens file or a log line, and it hides anything that looks like a token in its log.
+- **Server commands.** `kaban-server token add <actor>` prints a new token once on standard output and stores only its hash; the actor is at most 100 code points. `kaban-server token list` prints id, actor and creation time, with control and direction characters in the actor escaped. Commands that change the file run one at a time. `kaban-server token remove <id>` removes one token. Bare `kaban-server` starts the server as before. Any other argument is a usage error and starts nothing.
+- **Never shown again.** The server never writes a token in a response, an event, a card, the tokens file or a log line, and it hides anything that looks like a token in its log, plain or percent-encoded. Request text in a log line is written with control characters escaped and percent escapes left as they are.
 - **The command-line client** takes the token from `KABAN_TOKEN`, or from a file named by `KABAN_TOKEN_FILE`, never from an option. It sends the token on writes only.
   - With a token, `--actor` and `KABAN_ACTOR` become optional.
   - A 401 keeps exit code 1 and gets a message of its own that names the two settings.
-  - A malformed token, or plain `http://` to a host that is not loopback, is a usage error with no request sent.
+  - A malformed token, or plain `http://` to a host other than `127.0.0.1` or `localhost`, is a usage error with no request sent. For `localhost` it connects to `127.0.0.1` only.
 - **The web board** asks for the token the first time a write is refused with 401.
-  - It keeps the token in this browser's local storage for its origin and sends it on writes only.
+  - It takes and sends a token only when opened at `127.0.0.1` (or over HTTPS); at `localhost` the dialog links to the same page at `http://127.0.0.1:<port>` instead.
+  - It keeps the token in this browser's local storage for its origin and sends it on writes only, and says it is saved only when storing it worked.
   - It offers a control to replace or forget the token, and never shows a saved token.
   - It keeps sending `"actor": "owner"`, so the owner's token must belong to `owner`.
   - With identity off the page looks and behaves as today.
@@ -48,19 +50,19 @@ The change is done when, from outside the server, one can:
 
 ### New Capabilities
 
-- `actor-identity`: identity on and off; which requests need a token and how it is sent; the 401 refusal; the write made as the token's actor and the `actor` field; reads staying open; tokens never echoed or logged; a tokens file that becomes unusable while running.
-- `access-tokens`: what a token looks like; the tokens file's format and permissions; `kaban-server token add`, `list` and `remove`; several tokens per actor; changes taking effect without a restart.
-- `web-access-token`: how the web board asks for, sends, keeps, replaces and forgets the token, and what it shows when a write is refused for it.
+- `actor-identity`: identity on and off; which requests need a token and how it is sent; the 401 refusal; the write made as the token's actor and the `actor` field; reads staying open; tokens never echoed or logged; request text escaped in the log; a tokens file that becomes unusable while running, without a write ever waiting on it.
+- `access-tokens`: what a token looks like; the tokens file's format and permissions; `kaban-server token add`, `list` and `remove`; the actor's length and its escaping in output; token commands one at a time; several tokens per actor; changes taking effect without a restart.
+- `web-access-token`: how the web board asks for, sends, keeps, replaces and forgets the token, at which addresses it takes one, and what it shows when a write is refused for it.
 
 ### Modified Capabilities
 
 - `server-config`:
   - Changed: "Start command" (no arguments).
-  - Added: the arguments of the server command (the `token` subcommands; other arguments are a usage error), the `KABAN_TOKENS_FILE` setting, the start refused for a bad tokens file, a tokens file without tokens, and the tokens file kept apart from the data and the web app folder.
+  - Added: the arguments of the server command (the `token` subcommands; other arguments are a usage error), the `KABAN_TOKENS_FILE` setting, the start refused for a bad tokens file, a tokens file without tokens, the tokens file kept apart from the data and the web app folder, a tokens file with one hard link only, and a tokens path that is not a regular file refused without waiting.
 - `request-safety`: changed "Order of checks" (the token check, 401 or 503, and the actor check, 403).
 - `board-workflows`: changed "Actor kinds" (the name judged is the token's actor when identity is on).
 - `cli-basics`:
-  - Added: the token settings, an unusable token setting, a token standing in for the actor (an exception to "Actor"), the token sent on writes only, no token over plain HTTP to another host, the token never printed, and the message for a refused token.
+  - Added: the token settings, an unusable token setting, a token standing in for the actor (an exception to "Actor"), the token sent on writes only, no token over plain HTTP to another host, a token to `localhost` going to `127.0.0.1`, the token never printed, and the message for a refused token.
 
 `boards`, `cards`, `card-events` and `card-files` keep their requirement texts. For a server with identity off they hold unchanged. For a server with identity on, the `actor-identity` spec says where they change: a missing `actor` is no longer refused, and "the actor named in the request" means the token's actor. This avoids rewriting a dozen requirements that the changes in flight are still settling. The `web-*` specs other than the new one do not change.
 
@@ -92,11 +94,12 @@ As that change's design asked, nothing in `add-board-workflows` is undone. Names
   - expiry and rotation schedules for tokens;
   - anything for a server reachable from other machines: transport encryption, logins, rate limits;
   - the dispatcher itself, and how it receives its token;
-  - token handling in the macOS app, should it ever write.
+  - token handling in the macOS app, should it ever write;
+  - a right to create boards: with identity on, any token may create a board (see assumption 38).
 
 ## Remaining assumptions
 
-The owner reviews this change once, at the end. Everything below was settled without asking him. Items 1 to 8 were decided by the orchestrator in his place. Items 9 onward were decided by the planner. Each says why.
+The owner reviews this change once, at the end. Everything below was settled without asking him. Items 1 to 8 were decided by the orchestrator in his place. Items 9 to 30 were decided by the planner. Items 31 to 38 were decided by the orchestrator after the built change's independent security review found the gaps they close; items 24 and 27 are corrected to match. Each says why.
 
 1. **Orchestrator: actors get tokens, in this change, before anything runs unattended.** A token belongs to one actor name, and a write that carries a valid token is made as that token's actor. Reason: the brief requires that an unattended dispatcher cannot act as the owner, so identity must come first.
 2. **Orchestrator: off by default, and then nothing changes.** Identity is switched on for the whole server by its configuration. Once it is on, every write must carry a token, and a write without a valid one is refused before anything changes. `actor` may be left out, and if given must equal the token's actor. Reason: every standing scenario stays valid for a server without identity. The rule for `actor` is the simplest safe one.
@@ -121,10 +124,18 @@ The owner reviews this change once, at the end. Everything below was settled wit
 21. **The server hides anything in its log that has the token form,** including a token sent in the address, which is never accepted. Reason: the server cannot stop a client from putting a token in the address, but it can keep it out of the log.
 22. **`kaban-server token` exit codes:** 0 for success, 1 for `remove` of an unknown id, 2 for a usage error or an unusable file or setting. `token add` writes the token alone on standard output and a note with the id on standard error. Reason: `kaban-server token add dispatcher > file` then saves exactly the token. Exit 2 already means a configuration error for the server.
 23. **Client settings:** `KABAN_TOKEN` holds the token, and `KABAN_TOKEN_FILE` names a file whose content is the token, with one trailing line break allowed. An empty value counts as unset, and setting both is a usage error. Read commands ignore both settings. Reason: an environment variable suits agent harnesses, a file suits the owner's shell, and ignoring them on reads keeps reads working whatever the setting holds.
-24. **The client refuses to send a token over plain `http://` to a host other than `127.0.0.1`, `localhost` or `[::1]`** (exit 2, no request). Reason: a mistyped `KABAN_URL` must not put the token on the network in clear text.
+24. **The client refuses to send a token over plain `http://` to a host other than `127.0.0.1` or `localhost`** (exit 2, no request), and for `localhost` connects to `127.0.0.1` only (item 31). Reason: a mistyped `KABAN_URL` must not put the token on the network in clear text.
 25. **The client checks the token's form before sending** (exit 2, no request), and its messages never contain the token. Reason: a pasted value with a typo then fails at once, without a round trip.
 26. **With a token set, the client sends no `actor` unless `--actor` or `KABAN_ACTOR` gives one.** Reason: the server takes the name from the token, and a stray `KABAN_ACTOR` still gets the server's clear 403.
-27. **The web board keeps the token in local storage under `kaban.accessToken`** for the page's origin, so `127.0.0.1` and `localhost` each need it entered once. If storage is refused, the token is kept for the open page only, and the dialog says it will not be remembered. Reason: "once on that machine" needs storage that survives a reload. Local storage is the plain choice for a page that loads only its own scripts under a strict content security policy.
+27. **The web board keeps the token in local storage under `kaban.accessToken`** for the page's origin, which can only be `http://127.0.0.1:<port>` (or an HTTPS address) since item 31. If storage is refused, or reads work but a write is refused, the token is kept for the open page only, and the dialog says before saving that it will not be remembered (item 37). Reason: "once on that machine" needs storage that survives a reload. Local storage is the plain choice for a page that loads only its own scripts under a strict content security policy.
 28. **The web board asks only when needed.** The `Access token` control appears once a token is saved or a write has been refused with 401. On a 401, the change is undone as for any refusal, a notice explains it, and the token dialog opens. The write is not repeated automatically. Reason: a server with identity off shows nothing new, and repeating a write on its own could act on a board that has changed meanwhile.
 29. **The web board keeps sending `"actor": "owner"`.** Reason: every standing web scenario stays valid. The owner's token for the web board belongs to `owner`, and a token for another name is refused with 403 at the first write.
 30. **The web board and the client send the token on writes only,** never on reads or the stream. Reason: the token goes out only where it is needed, and reads stay exactly as they are.
+31. **Orchestrator: a token never goes to `[::1]`.** The client sends a token over plain HTTP only to `127.0.0.1` and `localhost`, and for `localhost` connects to `127.0.0.1` and nothing else; `[::1]` is refused like any other host. The web board takes, keeps and sends a token only when opened at `127.0.0.1` (or over HTTPS); at `localhost` its dialog links to the same page at `http://127.0.0.1:<port>`, and a stored token is never read there. Reason, found by the security review: the server listens on `127.0.0.1` only, so the same port on `[::1]` is free for any local process, and `localhost` resolves to `::1` first on some systems; the review caught the client's token there.
+32. **Orchestrator: log lines never carry request text raw.** Path, query and header values in a log line are written with control characters, line breaks and escape bytes escaped, and percent escapes are not decoded for printing; token-shaped text is hidden whether plain or percent-encoded. Reason, found by the security review: request text printed raw or decoded could put a line break or a terminal escape into the log, forging lines or acting on the terminal of whoever reads it, and a percent-encoded token could pass a filter that looks for plain text only.
+33. **Orchestrator: a tokens path that is not a regular file never blocks.** A named pipe, a device, a folder or a symbolic link is refused: the start exits non-zero within 5 seconds without listening, and while running a write gets 503 within 5 seconds while reads go on. Reason, found by the security review: opening a named pipe for reading waits for a writer, so the start, or every write while running, could hang.
+34. **Orchestrator: "inside the data directory or the web app folder" is judged by file identity,** whatever the letter case of the path as written and through any symbolic link, and a tokens file with more than one hard link is refused, at start and while running. Reason, found by the security review: a comparison of path texts misses a path that differs only in letter case on a file system that ignores case, and a hard link puts the same file inside the web app folder under another name.
+35. **Orchestrator: every `token add` that exits 0 has stored its token.** Commands that change the tokens file run one at a time. Reason, found by the security review: two additions at the same moment could lose one, while both printed a token and exited 0, leaving a holder with a token the server refuses.
+36. **Orchestrator: token actor names are at most 100 code points,** as in a workflow's actor lists, and the token commands print them with control and direction characters escaped, as `cli-basics` "Control characters in text output" does for the client. Reason, found by the security review: a name longer than a workflow can list could never be named an owner or dispatcher, and a direction override in a name could disguise `token list` output.
+37. **Orchestrator: the web board says a token is saved in this browser only when writing it to storage worked.** Where storage can be read but a write is refused, the dialog says before saving that the token will not be remembered, as when storage does not work at all. Reason, found by the security review: the page could claim a saved token that a reload would lose.
+38. **Orchestrator: a known limit, stated.** With identity on, any valid token may create a board, and its actor may then be named an owner of that new board in the board's workflow. Rights come from each board's workflow, and existing boards are unaffected. Reason, found by the security review: rights to create boards belong with rights per board, a later change; stating the limit keeps anyone from reading more into tokens than they give.

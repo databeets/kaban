@@ -19,6 +19,7 @@ const card: Card = {
   ai_budget_usd: null,
   external_ref: null,
   revision: 2,
+  previous_lane: null,
   created: "2026-01-01T00:00:00Z",
   updated: "2026-01-01T00:00:00Z",
 };
@@ -99,6 +100,14 @@ describe("with a token held", () => {
       Authorization: `Bearer ${token}`,
     });
     expect(requestHeaders("PUT", true, token)["Authorization"]).toBe(`Bearer ${token}`);
+  });
+
+  test("the workflow read carries none", async () => {
+    const { client, calls } = setup(token, () => reply(200, { start: "inbox" }));
+    await client.getWorkflow("alpha");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.init.method).toBe("GET");
+    expect(authorization(calls[0]?.init ?? {})).toBeUndefined();
   });
 
   test("the board and card-list reads carry none", async () => {

@@ -48,7 +48,9 @@ export function BoardSwitcher({
               if (!isCurrent) onSelect(key);
             }}
           >
-            <span className="btab-name">{board.name}</span>
+            <span className="btab-name">
+              <bdi>{board.name}</bdi>
+            </span>
             <WaitingBadge count={count} />
           </button>
         );

@@ -6,6 +6,7 @@ import { createClient } from "../api/client";
 import { TOKEN_STORAGE_KEY, forgetToken } from "../api/token";
 import type { Card } from "../api/types";
 import { drag } from "../test/drag";
+import { DEFAULT_JSON, FACTORY_JSON } from "../workflow/fixtures";
 import { makeCard } from "../test/factory";
 import { FakeServer, board, laneCount, renderApp, settle } from "../test/harness";
 import { madeUpToken } from "../test/tokens";
@@ -24,7 +25,11 @@ interface Seen {
  * A Kaban server behind `fetch`, with identity on when it is given tokens: writes need one of them
  * (401 otherwise), reads need nothing. It records every request with its Authorization header.
  */
-function identityServer(tokens: string[] | null, cards: Card[]) {
+function identityServer(
+  tokens: string[] | null,
+  cards: Card[],
+  workflows: Record<string, unknown> = {},
+) {
   const seen: Seen[] = [];
   const valid = new Set(tokens ?? []);
   const answer = (status: number, body: unknown) =>
@@ -43,6 +48,7 @@ function identityServer(tokens: string[] | null, cards: Card[]) {
     const found = cards.find((candidate) => candidate.id === one?.[1]);
     if (method === "GET") {
       if (path === "/api/v1/boards") return answer(200, { boards: [board("alpha")] });
+      if (path.endsWith("/workflow")) return answer(200, workflows[path] ?? DEFAULT_JSON);
       if (one !== null) {
         return found === undefined
           ? answer(404, { error: "card not found" })
@@ -649,5 +655,44 @@ describe("the token dialog over the card panel", () => {
       await user.tab();
       expect(dialog.contains(document.activeElement)).toBe(true);
     }
+  });
+});
+
+describe("a board with the factory workflow", () => {
+  test("a menu move is refused, the dialog makes rails and all inert, the move then succeeds", async () => {
+    const cards = [makeCard({ id: A, revision: 1 })];
+    const server = identityServer([O], cards, { "/api/v1/boards/alpha/workflow": FACTORY_JSON });
+    const fake = new FakeServer([board("alpha")], cards);
+    fake.client = createClient(server.fetchImpl);
+    await renderApp(fake, { path: "/boards/alpha" });
+    await settle(8);
+    const user = userEvent.setup();
+    // The workflow read carries no token, like every read.
+    const reads = server.seen.filter((request) => request.path.endsWith("/workflow"));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((request) => request.authorization === undefined)).toBe(true);
+    expect(document.querySelector('[data-lane="backlog"]')).not.toBeNull(); // a rail
+    const moveBy = async () => {
+      await user.click(within(cardOf(A)).getByRole("button", { name: `Move ${A}` }));
+      await user.click(screen.getByRole("menuitem", { name: "Propose" }));
+      await afterAnswer();
+    };
+    await moveBy();
+    expect(tokenDialog()).toBeTruthy();
+    for (const element of document.querySelectorAll<HTMLElement>(
+      "[data-lane], .lane-nav, [role='listitem'] button",
+    )) {
+      expect(element.closest("[inert]")).not.toBeNull();
+    }
+    await user.click(within(tokenDialog() as HTMLElement).getByLabelText("Token"));
+    await user.paste(O);
+    await user.click(screen.getByRole("button", { name: "Save token" }));
+    expect(document.querySelector(".app")?.hasAttribute("inert")).toBe(false);
+    await moveBy();
+    expect(server.writes().map((request) => request.authorization)).toEqual([
+      undefined,
+      `Bearer ${O}`,
+    ]);
+    expect(cards[0]?.lane).toBe("propose");
   });
 });

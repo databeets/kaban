@@ -37,11 +37,11 @@ These become part of the contract (first design, decision 1), and a rewrite must
 
 - the setting `KABAN_TOKENS_FILE`, its "set means on" rule, and every start refusal of `server-config`;
 - the token form `kaban_` plus 64 lowercase hex characters;
-- the tokens file: JSON with `version` 1 and `tokens`, the four entry keys and their forms, SHA-256 of the token's UTF-8 text in lowercase hex, mode 600 on creation, and "no group or other bits, no symbolic link" on reading;
+- the tokens file: JSON with `version` 1 and `tokens`, the four entry keys and their forms, SHA-256 of the token's UTF-8 text in lowercase hex, mode 600 on creation, and "a regular file with one hard link, no group or other bits, no symbolic link" on reading, refused without waiting when it is a named pipe, a device or a folder;
 - the `kaban-server token add | list | remove` commands, what goes to standard output and standard error, and their exit codes 0, 1 and 2;
 - the header `Authorization: Bearer <token>` (scheme in any case), 401 with `WWW-Authenticate: Bearer realm="kaban"` and one fixed body, 403 for a mismatched `actor`, 503 for an unusable file, and their place in the order of checks;
 - reads open; `actor` optional with identity on; events carrying the token's actor;
-- the client's `KABAN_TOKEN` and `KABAN_TOKEN_FILE`, and the web app's storage key `kaban.accessToken`.
+- the client's `KABAN_TOKEN` and `KABAN_TOKEN_FILE`, its plain-HTTP rule (`127.0.0.1` and `localhost` only, `localhost` meaning `127.0.0.1`), and the web app's storage key `kaban.accessToken` and its rule that only a page at `127.0.0.1` (or over HTTPS) takes a token.
 
 A rewrite may change freely: the error texts (apart from the 403 naming the token's actor), the log lines and their wording, how the tokens file is cached or re-read (as long as a change applies at the next write), the id generator, and the module layout.
 
@@ -72,15 +72,15 @@ A rewrite may change freely: the error texts (apart from the 403 naming the toke
 
 **Reading** (`tokens.py`, used by the start, every write and every token command):
 
-1. `os.open(path, O_RDONLY | O_NOFOLLOW)`, so a symbolic link fails here and no check-then-open race exists.
-2. `os.fstat` on the open descriptor: it must be a regular file with `st_mode & 0o077 == 0`.
+1. `os.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)`, so a symbolic link fails here, no check-then-open race exists, and opening a named pipe or a device does not wait for a writer (orchestrator's decision, proposal item 33).
+2. `os.fstat` on the open descriptor, before any read: it must be a regular file with `st_nlink == 1` and `st_mode & 0o077 == 0`. Anything else is closed unread. A folder opens on some systems and fails `S_ISREG` here; on others the open fails. Either way the answer is immediate.
 3. Read it all. The file is limited to 1 MiB; anything larger is invalid.
 4. Parse as UTF-8 JSON with an `object_pairs_hook` that refuses repeated keys (the API's rule).
 5. Validate:
    - exactly the keys `version` and `tokens`, `version` being the integer 1, not a boolean;
    - each entry with exactly `id`, `actor`, `created` and `sha256`;
    - `id` matching `^[0-9a-f]{8}$` and unique;
-   - `actor` passing the request rules for `actor` (`text.py`);
+   - `actor` passing the request rules for `actor` (`text.py`) and at most 100 code points;
    - `created` in the `cards` timestamp form;
    - `sha256` matching `^[0-9a-f]{64}$` and unique.
 
@@ -95,7 +95,7 @@ A crash leaves either the old file or the new one, and at worst a stray temporar
 
 **When the server reads it:**
 
-- **At start,** after the settings and the web app folder are checked: the file must be readable and valid, and must not lie inside the data directory or the web app folder (both resolved with `Path.resolve()`). Any failure is `_fail(...)`, exit 2, as for other settings.
+- **At start,** after the settings and the web app folder are checked: the file must be readable and valid, and must not lie inside the data directory or the web app folder. "Inside" is judged by file identity, not by path text (proposal item 34): the `(st_dev, st_ino)` of the data directory and of the web app folder are taken with `os.stat`, and the tokens file's folder and each of its parents up to the root is `os.stat`ed and compared with them. That holds whatever the letter case of a path on a file system that ignores case, and through any symbolic link. A hard link inside either folder is caught by `st_nlink == 1` in step 2. Any failure is `_fail(...)`, exit 2, as for other settings.
 - **On every write,** in the safety layer (decision 4). Reading a file of a few hundred bytes costs well under a millisecond, which is nothing next to writing a card file.
   - A cache keyed on `(st_ino, st_mtime_ns, st_size)` was considered and rejected: an edit in place within the clock's granularity could keep a removed token alive. The token commands replace the file, so its inode changes, but a hand edit might not.
   - If a profile ever shows the read to matter, a cache keyed on those values plus `st_ctime_ns` is the next step. It is invisible from outside.
@@ -145,7 +145,14 @@ A later entry point (an MCP tool) must build an `ActorClaim` from its own proof 
 - **At start with identity on:** one line on standard error, `kaban: actor identity is on: <n> tokens (<actor names, sorted, distinct>)`. With zero tokens, it adds `every write will be refused until a token is added`.
 - **On each 401:** one line, `kaban: write refused: no valid access token (<missing | malformed | unknown>) <METHOD> <path>`, with the path and without the query. The log is the owner's, on his machine, so the reason may be finer there than in the answer. It never holds the header's value.
 - **On each 503:** one line naming the file and the reason.
-- **Redaction:** a `logging.Filter` on the `uvicorn`, `uvicorn.error`, `uvicorn.access` and `kaban` loggers. It formats each record (`record.getMessage()`), replaces every match of `[0-9a-f]{64}` (and so every token, with or without its prefix) by `<hidden>`, and sets the result as the message with no arguments. This covers uvicorn's access line, which holds the query string, so a token sent in the address never reaches the log.
+- **Request text** in any line (the 401 line above and uvicorn's access line) is the raw path and query as received (`scope["raw_path"]` and `scope["query_string"]`, never the decoded `scope["path"]`), and header values as received (proposal item 32). The access line is written by the server's own access logger in place of uvicorn's, which prints the decoded path.
+- **Redaction and escaping:** a `logging.Filter` on the `uvicorn`, `uvicorn.error`, `uvicorn.access` and `kaban` loggers. It formats each record (`record.getMessage()`), then:
+  1. replaces every match of `[0-9a-f]{64}` (and so every token, with or without its prefix) by `<hidden>`;
+  2. finds every run of characters and percent escapes that, once its escapes are decoded, matches `[0-9a-f]{64}`, and replaces that run as written by `<hidden>`; the text is not otherwise decoded;
+  3. writes every control character (U+0000 to U+001F, U+007F to U+009F) and U+2028 and U+2029 as `\x` and two hexadecimal digits, or `\u` and four;
+  4. sets the result as the message with no arguments.
+
+  This covers the access line, which holds the query string, so a token sent in the address, plain or encoded, never reaches the log, and no request can start a line of its own or send an escape sequence to a terminal.
   - Other 64-hex texts would be hidden too. Nothing the server logs today is one, and hiding one by mistake costs nothing.
   - The filter is installed whether identity is on or off, so a token sent to a server without identity stays out of the log as well.
 - Standard output and standard error of `kaban-server token` hold only what the `access-tokens` spec says. `token add` writes the token with one `sys.stdout.write`, and nothing else ever touches it.
@@ -162,8 +169,9 @@ A later entry point (an MCP tool) must build an `ActorClaim` from its own proof 
 
 The token commands take `KABAN_TOKENS_FILE` from the environment, resolved against the working directory, and nothing else. They do not check the data directory or the web app folder: they may run from another working directory than the service, where `./data` would mean something else. The start makes that check.
 
-- `add` validates the actor with `text.py`, reads the file (or starts from an empty list when it does not exist and its folder does), appends the entry, and writes (decision 3). It prints the token on standard output and `kaban-server: added token <id> for <actor>; it is shown only now` on standard error.
-- `list` prints `id`, `actor` and `created`, separated by tabs. In text mode, control characters in the actor are impossible, because the file's actor rules refuse them.
+- **One at a time** (proposal item 35): `add` and `remove` take an exclusive `fcntl.flock` on the folder that holds the tokens file (opened read-only as a folder) before reading the file, and keep it until the replacement is in place and the folder is synced. `list` takes no lock: the replacement is atomic, so it reads the old file or the new one. The lock creates no file, so "create nothing" and "`T` still does not exist" keep holding. The server never takes the lock, for the same reason as `list`.
+- `add` validates the actor with `text.py` and its length (at most 100 code points, proposal item 36), reads the file (or starts from an empty list when it does not exist and its folder does), appends the entry, and writes (decision 3). It prints the token on standard output and `kaban-server: added token <id> for <actor>; it is shown only now` on standard error.
+- `list` prints `id`, `actor` and `created`, separated by tabs. Every line the token commands print that holds an actor (the notes of `add` and `remove`, and `list`) passes it through the same escaping as the client's text output (`cli-basics`, "Control characters in text output"): the file's rules already refuse control characters and separators, but direction marks, overrides and isolates are allowed in a name and would disguise the line.
 - `remove` exits 1 with `kaban-server: no token with id <id>` when the id is unknown, and writes nothing.
 
 ### 8. The command-line client
@@ -172,7 +180,8 @@ The token commands take `KABAN_TOKENS_FILE` from the environment, resolved again
   - It reads `KABAN_TOKEN`, else `KABAN_TOKEN_FILE`. An empty value counts as unset, and both set is a `UsageError`.
   - The file is read as UTF-8, one trailing `\n` or `\r\n` is removed, and the rest must have the token form. Errors name the setting or the path, never the value.
   - It returns the value and the name of the setting it came from.
-- **The plain-HTTP rule** is checked in `settings.py` once the address and the token are known: an `http://` address whose host is not `127.0.0.1`, `localhost` or `[::1]` raises `UsageError`.
+- **The plain-HTTP rule** is checked in `settings.py` once the address and the token are known: an `http://` address whose host is not `127.0.0.1` or `localhost` raises `UsageError`. `[::1]` is refused (proposal item 31): the server listens on `127.0.0.1` only, so any local process may listen on `[::1]` at the same port.
+- **`localhost` means `127.0.0.1`.** With a token and an `http://localhost` address, `kaban_client.Client` connects to `127.0.0.1` at that port (an `http.client.HTTPConnection` to `127.0.0.1`, with the `Host` header still `localhost:<port>`, which the server accepts), so name resolution, which may return `::1` first, never decides where the token goes.
 - `kaban_client.Client` gains an optional `token`. `_call` adds the `Authorization` header when the method is POST, PATCH or PUT and a token is set. `get_card`, list calls and `open_stream` never add it. `kaban_client` stays free of settings and printing.
 - **Actor.** The settings' actor becomes optional when a token is set. The client then builds write bodies without `actor`. This is the only body change.
 - **Output.** `ApiRefused` already carries the status. `output.py` gets the token's source from the command, and for a 401 in text mode appends one of:
@@ -186,7 +195,9 @@ The token commands take `KABAN_TOKENS_FILE` from the environment, resolved again
 
 ### 9. The web board
 
+- **Where a token is taken** (proposal item 31): `tokenAllowed()` is true when `location.hostname` is `127.0.0.1` or `location.protocol` is `https:`. When it is false, `getToken()` returns `null` without touching storage, `saveToken` is never offered, and no `Authorization` header is sent.
 - **`web/src/api/token.ts`** keeps the token: `getToken()`, `saveToken(t)`, `forgetToken()` and `storageWorks()`. It stores in `localStorage` under `kaban.accessToken`, with every access in `try`/`catch`, and falls back to a module-level variable when storage throws. The display settings already handle refused storage the same way.
+  - `storageWorks()` probes by writing and removing a test key, so storage that reads but refuses writes counts as not working (proposal item 37). `saveToken` returns whether the write to storage succeeded; the dialog says "A token is saved in this browser." only after one that did, and otherwise says the token is kept for this page only.
 - **`client.ts`** adds `Authorization: Bearer <token>` to POST, PATCH and PUT when `getToken()` returns one. For a 401 it raises `AccessTokenRefused { hadToken: boolean }`, a subclass of the existing refusal error, so every caller's existing undo path runs unchanged.
 - **The app shell** listens for that error in one place. Callers already pass refusals to the shared notices; the shell checks for the subclass there. On it, the shell adds the notice and opens the dialog:
   - "Changes on this server need your access token. Enter it, then repeat the change." when no token was sent;
@@ -196,6 +207,7 @@ The token commands take `KABAN_TOKENS_FILE` from the environment, resolved again
 - **`AccessTokenDialog`** is a modal in the page, built like the card panel's dialog: focus is trapped, Escape and `Cancel` close it, and focus returns to the control that opened it, or to the board when it opened on its own.
   - It has an `<input type="password" autocomplete="off" spellcheck="false">` labelled `Token`, `Save token`, `Cancel`, and, when a token is saved, the text "A token is saved in this browser." and `Forget token`.
   - When storage does not work, it shows "This browser will not remember the token after a reload."
+  - When `tokenAllowed()` is false, it shows instead of the field and `Save token`: "To use an access token, open this board at http://127.0.0.1:<port>." with that address as a link to the same path and query, which takes the focus when the dialog opens.
   - The field is never filled from the saved token.
 - **No automatic retry,** for the reason in the proposal (assumption 28).
 - **Content security policy:** no inline code or styles, as for the rest of the app. The dialog's colours are added to `check:contrast`.
@@ -241,7 +253,6 @@ Each command must exit 0, as the README documents.
 
 The builder must not build these:
 
-- **No lock between two token commands run at the same moment.** The last replacement wins and one addition can be lost. The owner runs them by hand, and `token list` shows the result.
 - **No cache of the tokens file** (decision 3).
 - **No token labels, expiry, last-used time or rotation command.** Rotation is `add`, then hand the new token out, then `remove`.
 - **No folder creation by the token commands,** and no check of the folder's permissions. The README says to create a folder with mode 700.
@@ -266,7 +277,8 @@ The builder must not build these:
 7. [`actor` becomes optional in the OpenAPI document, for identity off too, where it is still required] → the requirement is stated in the specs and enforced by the service. The schema says what a request may look like on either kind of server.
 8. [A hand-edited tokens file that breaks a rule stops the next start, and refuses writes with 503 while the server runs] → the same strict rule as for card and workflow files. Each message names the file and the rule. The README recommends the commands over hand edits.
 9. [The redaction filter hides any 64-hex run in the log, not only tokens] → nothing the server logs today is one. If a future log line needs a SHA-256, it can print a shorter prefix.
-10. [Plain HTTP on loopback] → loopback traffic cannot be read without administrator rights on the machine. Anything beyond the machine is out of scope (proposal).
+10. [Plain HTTP on loopback] → loopback traffic cannot be read without administrator rights on the machine. Anything beyond the machine is out of scope (proposal). Only `127.0.0.1` gets a token over plain HTTP, since `[::1]` at the same port may belong to another process.
+11. [With identity on, any valid token may create a board, and its actor may then be named an owner of that new board] → a known limit (proposal item 38). Rights come from each board's workflow, and existing boards are unaffected. A right to create boards belongs with rights per board, a later change.
 
 ## Migration Plan
 
@@ -278,6 +290,6 @@ The builder must not build these:
   4. Run `kaban-server token add owner` again for the web board, and keep the printed token at hand for the first write.
   5. Run `kaban-server token add <name>` for each agent or dispatcher name, and hand each token to that actor only.
   6. Add `KABAN_TOKENS_FILE` to the background service's environment (in the service's own repository, outside this one) and restart it.
-  7. In the web board, make one change; when the `Access token` dialog opens, paste the web token. Do this once for `127.0.0.1` and once for `localhost` if both are used.
+  7. Open the web board at `http://127.0.0.1:<port>` (at `localhost` the dialog only links there), make one change, and when the `Access token` dialog opens, paste the web token.
 - **Switching it off:** remove `KABAN_TOKENS_FILE` from the service's environment and restart. Tokens and the file stay for later.
 - **Rolling back the server across this change:** an older server ignores `KABAN_TOKENS_FILE` and every `Authorization` header, and needs `actor` in every body. The command-line client then needs `KABAN_ACTOR` again. Data needs no change.

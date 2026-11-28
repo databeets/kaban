@@ -121,7 +121,7 @@ describe("connecting", () => {
     sources[0]?.open();
     sources[0]?.send("not json");
     sources[0]?.send(JSON.stringify({ kind: "other" }));
-    sources[0]?.send(eventJson({ lane: "nowhere" }));
+    sources[0]?.send(eventJson({ lane: "No Where" }));
     sources[0]?.send(eventJson({ revision: "2" }));
     sources[0]?.send(eventJson());
     expect(events).toHaveLength(1);
@@ -256,16 +256,41 @@ describe("parseEvent", () => {
     ["a card id that is not one", { card: "nonsense" }],
     ["no fields", { fields: undefined }],
     ["fields that are not names", { fields: ["goal", 7] }],
-    ["a lane that does not exist", { lane: "done" }],
+    ["a lane that is not a slug", { lane: "Not A Slug" }],
     ["a revision that is not an integer", { revision: 3.5 }],
     ["no board", { board: undefined }],
   ])("drops a card.updated with %s", (_name, overrides) => {
     expect(parseEvent(updatedJson(overrides))).toBeNull();
   });
 
+  test("a card.moved to any slug is parsed with its from", () => {
+    const event = parseEvent(eventJson({ from: "drafted", lane: "open-for-comment", revision: 2 }));
+    expect(event?.kind === "card.moved" ? [event.lane, event.from] : []).toEqual([
+      "open-for-comment",
+      "drafted",
+    ]);
+    expect(parseEvent(eventJson({ lane: "Not A Slug" }))).toBeNull();
+  });
+
+  test("a workflow.replaced needs a board and nothing else", () => {
+    const json = (fields: Record<string, unknown>) =>
+      JSON.stringify({
+        id: "e9",
+        at: "2026-01-02T00:00:00Z",
+        kind: "workflow.replaced",
+        ...fields,
+      });
+    expect(parseEvent(json({ board: "alpha" }))).toMatchObject({
+      kind: "workflow.replaced",
+      board: "alpha",
+    });
+    expect(parseEvent(json({}))).toBeNull();
+    expect(parseEvent(json({ board: 4 }))).toBeNull();
+  });
+
   test("a card.moved is still read as before, and a move needs its from", () => {
     expect(parseEvent(eventJson())?.kind).toBe("card.moved");
-    expect(parseEvent(eventJson({ from: "done" }))).toBeNull();
+    expect(parseEvent(eventJson({ from: "Not A Slug" }))).toBeNull();
   });
 });
 

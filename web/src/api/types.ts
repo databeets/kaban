@@ -1,4 +1,4 @@
-import type { LaneSlug } from "../lanes";
+import type { LaneSlug } from "../workflow/types";
 
 export interface Board {
   key: string;
@@ -28,6 +28,11 @@ export interface Card {
    * older server's answers still count as cards; nothing here uses it.
    */
   lane_revision?: number;
+  /**
+   * The lane the card was in before its current one, `null` when it never left its first. Read as
+   * optional (absent is `null`), so that a server without it still gives cards.
+   */
+  previous_lane: LaneSlug | null;
   created: string;
   updated: string;
 }
@@ -67,7 +72,17 @@ export interface CardUpdatedEvent {
   actor: string;
 }
 
+/** A board's workflow was replaced; the event does not carry the new workflow. */
+export interface WorkflowReplacedEvent {
+  id: string;
+  at: string;
+  source: string;
+  kind: "workflow.replaced";
+  board: string;
+}
+
 export type CardEvent = CardMovedEvent | CardUpdatedEvent;
+export type StreamEvent = CardEvent | WorkflowReplacedEvent;
 
 export interface BoardCreate {
   key: string;
@@ -133,7 +148,10 @@ export const boardFields: Record<keyof Board, readonly JsonType[]> = {
   created: ["string"],
 };
 
-export const cardFields: Record<Exclude<keyof Card, "lane_revision">, readonly JsonType[]> = {
+export const cardFields: Record<
+  Exclude<keyof Card, "lane_revision" | "previous_lane">,
+  readonly JsonType[]
+> = {
   id: ["string"],
   board: ["string"],
   title: ["string"],
@@ -154,7 +172,7 @@ export const cardFields: Record<Exclude<keyof Card, "lane_revision">, readonly J
 };
 
 export const cardCreatedFields: Record<
-  Exclude<keyof CardCreated, "lane_revision">,
+  Exclude<keyof CardCreated, "lane_revision" | "previous_lane">,
   readonly JsonType[]
 > = {
   ...cardFields,
@@ -167,7 +185,7 @@ export const boardCreateFields: Record<keyof BoardCreate, readonly JsonType[]> =
   actor: ["string"],
 };
 export const boardCreateRequired: readonly (keyof BoardCreate)[] = ["key", "name", "actor"];
-/** Keys of the server's board create schema that this app never sends (default workflow). */
+/** Keys of the server's board create schema that this app never sends: the workflow to give it. */
 export const boardCreateUnused: readonly string[] = ["workflow"];
 
 /** The request body schema also lists `body`, `change`, `ai_budget_usd` and `external_ref`. */

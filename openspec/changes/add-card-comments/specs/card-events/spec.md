@@ -10,6 +10,11 @@ Each added comment, question or answer SHALL emit exactly one event of kind `car
 - **WHEN** a client adds a comment to it
 - **THEN** the subscriber receives exactly one further event for that card within one second of the response, of kind `card.commented`
 
+#### Scenario: One answer, one event
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` has the question `c1`
+- **WHEN** a client answers `c1`
+- **THEN** the subscriber receives exactly one further event for that card within one second of the response, of kind `card.commented`
+
 #### Scenario: Refused comment emits nothing
 - **GIVEN** a subscriber is connected and card `<id>` on `alpha` exists
 - **WHEN** a client adds a comment with an empty `text` and gets 400
@@ -41,9 +46,9 @@ A `card.commented` event SHALL be a JSON object with exactly the keys `id`, `at`
 `card.commented` events SHALL share the one sequence of event ids with every other kind: distinct, sorting as strings in emission order, and received by every subscriber in that order.
 
 #### Scenario: Move, comment, edit
-- **GIVEN** a subscriber is connected and card `<id>` on `alpha` is in `inbox`
+- **GIVEN** two subscribers are connected and card `<id>` on `alpha` is in `inbox`
 - **WHEN** a client moves it to `propose`, then adds a comment, then edits its title, each after the previous response
-- **THEN** the subscriber receives `card.moved`, `card.commented` and `card.updated`, in that order, each `id` sorting after the one before
+- **THEN** each subscriber receives `card.moved`, `card.commented` and `card.updated`, in that order, each `id` sorting after the one before, and both receive the same three ids
 
 ## MODIFIED Requirements
 

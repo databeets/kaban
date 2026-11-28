@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { makeCard } from "../test/factory";
 import { drag } from "../test/drag";
 import { FakeServer, board, renderApp, settle } from "../test/harness";
-import type { LaneSlug } from "../lanes";
+import type { LaneSlug } from "../workflow/types";
 
 const lane = (name: string) => screen.getByRole("group", { name });
 const card = (id: string) => screen.getByRole("listitem", { name: new RegExp(`^${id}`) });

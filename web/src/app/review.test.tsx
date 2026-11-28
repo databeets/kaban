@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { drag } from "../test/drag";
 import { makeCard, makeEvent } from "../test/factory";
 import { FakeServer, FakeSource, board, laneCount, renderApp, settle } from "../test/harness";
+import { DEFAULT_JSON } from "../workflow/fixtures";
 
 const lane = (name: string) => screen.getByRole("group", { name });
 const card = (id: string) => screen.getByRole("listitem", { name: new RegExp(`^${id}`) });
@@ -524,7 +525,10 @@ async function renderWithFetch(
 ): Promise<{ sources: FakeSource[] }> {
   const sources: FakeSource[] = [];
   const fetchStub = (path: string) => {
-    const { status = 200, body } = handler(path);
+    // Every board has the default workflow here; the test's handler speaks of the rest.
+    const { status = 200, body } = path.endsWith("/workflow")
+      ? { body: DEFAULT_JSON }
+      : handler(path);
     return Promise.resolve(Response.json(body, { status }));
   };
   window.history.replaceState(null, "", "/boards/alpha");

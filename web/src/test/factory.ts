@@ -1,5 +1,5 @@
 import type { Card, CardMovedEvent } from "../api/types";
-import type { LaneSlug } from "../lanes";
+import type { LaneSlug } from "../workflow/types";
 
 export function makeCard(overrides: Partial<Card> & { id: string }): Card {
   return {
@@ -17,6 +17,7 @@ export function makeCard(overrides: Partial<Card> & { id: string }): Card {
     ai_budget_usd: null,
     external_ref: null,
     revision: 1,
+    previous_lane: null,
     created: "2026-01-01T00:00:00Z",
     updated: "2026-01-01T00:00:00Z",
     ...overrides,

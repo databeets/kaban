@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Silent stream counts as lost
-While the page is visible and the indicator shows `Live`, when 15 seconds pass without any message on the stream (a `stream.ping` or any event the page listens for), the app SHALL treat the stream as lost within 5 more seconds: close that connection, show the lost state as this spec states for a lost stream, reconnect by itself and catch up after reconnecting.
+While the page is visible and the indicator shows `Live`, once a `stream.ping` has arrived on the current connection, when 15 seconds pass without any message on it (a `stream.ping` or any event the page listens for), the app SHALL treat the stream as lost within 5 more seconds: close that connection, show the lost state as this spec states for a lost stream, reconnect by itself and catch up after reconnecting.
 
 #### Scenario: Pings keep the page live
 - **GIVEN** the Kaban server is running and the user is on `/boards/alpha` with the indicator showing `Live`
@@ -35,6 +35,14 @@ While the page is visible and the indicator shows `Live`, when 15 seconds pass w
 - **GIVEN** the page shows `Reconnecting` because its stream went silent, and card `<a>` is in `Inbox`
 - **WHEN** the user focuses `<a>` and then activates `New card`
 - **THEN** `<a>`'s move control is disabled and no composer opens
+
+### Requirement: A server that sends no pings is not judged by silence
+On a stream connection on which no `stream.ping` has arrived, silence SHALL NOT make the app treat the stream as lost: against a server that sends no pings the page behaves as it did before pings existed, and never reconnects merely because the stream is quiet.
+
+#### Scenario: Server without pings
+- **GIVEN** the page's stream connection runs through a relay that forwards the opening comment and every event but drops every `stream.ping` message, and the user is on `/boards/alpha` with the indicator showing `Live`
+- **WHEN** 60 seconds pass with no change on the server and the page visible
+- **THEN** the indicator shows `Live` throughout, no banner containing `may be out of date` is shown, and the API has received no further `GET /api/v1/events/stream` from the page
 
 ### Requirement: Hidden page does not judge silence
 While the page is hidden, a silent stream SHALL NOT make the app treat the stream as lost, close it or open another. When the page becomes visible again, the app SHALL open a fresh stream and re-read as "Fresh stream after sleep or return" states.

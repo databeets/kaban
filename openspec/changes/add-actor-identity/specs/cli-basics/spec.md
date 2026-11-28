@@ -55,16 +55,30 @@ With a token set, the client SHALL send the header `Authorization: Bearer <token
 - **THEN** the stand-in received a `GET` with no `Authorization` header and then a `PATCH` whose `Authorization` header is exactly `Bearer <T>`
 
 ### Requirement: No token in clear text to another host
-With a token set, a write command SHALL exit 2 without a request when the server address starts with `http://` and its host is not `127.0.0.1`, `localhost` or `[::1]`.
+With a token set, a write command SHALL exit 2 without a request when the server address starts with `http://` and its host is neither `127.0.0.1` nor `localhost`; `[::1]` is refused like any other host. An address that starts with `https://` is not limited by this rule.
 
 #### Scenario: Plain HTTP to a named host
 - **WHEN** the checker runs `kaban card add "A" --board alpha --url http://kaban.example:4100` with `KABAN_TOKEN` holding a token of the right form
 - **THEN** the exit code is 2 within 5 seconds, standard output is empty and standard error is not empty
 
-#### Scenario: Plain HTTP to loopback is allowed
-- **GIVEN** a stand-in on port `Q` records every request it receives and answers 201 with a card object
-- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://localhost:Q` with `KABAN_TOKEN` holding a token of the right form
+#### Scenario: Plain HTTP to the IPv6 loopback address
+- **GIVEN** a listener of the checker's on `[::1]:Q` records every connection it accepts
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://[::1]:Q` with `KABAN_TOKEN` holding a token of the right form
+- **THEN** the exit code is 2, standard output is empty, standard error is not empty, and the listener has accepted no connection
+
+#### Scenario: Plain HTTP to 127.0.0.1 is allowed
+- **GIVEN** a stand-in on `127.0.0.1:Q` records every request it receives and answers 201 with a card object
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://127.0.0.1:Q` with `KABAN_TOKEN` holding a token of the right form
 - **THEN** the stand-in received one `POST` carrying the `Authorization` header
+
+### Requirement: A token to localhost goes to 127.0.0.1
+With a token set, when the server address is `http://localhost` with or without a port, a write command SHALL connect to `127.0.0.1` at that port and to no other address, whatever `localhost` resolves to on the machine. In particular it SHALL NOT connect to `[::1]`.
+
+#### Scenario: localhost reaches 127.0.0.1 and not the IPv6 loopback address
+- **GIVEN** a stand-in on `127.0.0.1:Q` records every request it receives and answers 201 with a card object, and a second listener of the checker's on `[::1]:Q` records every connection it accepts and every byte it receives
+- **WHEN** the checker runs `kaban card add "A" --board alpha --url http://localhost:Q` with `KABAN_TOKEN` holding a token of the right form
+- **THEN** the stand-in on `127.0.0.1:Q` received one `POST` carrying the `Authorization` header
+- **AND** the listener on `[::1]:Q` has accepted no connection and received no byte
 
 ### Requirement: The token is never printed
 The client SHALL NOT write the token, in whole or in part, to standard output or standard error, in any mode and on any outcome.

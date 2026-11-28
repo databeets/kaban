@@ -62,7 +62,7 @@ A valid tokens file whose `tokens` list is empty SHALL let the server start with
 - **THEN** `GET /api/v1/boards` answers 200 and the create answers 401
 
 ### Requirement: Tokens file apart from the data and the web app
-When the tokens file lies inside the data directory or inside the folder named by `KABAN_WEB_DIR` (after following symbolic links in the folders), the server SHALL exit with a non-zero status without listening.
+When the tokens file lies inside the data directory or inside the folder named by `KABAN_WEB_DIR`, the server SHALL exit with a non-zero status without listening. Inside SHALL be judged by the identity of the folders on the file system, not by the text of the paths: it holds whatever the letter case of a path as written, and through any symbolic link in the folders of either path.
 
 #### Scenario: Tokens file in the data directory
 - **GIVEN** `KABAN_DATA_DIR` names a folder `D` and `KABAN_TOKENS_FILE` names a valid tokens file `D/tokens.json` with mode 600
@@ -78,6 +78,42 @@ When the tokens file lies inside the data directory or inside the folder named b
 - **GIVEN** a folder `P` holds an empty folder `data` and a valid tokens file `tokens.json` with mode 600, `KABAN_DATA_DIR` names `P/data` and `KABAN_TOKENS_FILE` names `P/tokens.json`
 - **WHEN** the server is started
 - **THEN** `GET /api/v1/boards` answers 200
+
+#### Scenario: Web app folder named in another letter case
+- **GIVEN** the folders below lie on a file system that ignores letter case in names (this scenario applies only there; a checker skips it on a file system that does not), a folder `P` holds an empty folder `data` and a folder `web` with an `index.html` file and a valid tokens file `tokens.json` with mode 600, `KABAN_DATA_DIR` names `P/data`, `KABAN_WEB_DIR` names `P/web` and `KABAN_TOKENS_FILE` names `P/WEB/tokens.json`
+- **WHEN** the server is started
+- **THEN** the process exits with a non-zero status without listening
+
+#### Scenario: Tokens file reached through a link into the web app folder
+- **GIVEN** a folder `P` holds an empty folder `data`, a folder `web` with an `index.html` file and a valid tokens file `tokens.json` with mode 600, and a symbolic link `keys` to `P/web`, `KABAN_DATA_DIR` names `P/data`, `KABAN_WEB_DIR` names `P/web` and `KABAN_TOKENS_FILE` names `P/keys/tokens.json`
+- **WHEN** the server is started
+- **THEN** the process exits with a non-zero status without listening
+
+### Requirement: Tokens file with one link only
+When the tokens file has more than one hard link, the server SHALL refuse it as it refuses an invalid tokens file: at start it SHALL exit with a non-zero status without listening, and while it runs a write SHALL be answered 503 (the `actor-identity` spec, "Tokens file unusable while running").
+
+#### Scenario: A hard link to the tokens file in the web app folder
+- **GIVEN** a folder `P` holds an empty folder `data`, a folder `web` with an `index.html` file, and a folder `keys` with a valid tokens file `tokens.json` with mode 600, and `P/web/t.json` is a hard link to `P/keys/tokens.json`; `KABAN_DATA_DIR` names `P/data`, `KABAN_WEB_DIR` names `P/web` and `KABAN_TOKENS_FILE` names `P/keys/tokens.json`
+- **WHEN** the server is started
+- **THEN** the process exits with a non-zero status without listening, and `P/keys/tokens.json` is byte-for-byte unchanged
+
+#### Scenario: A second hard link outside both folders
+- **GIVEN** a folder `P` holds an empty folder `data` and a folder `keys` with a valid tokens file `tokens.json` with mode 600 and a second hard link `copy.json` to it, `KABAN_DATA_DIR` names `P/data` and `KABAN_TOKENS_FILE` names `P/keys/tokens.json`
+- **WHEN** the server is started
+- **THEN** the process exits with a non-zero status without listening
+
+### Requirement: A tokens path that is not a regular file never holds the start
+When `KABAN_TOKENS_FILE` names a named pipe, a device, a folder or a symbolic link, the server SHALL exit with a non-zero status within 5 seconds of being started, without listening and without waiting for anything to be written to or read from that path.
+
+#### Scenario: Tokens file is a named pipe
+- **GIVEN** `KABAN_DATA_DIR` names an empty directory, `KABAN_PORT` is a free port `P`, and `KABAN_TOKENS_FILE` names a named pipe in a folder outside the data directory, which nothing writes to
+- **WHEN** the server is started
+- **THEN** within 5 seconds the process has exited with a non-zero status, and nothing listens on port `P`
+
+#### Scenario: Tokens file is a folder
+- **GIVEN** `KABAN_DATA_DIR` names an empty directory, `KABAN_PORT` is a free port `P`, and `KABAN_TOKENS_FILE` names a folder outside the data directory
+- **WHEN** the server is started
+- **THEN** within 5 seconds the process has exited with a non-zero status, and nothing listens on port `P`
 
 ### Requirement: Arguments of the server command
 `kaban-server token` with its subcommands SHALL manage tokens as the `access-tokens` spec says and SHALL NOT start the server. Any other argument SHALL make `kaban-server` exit 2 with a message on standard error, without listening.

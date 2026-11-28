@@ -1,7 +1,14 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import identitySnapshot from "./openapi.identity.snapshot.json";
 import snapshot from "./openapi.snapshot.json";
 import type { JsonType } from "./types";
+import {
+  actorsFields,
+  laneFields,
+  laneUnused,
+  transitionFields,
+  workflowFields,
+} from "../workflow/types";
 import {
   boardCreateFields,
   boardFields,
@@ -20,6 +27,8 @@ import {
 
 interface Schema {
   type?: string;
+  enum?: string[];
+  $defs?: Record<string, Schema>;
   anyOf?: Schema[];
   properties?: Record<string, Schema>;
   required?: string[];
@@ -195,13 +204,52 @@ test("the card create body matches", () => {
   );
 });
 
-test("the move body matches, with the optional revision; the lane is any string", () => {
-  // Since board workflows each board names its own lanes, so the schema lists none.
+test("the move body matches, with a string lane and the optional revision", () => {
   const schema = bodySchema("/api/v1/boards/{board}/cards/{card_id}/move", "post");
   checkBody(schema, cardMoveFields, cardMoveRequired);
   expect(schema.required).not.toContain("revision");
   expect(jsonTypes(schema.properties?.["revision"] as Schema).sort()).toEqual(["integer", "null"]);
-  expect(schema.properties?.["lane"]).toEqual({ title: "Lane", type: "string" });
+  const lane = schema.properties?.["lane"] as Schema;
+  expect(lane.type).toBe("string");
+  expect(lane.enum).toBeUndefined();
+});
+
+test("the workflow can be read and replaced", () => {
+  const read = operation("/api/v1/boards/{board}/workflow", "get");
+  expect(read.responses).toHaveProperty("200");
+  expect(operation("/api/v1/boards/{board}/workflow", "put").responses).toHaveProperty("200");
+});
+
+describe("the workflow's schemas name the keys the page's types read", () => {
+  const body = bodySchema("/api/v1/boards/{board}/workflow", "put");
+  const workflow = body.properties?.["workflow"] as Schema;
+  const defs = body.$defs ?? {};
+  const keysOf = (schema: Schema | undefined) => Object.keys(schema?.properties ?? {}).sort();
+
+  test("the workflow itself", () => {
+    expect(keysOf(workflow)).toEqual(Object.keys(workflowFields).sort());
+  });
+
+  test("lanes, with skill and runner read and ignored", () => {
+    expect(keysOf(defs["LaneIn"])).toEqual([...Object.keys(laneFields), ...laneUnused].sort());
+  });
+
+  test("transitions", () => {
+    expect(keysOf(defs["TransitionIn"])).toEqual(Object.keys(transitionFields).sort());
+  });
+
+  test("actors", () => {
+    expect(keysOf(defs["ActorsIn"])).toEqual(Object.keys(actorsFields).sort());
+  });
+
+  test("the answer's schemas name the same keys", () => {
+    const schemas = (snapshot as unknown as { components: { schemas: Record<string, Schema> } })
+      .components.schemas;
+    expect(keysOf(schemas["WorkflowOut"])).toEqual(Object.keys(workflowFields).sort());
+    expect(keysOf(schemas["LaneOut"])).toEqual([...Object.keys(laneFields), ...laneUnused].sort());
+    expect(keysOf(schemas["TransitionOut"])).toEqual(Object.keys(transitionFields).sort());
+    expect(keysOf(schemas["ActorsOut"])).toEqual(Object.keys(actorsFields).sort());
+  });
 });
 
 test("response schemas are objects; the server declares no response properties to compare", () => {
@@ -245,6 +293,8 @@ const realCard = {
 };
 // What a server with the read-and-edit change adds: `lane_revision` on every card.
 const realCardWithLaneRevision = { ...realCard, lane_revision: 2 };
+// What a server with the workflow change adds: `previous_lane` on every card.
+const realCardWithPreviousLane = { ...realCard, previous_lane: "inbox" };
 const realBoard = { key: "demo", name: "Demo", created: "2026-11-28T02:44:09Z" };
 
 test("a real card has exactly the keys and JSON types of Card; a created card adds body", () => {
@@ -263,6 +313,12 @@ test("lane_revision is the one optional key of a card, an integer when present",
     [...Object.keys(cardFields), "lane_revision"].sort(),
   );
   expect(Number.isInteger(realCardWithLaneRevision.lane_revision)).toBe(true);
+});
+
+test("previous_lane is an optional key of a card, a lane slug or null when present", () => {
+  expect(Object.keys(realCardWithPreviousLane).sort()).toEqual(
+    [...Object.keys(cardFields), "previous_lane"].sort(),
+  );
 });
 
 test("a real board has exactly the keys of Board", () => {

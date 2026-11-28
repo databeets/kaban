@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets the owner use the web board against a server that checks who writes: the page asks for his access token when a write is refused for the lack of one, keeps it in this browser, sends it with every write and never shows it again. Against a server without identity it looks and works as before. In the scenarios of this spec, the app is served by a Kaban server with board `alpha`, card `<a>` in `Inbox`, and, when "identity is on", a tokens file in which `kaban-server token add owner` created `<O>` and `kaban-server token add dispatcher` created `<D>`. `<X>` is a token of the right form that the server does not know. The browser has never opened the app unless a scenario says otherwise.
+Lets the owner use the web board against a server that checks who writes: the page asks for his access token when a write is refused for the lack of one, keeps it in this browser, sends it with every write and never shows it again. Against a server without identity it looks and works as before. In the scenarios of this spec, the app is served by a Kaban server with board `alpha`, card `<a>` in `Inbox`, and, when "identity is on", a tokens file in which `kaban-server token add owner` created `<O>` and `kaban-server token add dispatcher` created `<D>`. `<X>` is a token of the right form that the server does not know. The browser has never opened the app, and opens it at `http://127.0.0.1:<port>`, `<port>` being the server's port, unless a scenario says otherwise.
 
 ## ADDED Requirements
 
@@ -15,7 +15,7 @@ While the page holds no token and no write has been refused with 401, it SHALL s
 - **THEN** the move succeeds, the move request has no `Authorization` header, and the page shows no control named `Access token`
 
 ### Requirement: Asked for when a write is refused
-When the API answers a write with 401, the app SHALL undo the change as for any refused write, add a notice saying that changes need an access token, and open the in-page `Access token` dialog with keyboard focus in its field `Token`. It SHALL NOT repeat the write by itself. From then on, the top bar SHALL have a control named `Access token` that opens the dialog.
+When the API answers a write with 401, the app SHALL undo the change as for any refused write, add a notice saying that changes need an access token, and open the in-page `Access token` dialog with keyboard focus in its field `Token`, or, at an address where the page takes no token, on its link to `http://127.0.0.1:<port>`. It SHALL NOT repeat the write by itself. From then on, the top bar SHALL have a control named `Access token` that opens the dialog.
 
 #### Scenario: First move on a server with identity
 - **GIVEN** identity is on
@@ -60,7 +60,7 @@ While the page holds a token, it SHALL send the header `Authorization: Bearer <t
 - **THEN** none of the page's `GET` requests to `/api/v1/` carries an `Authorization` header
 
 ### Requirement: Remembered in this browser
-A saved token SHALL be kept in this origin's local storage under the key `kaban.accessToken` and used after a reload without asking again. If the browser refuses site storage, the token SHALL be kept for the open page only, and the dialog SHALL say that it will not be remembered.
+A saved token SHALL be kept in this origin's local storage under the key `kaban.accessToken` and used after a reload without asking again. If the browser refuses site storage, or lets it be read but refuses a write to it, the token SHALL be kept for the open page only, and the dialog SHALL say, before saving, that it will not be remembered.
 
 #### Scenario: Kept across a reload
 - **GIVEN** identity is on and the user saved `<O>`
@@ -72,6 +72,42 @@ A saved token SHALL be kept in this origin's local storage under the key `kaban.
 - **WHEN** the user's first move is refused, the user saves `<O>`, and moves `<a>` to `Propose` again
 - **THEN** the dialog said, before saving, that the token will not be remembered, and the second move succeeds
 - **AND** after a reload, the next move is refused with 401 and the dialog opens again
+
+#### Scenario: Storage that refuses writes
+- **GIVEN** identity is on, and this origin's local storage can be read but every write to it throws (the checker makes `localStorage.setItem` throw a quota error before the page loads)
+- **WHEN** the user's first move is refused and the `Access token` dialog opens
+- **THEN** the dialog shows, before anything is saved, text saying that the token will not be remembered
+
+### Requirement: Saved in this browser only when stored
+The dialog SHALL say that a token is saved in this browser only when writing it to local storage succeeded. While the page holds a token that it could not write to storage, the dialog SHALL say that the token is kept for this page only and will not be remembered.
+
+#### Scenario: No claim when the write was refused
+- **GIVEN** identity is on, and this origin's local storage can be read but every write to it throws, as in "Storage that refuses writes"
+- **WHEN** the user's first move is refused, the user saves `<O>` in the dialog, and then opens the `Access token` dialog again
+- **THEN** the dialog shows no text containing `saved in this browser`, and shows text saying that the token will not be remembered
+- **AND** this origin's local storage holds no key `kaban.accessToken`
+
+### Requirement: Token only at 127.0.0.1 or over HTTPS
+The page SHALL take, keep and send a token only when its own address has the host `127.0.0.1`; it MAY also do so when its address starts with `https://`. At any other address over plain HTTP, `localhost` included, its writes SHALL carry no `Authorization` header, and it SHALL NOT read a token kept in local storage.
+
+#### Scenario: A stored token is not used at localhost
+- **GIVEN** identity is on, and the checker has stored `<O>` under `kaban.accessToken` in the local storage of the origin `http://localhost:<port>`
+- **WHEN** the user opens `http://localhost:<port>/boards/alpha` and moves `<a>` to `Propose`
+- **THEN** the move request has no `Authorization` header, and `<a>` is shown in `Inbox` again
+
+#### Scenario: The token is taken at 127.0.0.1
+- **GIVEN** identity is on
+- **WHEN** the user opens `http://127.0.0.1:<port>/boards/alpha`, moves `<a>` to `Propose`, and the move is refused
+- **THEN** the `Access token` dialog offers the field `Token` and the control `Save token`, and holds no link to another address
+
+### Requirement: Token dialog at another address
+At an address where the page takes no token, the `Access token` dialog SHALL NOT offer the field `Token` or the control `Save token`. It SHALL say that the board must be opened at `http://127.0.0.1:<port>` to use a token, with the port of the page's own address, and that address SHALL be a link to the same page there, with the same path and query.
+
+#### Scenario: Dialog at localhost
+- **GIVEN** identity is on
+- **WHEN** the user opens `http://localhost:<port>/boards/alpha` and moves `<a>` to `Propose`
+- **THEN** `<a>` is shown in `Inbox` again, and a dialog named `Access token` is open with no field named `Token` and no control named `Save token`
+- **AND** the dialog shows text containing `http://127.0.0.1:<port>` and a link whose target is exactly `http://127.0.0.1:<port>/boards/alpha`, which has keyboard focus
 
 ### Requirement: The saved token is never shown
 The page SHALL NOT show a saved token again, in whole or in part. When a token is saved, the dialog SHALL say so, offer `Save token` to replace it and `Forget token` to remove it, and show the field `Token` empty.
