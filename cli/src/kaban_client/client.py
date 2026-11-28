@@ -24,6 +24,7 @@ from kaban_client.shapes import (
     check_card,
     check_card_with_body,
     check_cards,
+    check_workflow,
     parse_json,
 )
 from kaban_client.stream import EVENT_TYPES, EventStream
@@ -74,10 +75,31 @@ class Client:
     def list_boards(self) -> JsonObject:
         return self._call("GET", "/boards", None, check_boards)
 
-    def create_board(self, key: str, name: str, actor: str | None) -> JsonObject:
-        """`actor` None leaves it out, for a server that takes the token's."""
+    def create_board(
+        self,
+        key: str,
+        name: str,
+        actor: str | None,
+        workflow: JsonObject | None = None,
+    ) -> JsonObject:
+        """`actor` None leaves it out, for a server that takes the token's.
+        `workflow` is sent as it is, and left out when `None`."""
         body: JsonObject = {"key": key, "name": name, **_actor(actor)}
+        if workflow is not None:
+            body["workflow"] = workflow
         return self._call("POST", "/boards", body, check_board)
+
+    def get_workflow(self, board: str) -> JsonObject:
+        """The board's workflow, every key as the server answers it."""
+        return self._call("GET", self._workflow_path(board), None, check_workflow)
+
+    def replace_workflow(
+        self, board: str, workflow: JsonObject, actor: str | None
+    ) -> JsonObject:
+        """Replace the board's workflow with a definition, sent as it is: the
+        server judges it."""
+        body: JsonObject = {**_actor(actor), "workflow": workflow}
+        return self._call("PUT", self._workflow_path(board), body, check_workflow)
 
     def list_cards(self, board: str, lane: str | None = None) -> JsonObject:
         return self._call("GET", self._cards_path(board, lane), None, check_cards)
@@ -175,6 +197,9 @@ class Client:
         if lane is not None:
             path += "?" + urlencode({"lane": lane})
         return path
+
+    def _workflow_path(self, board: str) -> str:
+        return f"/boards/{_segment(board)}/workflow"
 
     def _card_path(self, board: str, card_id: str) -> str:
         return f"{self._cards_path(board)}/{_segment(card_id)}"
@@ -327,9 +352,17 @@ def _answer_error(address: str, status: int, raw: bytes) -> ClientError:
         # can decide without another request. Anything else under `card` is
         # ignored: the refusal is judged by its `error` text alone.
         card = parsed.get("card")
-        if status == 409 and isinstance(card, dict):
-            return ApiRefused(status, parsed["error"], card)
-        return ApiRefused(status, parsed["error"])
+        card = card if status == 409 and isinstance(card, dict) else None
+        # Likewise the lanes that hold cards, when a workflow replacement
+        # would drop them.
+        lanes = parsed.get("lanes")
+        if not (
+            status == 409
+            and isinstance(lanes, list)
+            and all(isinstance(lane, str) for lane in lanes)
+        ):
+            lanes = None
+        return ApiRefused(status, parsed["error"], card, lanes)
     return UnexpectedAnswer(
         f"{address} answered {status}, which is not a Kaban API answer", status
     )

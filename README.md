@@ -99,7 +99,13 @@ A card file made by hand for the id the server would use next is never overwritt
 
 Every board has one workflow: its lanes in board order (each with a `slug`, a `name`, a `kind` of `queue`, `agent`, `gate`, `waiting` or `done`, and a `display` of `column` or `rail`), the `start` lane new cards are created in, the `transitions` (allowed moves) and who may make each, and the `actors` names that count as `owner` or `dispatcher`. Every other actor name counts as `agent`. A board created without a workflow has the default one, which allows every move to every actor, so it behaves as boards always have.
 
-Two examples are in `examples/workflows/`: `document-review.yaml` and `factory.yaml`. Create a board with one, converting the YAML to JSON first (from the repository root):
+Two examples are in `examples/workflows/`: `document-review.yaml` and `factory.yaml`. With the command-line client (see "Command-line client") one command creates a board with one, and a later `kaban workflow show` and `kaban workflow replace` read and change it:
+
+```
+kaban board create docs "Design reviews" --example document-review --actor owner
+```
+
+Or through the API alone, converting the YAML to JSON first (from the repository root):
 
 ```
 WORKFLOW=$(uv run --project server python -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' examples/workflows/document-review.yaml)
@@ -219,7 +225,7 @@ uv run pytest
 
 ## Command-line client
 
-`kaban` works a board from any shell, through the server's HTTP API alone. It is a separate `uv` project in `cli/` with no dependencies beyond the Python standard library, and it imports nothing from the server.
+`kaban` works a board from any shell, through the server's HTTP API alone. It is a separate `uv` project in `cli/` that imports nothing from the server. Its one dependency beyond the Python standard library is PyYAML, pinned to an exact version, which reads workflow files; everything else is the standard library.
 
 Run it from the repository root without installing anything:
 
@@ -232,6 +238,8 @@ Or install it once, so `kaban` is on your `PATH` (`--editable` makes it follow t
 ```
 uv tool install --editable ./cli
 ```
+
+The workflow commands brought the dependency with them, so a client installed before them needs `uv tool install --editable --reinstall ./cli` once.
 
 If the server was ever installed as a `uv` tool before it was renamed, that tool also owns the command `kaban` and the install above refuses. Run `uv tool uninstall kaban` first, then check that the remaining `kaban` is the client: `uv tool list` shows `kaban-cli`, and `command -v kaban` points into `uv`'s tool directory. An old checkout environment that is still activated can shadow the client until `uv sync --project server` is run again.
 
@@ -255,7 +263,7 @@ export KABAN_TOKEN_FILE=~/.config/kaban/owner-cli-token
 
 Prefer `KABAN_TOKEN_FILE`. Do not type a real token into an `export KABAN_TOKEN=...` line: the shell keeps it in its history file. `KABAN_TOKEN` is meant for a harness that sets the environment itself.
 
-The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`); reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
+The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`, `workflow replace`); reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
 
 Commands, with the board and actor taken from the settings above (examples are for a server on port 4100):
 
@@ -275,6 +283,9 @@ kaban card move task-0001 needs_input          # id, lane and revision
 kaban card move task-0001 approve --revision 3 # refused (exit 5) if the card has changed since
 kaban card wait task-0001 approve --timeout 600  # returns once the card is in the lane
 kaban watch                                    # one line per card move or edit, as they happen
+kaban board create docs "Design reviews" --example document-review   # a board with a workflow
+kaban workflow show --board docs > docs.yaml   # the board's workflow as an editable file
+kaban workflow replace --board docs --workflow-file docs.yaml   # board and lane slugs
 ```
 
 `card show` prints one `name: value` line for each of the 18 card fields (`-` for one that is not set), then an empty line and the whole body. Line feeds and tabs in the body are kept, other control characters are escaped as everywhere in text output; a card with no body prints the field lines only:
@@ -312,6 +323,22 @@ $ kaban card edit task-0001 --title "Late" --revision 1 --json
 ```
 
 `card add` also takes `--goal`, `--source`, `--repo`, `--change`, `--external-ref`, `--ai-budget-usd` and a repeatable `--depends-on`. Lane names are accepted in any letter case with `_` or a space for `-`, so `needs_input` and `"Needs input"` both mean `needs-input`; the server judges the result. `watch` prints a line for each edit too: the same first three columns as a move (time, board, card), then `updated` where a move has its old lane, then the lane, the actor and the changed field names joined by `,`; `cut -f5` is the lane for both. With `--json` it prints each event as received, so a script that read only moves must now branch on `kind` (`card.moved` or `card.updated`). `card wait` still ends only on a move. `watch` follows one board (`--board` or `KABAN_BOARD`) unless `--all-boards` is given, and ends with exit code 3 when the connection is lost, because the stream has no replay: restart it and read the card list again.
+
+#### Workflows from the command line
+
+`kaban board create KEY NAME` takes at most one of `--workflow-file PATH` (`-` is standard input) and `--example NAME`, and sends the definition with the new board. `kaban workflow replace` takes exactly one of the same two and replaces the workflow of the board named by `--board` or `KABAN_BOARD`; it needs an actor like every write, and the server refuses one who is not an owner of the board (exit 1). `kaban workflow show` prints the board's workflow and needs no actor. The two shipped examples, `factory` and `document-review`, are the files in `examples/workflows/`, copied into the client, so `--example` works wherever the client is installed. The loop for changing a workflow is show, edit the text, replace:
+
+```
+kaban workflow show > docs.yaml
+# edit docs.yaml: rename a lane, add a transition
+kaban workflow replace --workflow-file docs.yaml
+```
+
+(with `KABAN_BOARD=docs` set, or `--board docs` on both commands).
+
+The text of `workflow show` is YAML in the form of the server's own `workflow.yaml`, and `workflow replace` takes it back unchanged. A key whose value is `null` (an unset `skill` or `runner`) is left out of that text, as the server's own file leaves it out, and the server reads a missing key and a `null` as the same. Keys the client does not know are passed through whole in both directions. A workflow that holds a number, `true`, `false` or a `null` inside a list cannot be written as YAML: `workflow show` then exits 6 and says to use `--json`, which prints the API's answer exactly. A file for `--workflow-file` is YAML in that form, or JSON of the same shape (a file whose first character other than white space is `{` is read as JSON and never as YAML, and may hold any JSON value, so `workflow show --json` output can be sent back; JSON that is not valid is refused, a top-level YAML flow mapping included). The client refuses a file it cannot read, before any request, with exit 2 and a message that names the line (`line 4`) and, for a word, its place (`lanes[0].name`). It refuses: more than 262,144 bytes, text that is not UTF-8, an empty file, a top that is not one mapping, more than one YAML document, anchors, aliases, tags, merge keys (`<<`), blocks of text (`|` and `>`), a key given twice in one mapping, JSON with a repeated key, `NaN` or an infinity, and an unquoted word that some readers take for something other than text (`no`, `off`, `y`, `null`, a number, `*`, `@previous`: write them in quotes). Everything else is the server's to judge, and its message is shown as it is, with the usual exit codes: 400 and 403 exit 1, an unknown board exits 4.
+
+A replacement that would drop lanes that still hold cards is a conflict (exit 5) that names them: with `--json` the error object has a third key, `lanes`, as the server sent it, and in text the line ends with `(lanes that hold cards: implement, verify)`. A 409 without `lanes` (a workflow file changed by hand on the server) is the plain conflict as before.
 
 A value follows its option after a space or `=` (a short option glued to its value, `-balpha`, is refused), and is always taken as it is, also when it starts with `-` (`--body "-v"`). Any other argument that starts with `-` must be an option (`-WIP`, `-5` and `-` are refused with exit code 2); text that starts with `-` goes after `--`, which comes after the command and its options (a `--` before the command is refused): `kaban card add --board factory -- "-WIP"`. With `--json`, standard output is only ever the API's JSON, so `--help` together with `--json` is a usage error (exit code 2). Text that cannot be encoded as UTF-8 in an argument is also a usage error.
 

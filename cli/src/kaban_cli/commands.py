@@ -15,6 +15,7 @@ from kaban_cli import output, settings
 from kaban_cli.errors import TokenRefused, UsageError
 from kaban_cli.settings import Token
 from kaban_cli.wait import wait_for_lane
+from kaban_cli.workflow_source import definition_from_options
 from kaban_client.client import Client
 from kaban_client.errors import ApiRefused
 from kaban_client.lanes import normalise_lane
@@ -89,9 +90,10 @@ def board_list(args: argparse.Namespace, env: Environment) -> None:
 def board_create(args: argparse.Namespace, env: Environment) -> None:
     token = settings.token_from(env)
     actor = _write_actor(args, env, token)
+    workflow = definition_from_options(args, required=False)
     client = _write_client(args, env, token)
     with _token_hint(token):
-        board = client.create_board(args.key, args.name, actor)
+        board = client.create_board(args.key, args.name, actor, workflow)
     output.print_result(board, args.json, output.board_line)
 
 
