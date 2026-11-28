@@ -35,6 +35,13 @@ export class FakeSource implements EventSourceLike {
   fail() {
     this.onerror?.(new Event("error"));
   }
+  /** The server's `stream.ping` message. */
+  ping() {
+    const data = '{"kind":"stream.ping","at":"2026-01-02T03:04:05Z"}';
+    for (const entry of this.listeners) {
+      if (entry.type === "stream.ping") entry.listener(new MessageEvent(entry.type, { data }));
+    }
+  }
   send(event: CardEvent) {
     for (const entry of this.listeners) {
       if (entry.type === event.kind) {

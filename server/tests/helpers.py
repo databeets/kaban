@@ -11,17 +11,17 @@ from kaban.markdown_store import MarkdownStore
 
 
 def build_app_and_hub(
-    data_dir: Path, keepalive_seconds: float = 15.0, web_dir: Path | None = None
+    data_dir: Path, ping_seconds: float = 15.0, web_dir: Path | None = None
 ) -> tuple[FastAPI, EventHub]:
     hub = EventHub()
     service = BoardService(MarkdownStore(data_dir), hub, EventIdGenerator())
-    return create_app(service, hub, keepalive_seconds, web_dir), hub
+    return create_app(service, hub, ping_seconds, web_dir), hub
 
 
 def build_app(
-    data_dir: Path, keepalive_seconds: float = 15.0, web_dir: Path | None = None
+    data_dir: Path, ping_seconds: float = 15.0, web_dir: Path | None = None
 ) -> FastAPI:
-    return build_app_and_hub(data_dir, keepalive_seconds, web_dir)[0]
+    return build_app_and_hub(data_dir, ping_seconds, web_dir)[0]
 
 
 def snapshot(directory: Path) -> dict[str, bytes]:

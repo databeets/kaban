@@ -94,6 +94,10 @@ If someone edits a card's file by hand while the server runs (or deletes it, or 
 
 A card file made by hand for the id the server would use next is never overwritten: a create skips every id whose file exists in any board's `cards` folder, leaves that file unchanged, and does not use the skipped id later.
 
+### The event stream and its ping
+
+`GET /api/v1/events/stream` (all boards, or one with `?board=`) opens with the comment line `: connected`. Every open stream then also gets a `stream.ping` message 5 seconds after it opens and every 5 seconds after that, quiet or busy: `event: stream.ping`, then `data: {"kind":"stream.ping","at":"<time>"}`, with no `id` line. A ping is not a card event: it takes no event id and never changes the ids or the order of events, and a client that does not know it ignores it (`kaban watch` prints nothing for it). The web board treats 15 seconds without any message on its stream as a lost connection, closes it, shows the lost state and reconnects by itself.
+
 ### Board workflows
 
 Every board has one workflow: its lanes in board order (each with a `slug`, a `name`, a `kind` of `queue`, `agent`, `gate`, `waiting` or `done`, and a `display` of `column` or `rail`), the `start` lane new cards are created in, the `transitions` (allowed moves) and who may make each, and the `actors` names that count as `owner` or `dispatcher`. Every other actor name counts as `agent`. A board created without a workflow has the default one, which allows every move to every actor, so it behaves as boards always have.

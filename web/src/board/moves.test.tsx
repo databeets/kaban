@@ -202,7 +202,7 @@ describe("a refused move", () => {
 
   test("a notice stays until it is closed", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
-    const { server } = await open([makeCard({ id: A })]);
+    const { server, page } = await open([makeCard({ id: A })]);
     server.failNext("moveCard", {
       ok: false,
       kind: "refused",
@@ -212,9 +212,13 @@ describe("a refused move", () => {
     drag(card(A), lane("Propose"));
     await settle(8);
     expect(screen.getByRole("alert")).toBeTruthy();
-    act(() => {
-      vi.advanceTimersByTime(30_000);
-    });
+    // The live stream keeps getting its pings, as from a real server, so it stays live.
+    for (let elapsed = 0; elapsed < 30; elapsed += 5) {
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+        page.source().ping();
+      });
+    }
     expect(screen.getByRole("alert")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Close notice" }), {
       advanceTimers: vi.advanceTimersByTime,
