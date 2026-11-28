@@ -399,6 +399,8 @@ The board draws the lanes of each board's own workflow, read from `GET /api/v1/b
 
 A card opens in a panel over the board: click it, or press Enter while it has keyboard focus. The panel shows all of the card, including its text, as plain text, and edits and saves it (`Save`, or Control or Command with Enter). The open card is part of the address, `/boards/<key>/cards/<id>`, so a reload or a pasted address shows the same card, and the browser's back button closes the panel. The panel needs a server with the change `add-card-read-and-edit` (reading and editing one card, the `revision` of a move, and `card.updated` events); an older server cannot read a card for it.
 
+Under the card's fields the panel shows its comments, oldest first, as plain text, and lets you add one (`Add comment`, or Control or Command with Enter in `New comment`). Each open question has an `Answer <id>` control; when the card is in a lane of kind `gate` and the board lets you move it back to the lane it came from, the answer can be sent together with that move (`Send answer and send back to <lane>`): the answer is saved first, then the move follows the panel's usual rules, including the confirmation for leaving a gate. A card with an open question shows `Question` on the board. Comments need a server with the change `add-card-comments`.
+
 ```
 npm ci
 ```

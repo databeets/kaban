@@ -108,6 +108,11 @@ export function Board({
   const moveRevisions = useRef(new Map<string, number>());
   /** Set by the open panel to the handler of its own successful move. */
   const panelMoved = useRef<((card: Card) => void) | null>(null);
+  /**
+   * Where the focus goes when a move the panel asked for ends or its confirmation closes, instead
+   * of the panel's move control: `New comment`, after an answer sent the card back.
+   */
+  const panelFocusBack = useRef<{ id: string; element: HTMLElement } | null>(null);
   /** One coalesced read per card, for `card.updated` events. */
   const cardReaders = useRef(new Map<string, () => void>());
   /** The newest revision an edit event named while the page's own save of the card waited. */
@@ -223,6 +228,10 @@ export function Board({
           dispatch({ type: "eventReceived", event, now: clockSource.mono() });
           return;
         }
+        if (event.kind === "card.commented") {
+          dispatch({ type: "commented", event });
+          return;
+        }
         const state = stateRef.current;
         const known = state.cards[event.card];
         if (known === undefined) {
@@ -295,7 +304,10 @@ export function Board({
     later(() => {
       // While the card's panel is open the board is out of reach: its move control is the card.
       if (openCardId === id) {
-        document.querySelector<HTMLElement>("[data-panel-move]")?.focus();
+        const back = panelFocusBack.current;
+        panelFocusBack.current = null;
+        if (back !== null && back.id === id && back.element.isConnected) back.element.focus();
+        else document.querySelector<HTMLElement>("[data-panel-move]")?.focus();
         return;
       }
       const element = boardRef.current?.querySelector<HTMLElement>(cardSelector(id));
@@ -370,12 +382,19 @@ export function Board({
     });
   };
 
-  const requestMove = (id: string, to: LaneSlug, keyboard: boolean, revision?: number) => {
+  const requestMove = (
+    id: string,
+    to: LaneSlug,
+    keyboard: boolean,
+    revision?: number,
+    focusBack?: HTMLElement,
+  ) => {
     if (locked) return;
     const card = state.cards[id];
     if (card === undefined || state.pending[id] !== undefined || card.lane === to) return;
     // The guard that cannot be forgotten: whatever asked, only a move the workflow allows goes on.
     if (!view.allowedOf(id).includes(to)) return;
+    panelFocusBack.current = focusBack === undefined ? null : { id, element: focusBack };
     if (revision === undefined) moveRevisions.current.delete(id);
     else moveRevisions.current.set(id, revision);
     if (leavesGate(view.workflow, card.lane)) {
@@ -569,6 +588,7 @@ export function Board({
         onClose={onCloseCard}
         onDirtyChange={onDirtyChange}
         root={panelRoot}
+        bus={bus}
       />
     );
 

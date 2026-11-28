@@ -1,4 +1,4 @@
-import type { StreamEvent } from "../api/types";
+import type { CardCommentedEvent, StreamEvent } from "../api/types";
 import { isLaneSlug } from "../workflow/types";
 
 export const STREAM_URL = "/api/v1/events/stream";
@@ -61,11 +61,11 @@ export interface Stream {
 }
 
 /** The kinds of event the stream carries that the page reads. */
-const EVENT_KINDS = ["card.moved", "card.updated", "workflow.replaced"] as const;
+const EVENT_KINDS = ["card.moved", "card.updated", "workflow.replaced", "card.commented"] as const;
 
 /**
- * Parses an event defensively; anything that is not a well-formed `card.moved`, `card.updated` or
- * `workflow.replaced` is null.
+ * Parses an event defensively; anything that is not a well-formed `card.moved`, `card.updated`,
+ * `workflow.replaced` or `card.commented` is null.
  */
 export function parseEvent(data: string): StreamEvent | null {
   let value: unknown;
@@ -77,6 +77,7 @@ export function parseEvent(data: string): StreamEvent | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   const { kind, board, card, lane, from, revision, at, fields } = record;
+  if (kind === "card.commented") return parseCommented(record);
   if (kind !== "card.moved" && kind !== "card.updated" && kind !== "workflow.replaced") {
     return null;
   }
@@ -124,6 +125,41 @@ export function parseEvent(data: string): StreamEvent | null {
     revision,
     key: typeof record["key"] === "string" ? record["key"] : "",
     actor: typeof record["actor"] === "string" ? record["actor"] : "",
+  };
+}
+
+const COMMENT_KINDS: readonly string[] = ["comment", "question", "answer"];
+
+/** A `card.commented` event: the page reads its card, board and `open_questions`. */
+function parseCommented(record: Record<string, unknown>): CardCommentedEvent | null {
+  const text = (key: string) => (typeof record[key] === "string" ? record[key] : "");
+  const { board, card, lane, comment, answers, at } = record;
+  const kind = record["comment_kind"];
+  const count = record["comment_count"];
+  const open = record["open_questions"];
+  if (typeof board !== "string" || typeof card !== "string") return null;
+  if (!/^[a-z]{4}-[0-9]{4,}$/.test(card) || !isLaneSlug(lane)) return null;
+  if (typeof comment !== "string" || typeof kind !== "string" || !COMMENT_KINDS.includes(kind)) {
+    return null;
+  }
+  if (answers !== null && typeof answers !== "string") return null;
+  if (typeof count !== "number" || !Number.isInteger(count)) return null;
+  if (!Array.isArray(open) || !open.every((id) => typeof id === "string")) return null;
+  return {
+    id: text("id"),
+    at: typeof at === "string" ? at : "",
+    source: text("source"),
+    kind: "card.commented",
+    board,
+    card,
+    lane,
+    comment,
+    comment_kind: kind as CardCommentedEvent["comment_kind"],
+    answers,
+    comment_count: count,
+    open_questions: [...open],
+    key: text("key"),
+    actor: text("actor"),
   };
 }
 

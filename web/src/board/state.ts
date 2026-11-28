@@ -1,4 +1,4 @@
-import type { Card, CardDetail, CardMovedEvent } from "../api/types";
+import type { Card, CardCommentedEvent, CardDetail, CardMovedEvent } from "../api/types";
 import { lanesOfKind, laneNameIn } from "../workflow/rules";
 import type { LaneSlug, Workflow } from "../workflow/types";
 import { blockedAgentIds } from "./derive";
@@ -64,6 +64,8 @@ export type Action =
   | { type: "updatedUnknown"; card: string; now: number }
   | { type: "confirmRequested"; id: string; to: LaneSlug; from: LaneSlug; revision: number }
   | { type: "confirmCancelled" }
+  /** A `card.commented` event: the card's comment keys change, nothing else does. */
+  | { type: "commented"; event: CardCommentedEvent }
   | { type: "tick"; now: number };
 
 export function initialState(workflow: Workflow | null = null): BoardState {
@@ -109,6 +111,21 @@ function merged(existing: Card | undefined, incoming: Card): Card {
   return existing !== undefined && existing.revision > incoming.revision ? existing : incoming;
 }
 
+/**
+ * A comment event carries no revision, so a list read started before it arrived can hold the
+ * card's comment keys as they were: the card touched since keeps the ones the page holds.
+ */
+function keepNewerComments(state: BoardState, card: Card, since: number): Card {
+  const held = state.cards[card.id];
+  if (held === undefined || (state.touched[card.id] ?? 0) <= since) return card;
+  const { comment_count, open_questions } = held;
+  return {
+    ...card,
+    ...(comment_count === undefined ? {} : { comment_count }),
+    ...(open_questions === undefined ? {} : { open_questions }),
+  };
+}
+
 function touch(state: BoardState, id: string): BoardState {
   const mutation = state.mutation + 1;
   return { ...state, mutation, touched: { ...state.touched, [id]: mutation } };
@@ -139,7 +156,7 @@ function apply(state: BoardState, action: Action): BoardState {
     case "listLoaded": {
       const cards: Record<string, Card> = {};
       for (const card of action.cards) {
-        cards[card.id] = merged(state.cards[card.id], card);
+        cards[card.id] = keepNewerComments(state, merged(state.cards[card.id], card), action.since);
       }
       // A card added or changed after this read started is newer than the list: keep it.
       for (const [id, card] of Object.entries(state.cards)) {
@@ -271,6 +288,16 @@ function apply(state: BoardState, action: Action): BoardState {
       };
     case "confirmCancelled":
       return { ...state, confirm: null };
+    case "commented": {
+      const known = state.cards[action.event.card];
+      if (known === undefined) return state;
+      const card: Card = {
+        ...known,
+        comment_count: action.event.comment_count,
+        open_questions: [...action.event.open_questions],
+      };
+      return touch({ ...state, cards: { ...state.cards, [card.id]: card } }, card.id);
+    }
     case "tick":
       return state;
   }

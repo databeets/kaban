@@ -10,8 +10,11 @@ import type { BoardView } from "../board/derive";
 import type { LaneSlug } from "../workflow/types";
 import { Icon } from "../ui/Icon";
 import type { Notice } from "./draft";
+import { CommentsSection } from "./CommentsSection";
+import type { SendBack } from "./CommentsSection";
 import { PanelFields } from "./PanelFields";
 import type { PanelCard } from "./usePanelCard";
+import type { PanelComments } from "./useComments";
 
 function NoticeText({ notice }: { notice: Notice }): ReactNode {
   switch (notice.kind) {
@@ -34,6 +37,22 @@ function NoticeText({ notice }: { notice: Notice }): ReactNode {
     case "hand":
       return notice.text;
   }
+}
+
+/**
+ * The lane an answer can send the card back to: its previous lane, when the card is in a lane of
+ * kind `gate` and the page offers that move; else null.
+ */
+function sendBackOf(
+  view: BoardView,
+  id: string,
+  lane: LaneSlug,
+  previous: LaneSlug | null,
+): SendBack | null {
+  const current = view.workflow.lanes.find((candidate) => candidate.slug === lane);
+  if (current?.kind !== "gate" || previous === null) return null;
+  if (!view.allowedOf(id).includes(previous)) return null;
+  return { slug: previous, name: view.nameOf(previous) };
 }
 
 const TABBABLE =
@@ -64,6 +83,8 @@ export function CardPanel({
   onClose,
   onMove,
   root,
+  comments,
+  closeAsks,
 }: {
   id: string;
   /** The board's title for the card, shown until the card has been read. */
@@ -80,9 +101,16 @@ export function CardPanel({
   /** Counts up when going back asked to close the panel. */
   askSeq: number;
   onClose: () => void;
-  /** Moves the card, based on the revision the panel last read. */
-  onMove: (lane: LaneSlug, revision: number) => void;
+  /**
+   * Moves the card, based on the revision the panel last read. `focusBack` takes the focus when
+   * the move (or its confirmation) ends, instead of the panel's move control.
+   */
+  onMove: (lane: LaneSlug, revision: number, focusBack?: HTMLElement) => void;
   root: HTMLElement;
+  /** The card's comments (add-card-comments). */
+  comments: PanelComments;
+  /** Closing asks first: a field differs, or a comment or an answer holds typed text. */
+  closeAsks: boolean;
 }) {
   const ids = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -192,7 +220,7 @@ export function CardPanel({
   };
 
   const requestClose = () => {
-    if (panel.dirty) ask();
+    if (closeAsks) ask();
     else onClose();
   };
 
@@ -307,6 +335,17 @@ export function CardPanel({
             }}
             onEdit={panel.edit}
             onTakeCurrent={panel.takeCurrent}
+          />
+          <CommentsSection
+            id={id}
+            comments={comments}
+            locked={locked}
+            now={now}
+            sendBack={sendBackOf(view, id, base.lane, base.previous_lane)}
+            onSendBack={(element) => {
+              const back = sendBackOf(view, id, base.lane, base.previous_lane);
+              if (back !== null) onMove(back.slug, base.revision, element ?? undefined);
+            }}
           />
         </div>
         <footer className="pn-foot">
