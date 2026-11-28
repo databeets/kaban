@@ -67,13 +67,16 @@ The change is done when, from outside the server, with two boards of different w
 
 This change is written against the specs as they will stand once these changes are built and archived, all before this one is built. No delta of those changes is edited here.
 
-- `add-board-workflows` (built): lane kinds, `previous_lane`, `lane_revision`, the workflow file and its plain scalar rule, `workflow.replaced`.
+- `add-board-workflows` (built and archived): lane kinds, `previous_lane`, `lane_revision`, the workflow file and its plain scalar rule, `workflow.replaced`.
 - `add-web-card-panel` and `add-web-board-lanes`: no requirement of theirs changes here. The web board ignores unknown workflow keys (`add-web-board-lanes`, design), so `aging` does not disturb it.
 - `add-actor-identity`: "Reads stay open" covers the overview.
 - `add-card-comments`: `open_questions` and `comment_count` on every card object, which entries carry.
 - `add-runs`: open runs, the card's `run` key, run states, the runs file, `run.changed`, and the texts of "Workflow definition shape", "Definitions in a request" and "The default workflow", which this change modifies further. Each MODIFIED requirement here is copied in full, with all its scenarios, from the `add-runs` delta. The only edits are this change's own:
   - the key `aging` in the shape, the request form and the default workflow;
-  - the scenario "Unknown key in a definition" now uses the top-level key `nudges`, because `aging` is no longer unknown.
+  - the scenario "Unknown key in a definition" now uses the top-level key `nudges`, because `aging` is no longer unknown;
+  - a scenario "Null aging is no aging" in "Definitions in a request".
+
+  "Workflow definition shape" is also worded a little more tightly than its source ("each transition SHALL have exactly", "`actors` SHALL have exactly"), with the same meaning, so that it stays within the length strict validation allows.
 
   This change's deltas must be archived after `add-runs`'. If any of those changes is amended before it is archived, the MODIFIED requirements here are re-checked against the archived specs before the build starts (task 1.1).
 
