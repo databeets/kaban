@@ -50,6 +50,38 @@ def test_other_answers_are_unexpected(stand_in: MakeStandIn, reply: Reply) -> No
         Client(server.url).list_boards()
 
 
+CONFLICT_CARD = {"id": "task-0001", "lane": "inbox", "title": "T", "revision": 2}
+
+
+def refusal(stand_in: MakeStandIn, status: int, body: dict[str, object]) -> ApiRefused:
+    server = stand_in(Reply(status, body))
+    with pytest.raises(ApiRefused) as caught:
+        Client(server.url).list_boards()
+    return caught.value
+
+
+def test_a_409_with_a_card_object_carries_the_card(stand_in: MakeStandIn) -> None:
+    error = refusal(stand_in, 409, {"error": "stale", "card": CONFLICT_CARD})
+    assert (error.status, error.message, error.card) == (409, "stale", CONFLICT_CARD)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"error": "changed"}, {"error": "stale", "card": "task-0001"}],
+    ids=["no-card", "card-is-a-string"],
+)
+def test_a_409_without_a_card_object_has_no_card(
+    stand_in: MakeStandIn, body: dict[str, object]
+) -> None:
+    error = refusal(stand_in, 409, body)
+    assert (error.status, error.card) == (409, None)
+
+
+def test_a_card_in_a_400_is_ignored(stand_in: MakeStandIn) -> None:
+    error = refusal(stand_in, 400, {"error": "bad", "card": CONFLICT_CARD})
+    assert (error.status, error.card) == (400, None)
+
+
 def test_a_redirect_is_not_followed(stand_in: MakeStandIn) -> None:
     target = stand_in(Reply(200, BOARDS))
     server = stand_in(

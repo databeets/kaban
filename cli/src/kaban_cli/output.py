@@ -17,6 +17,9 @@ from kaban_client.shapes import JsonObject
 # the direction embeddings, overrides and isolates.
 _DANGEROUS = set(range(0x20)) | set(range(0x7F, 0xA0))
 _DANGEROUS |= set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
+# Direction marks (LRM, RLM, ALM) reorder a line; the line and paragraph
+# separators can pass for a line break and fake a `name: value` line.
+_DANGEROUS |= {0x200E, 0x200F, 0x061C, 0x2028, 0x2029}
 
 
 def safe(text: str, keep: str = "") -> str:
@@ -49,11 +52,67 @@ def card_line(card: JsonObject) -> str:
     return f"{_field(card, 'id')}\t{_field(card, 'lane')}\t{_field(card, 'title')}"
 
 
+# The fields `card show` prints, in the API's order.
+SHOWN_FIELDS = (
+    "id",
+    "board",
+    "title",
+    "lane",
+    "type",
+    "goal",
+    "impact",
+    "urgency",
+    "source",
+    "repo",
+    "change",
+    "depends_on",
+    "ai_budget_usd",
+    "external_ref",
+    "revision",
+    "lane_revision",
+    "created",
+    "updated",
+)
+
+
+def _shown_value(card: JsonObject, key: str) -> str:
+    """A field's value for `card show`: `-` when it is not set (null, empty or
+    missing), a list joined by `, `, a number as Python writes it (`2.5`)."""
+    value = card.get(key)
+    if isinstance(value, list):
+        value = ", ".join(str(item) for item in value)
+    if value is None or value == "":
+        return "-"
+    return safe(str(value))
+
+
+def card_details(card: JsonObject) -> str:
+    """Every field on its own `name: value` line, then, for a card with text,
+    an empty line and the whole body. Ends with a line feed; the caller writes
+    it as it is."""
+    lines = [f"{key}: {_shown_value(card, key)}" for key in SHOWN_FIELDS]
+    text = "\n".join(lines) + "\n"
+    body = card.get("body")
+    if isinstance(body, str) and body != "":
+        # Line feeds and tabs are what make a body readable, and neither can
+        # rewrite the terminal; a carriage return can, so it is still escaped.
+        shown = safe(body, keep="\n\t")
+        text += "\n" + shown + ("" if shown.endswith("\n") else "\n")
+    return text
+
+
 def moved_line(card: JsonObject) -> str:
     return (
         f"{_field(card, 'id')}\t{_field(card, 'lane')}\t"
         f"revision {_field(card, 'revision')}"
     )
+
+
+def edited_line(card: JsonObject, based_on: int) -> str:
+    """Like a move's line, plus `unchanged` when the edit left the revision
+    where it was: the server judges that, the client only compares."""
+    line = moved_line(card)
+    return line + "\tunchanged" if card.get("revision") == based_on else line
 
 
 def waited_line(card: JsonObject) -> str:
@@ -62,17 +121,22 @@ def waited_line(card: JsonObject) -> str:
 
 def event_line(event: JsonObject) -> str:
     """A `card.moved` event: when, board, card, from, to, who. A creation has
-    no `from`, shown as `-`."""
-    previous = event.get("from")
-    columns = [
-        _field(event, "at"),
-        _field(event, "board"),
-        _field(event, "card"),
-        "-" if previous is None else safe(str(previous)),
-        _field(event, "lane"),
-        _field(event, "actor"),
-    ]
-    return "\t".join(columns)
+    no `from`, shown as `-`. A `card.updated` event has the same first three
+    columns, then `updated` where a move has its old lane (no lane is called
+    that, so the column cannot be mistaken), the lane, who, and the names of
+    the changed fields joined by `,`. `cut -f5` is the lane for both."""
+    head = [_field(event, "at"), _field(event, "board"), _field(event, "card")]
+    if event.get("kind") == "card.updated":
+        names = ",".join(safe(name) for name in event["fields"])
+        columns = ["updated", _field(event, "lane"), _field(event, "actor"), names]
+    else:
+        previous = event.get("from")
+        columns = [
+            "-" if previous is None else safe(str(previous)),
+            _field(event, "lane"),
+            _field(event, "actor"),
+        ]
+    return "\t".join(head + columns)
 
 
 def sorted_boards(body: JsonObject) -> list[JsonObject]:
@@ -98,6 +162,12 @@ def print_line(line: str) -> None:
     sys.stdout.flush()
 
 
+def print_text(text: str) -> None:
+    """Write text that already ends with its line feed, and flush."""
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
 def print_json(value: Any) -> None:
     print_line(json_text(value))
 
@@ -113,14 +183,24 @@ def print_result(
 
 
 def print_error(
-    message: str, status: int | None, as_json: bool, multiline: bool = False
+    message: str,
+    status: int | None,
+    as_json: bool,
+    multiline: bool = False,
+    card: JsonObject | None = None,
 ) -> None:
     """One line on standard error: `kaban: <message>`, or with `--json` an
     object holding the message and the HTTP status (`null` when there was no
-    HTTP answer)."""
+    HTTP answer). A conflict also passes the card as it is now: as a third key
+    in JSON, and as its revision at the end of the text line."""
     if as_json:
-        line = json_text({"error": message, "status": status})
+        error: JsonObject = {"error": message, "status": status}
+        if card is not None:
+            error["card"] = card  # as received, like every other JSON
+        line = json_text(error)
     else:
         line = "kaban: " + safe(message, "\n" if multiline else "")
+        if card is not None and "revision" in card:
+            line += f" (the card is now at revision {safe(str(card['revision']))})"
     sys.stderr.write(line + "\n")
     sys.stderr.flush()

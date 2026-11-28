@@ -4,6 +4,8 @@ Each carries a message that is ready to show to a person, and `status`, the
 HTTP status when there was an answer (the command line prints it with `--json`).
 """
 
+from typing import Any
+
 
 class ClientError(Exception):
     """Base class, so a caller can catch every failure of the client at once."""
@@ -17,11 +19,15 @@ class ClientError(Exception):
 class ApiRefused(ClientError):
     """The server answered with a 4xx status and its own `error` text.
 
-    `message` is that text, unchanged.
+    `message` is that text, unchanged. `card` is the card as the server holds
+    it now, for a 409 that sent one (a stale revision), else `None`.
     """
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(
+        self, status: int, message: str, card: dict[str, Any] | None = None
+    ) -> None:
         super().__init__(message, status)
+        self.card = card
 
 
 class Unreachable(ClientError):

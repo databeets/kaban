@@ -78,3 +78,55 @@ def test_a_trailing_slash_on_the_address_is_harmless(stand_in: MakeStandIn) -> N
     server = stand_in(Reply(200, {"boards": []}))
     Client(server.url + "/").list_boards()
     assert server.seen[0].target == "/api/v1/boards"
+
+
+def test_get_card(stand_in: MakeStandIn) -> None:
+    server = stand_in(Reply(200, {**CARD, "body": "Text"}))
+    assert Client(server.url).get_card("alpha", "task-0001")["body"] == "Text"
+    (seen,) = server.seen
+    assert (seen.method, seen.target, seen.body) == (
+        "GET",
+        "/api/v1/boards/alpha/cards/task-0001",
+        b"",
+    )
+
+
+def test_edit_card_sends_revision_actor_and_the_changes_only(
+    stand_in: MakeStandIn,
+) -> None:
+    server = stand_in(Reply(200, CARD))
+    changes = {"title": "New", "goal": None, "depends_on": ["a", "b"]}
+    Client(server.url).edit_card("alpha", "task-0001", 3, changes, "agent:x")
+    (seen,) = server.seen
+    assert (seen.method, seen.target) == (
+        "PATCH",
+        "/api/v1/boards/alpha/cards/task-0001",
+    )
+    # A cleared field is `null`, not left out.
+    assert seen.json() == {
+        "revision": 3,
+        "actor": "agent:x",
+        "title": "New",
+        "goal": None,
+        "depends_on": ["a", "b"],
+    }
+
+
+def test_edit_card_text_is_sent_byte_for_byte(stand_in: MakeStandIn) -> None:
+    server = stand_in(Reply(200, CARD))
+    body = "Café 👩\u200d💻\n\tTwo\r\n"
+    Client(server.url).edit_card("alpha", "task-0001", 1, {"body": body}, "owner")
+    (seen,) = server.seen
+    # Not \\u-escaped on the wire, and read back identical.
+    assert "Café 👩".encode() in seen.body
+    assert seen.json()["body"] == body
+
+
+def test_move_card_sends_revision_only_when_given(stand_in: MakeStandIn) -> None:
+    server = stand_in(Reply(200, CARD))
+    client = Client(server.url)
+    client.move_card("alpha", "task-0001", "propose", "agent:x", revision=4)
+    client.move_card("alpha", "task-0001", "propose", "agent:x")
+    first, second = server.seen
+    assert first.json() == {"lane": "propose", "actor": "agent:x", "revision": 4}
+    assert second.json() == {"lane": "propose", "actor": "agent:x"}

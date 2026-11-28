@@ -22,10 +22,11 @@ from kaban_client.shapes import (
     check_board,
     check_boards,
     check_card,
+    check_card_with_body,
     check_cards,
     parse_json,
 )
-from kaban_client.stream import EventStream
+from kaban_client.stream import EVENT_TYPES, EventStream
 from kaban_client.watchdog import Watchdog
 
 API = "/api/v1"
@@ -74,14 +75,50 @@ class Client:
         """`fields` is sent as it is: the caller leaves out what is not set."""
         return self._call("POST", self._cards_path(board), fields, check_card)
 
-    def move_card(self, board: str, card_id: str, lane: str, actor: str) -> JsonObject:
-        path = f"{self._cards_path(board)}/{_segment(card_id)}/move"
-        body = {"lane": lane, "actor": actor}
+    def get_card(self, board: str, card_id: str) -> JsonObject:
+        """One card, with its body."""
+        return self._call(
+            "GET", self._card_path(board, card_id), None, check_card_with_body
+        )
+
+    def edit_card(
+        self,
+        board: str,
+        card_id: str,
+        revision: int,
+        changes: JsonObject,
+        actor: str,
+    ) -> JsonObject:
+        """Change some fields of a card that is still at `revision`.
+
+        `changes` holds only what is to change; `None` clears an optional
+        field (sent as JSON `null`). The server refuses the edit with a 409 if
+        the card has moved on from `revision`.
+        """
+        body: JsonObject = {"revision": revision, "actor": actor, **changes}
+        return self._call("PATCH", self._card_path(board, card_id), body, check_card)
+
+    def move_card(
+        self,
+        board: str,
+        card_id: str,
+        lane: str,
+        actor: str,
+        revision: int | None = None,
+    ) -> JsonObject:
+        """Move a card. `revision` is sent only when given, so a move without
+        it is exactly the move of before."""
+        path = f"{self._card_path(board, card_id)}/move"
+        body: JsonObject = {"lane": lane, "actor": actor}
+        if revision is not None:
+            body["revision"] = revision
         return self._call("POST", path, body, check_card)
 
     # Events
 
-    def open_stream(self, board: str | None = None) -> EventStream:
+    def open_stream(
+        self, board: str | None = None, types: tuple[str, ...] = EVENT_TYPES
+    ) -> EventStream:
         """Open the event stream, for one board or for all.
 
         Returns once the response headers are in. The API counts a subscriber
@@ -113,7 +150,11 @@ class Client:
         finally:
             exchange.watchdog.cancel()  # the stream may now stay open
         return EventStream(
-            self.address, exchange.sock, exchange.response, self._stream_timeout
+            self.address,
+            exchange.sock,
+            exchange.response,
+            self._stream_timeout,
+            types,
         )
 
     # The HTTP layer
@@ -123,6 +164,9 @@ class Client:
         if lane is not None:
             path += "?" + urlencode({"lane": lane})
         return path
+
+    def _card_path(self, board: str, card_id: str) -> str:
+        return f"{self._cards_path(board)}/{_segment(card_id)}"
 
     def _connection(self, timeout: float) -> HTTPConnection:
         parts = urlsplit(self.address)
@@ -249,6 +293,12 @@ def _answer_error(address: str, status: int, raw: bytes) -> ClientError:
         and 400 <= status < 500
         and isinstance(parsed.get("error"), str)
     ):
+        # A stale revision (409) carries the card as it is now, so the caller
+        # can decide without another request. Anything else under `card` is
+        # ignored: the refusal is judged by its `error` text alone.
+        card = parsed.get("card")
+        if status == 409 and isinstance(card, dict):
+            return ApiRefused(status, parsed["error"], card)
         return ApiRefused(status, parsed["error"])
     return UnexpectedAnswer(
         f"{address} answered {status}, which is not a Kaban API answer", status

@@ -100,6 +100,51 @@ def test_a_card_that_moved_on_is_printed_from_the_full_list(
     assert result[0].code == 0 and result[0].out == "task-0001\tapprove\n"
 
 
+def test_an_edit_event_naming_the_lane_does_not_end_the_wait(
+    capsys: pytest.CaptureFixture[str], fake_kaban: FakeKaban
+) -> None:
+    fake_kaban.add_card("task-0001")
+    thread, result = wait_in_background(capsys, fake_kaban, "task-0001", "propose")
+    fake_kaban.wait_for_subscribers()
+    fake_kaban.announce_edit("task-0001", "propose")
+    thread.join(1)
+    assert thread.is_alive(), "an edit ended the wait"
+    fake_kaban.move("task-0001", "propose")
+    thread.join(5)
+    assert result[0].code == 0 and result[0].out == "task-0001\tpropose\n"
+
+
+def test_a_malformed_edit_event_does_not_end_the_wait_with_exit_6(
+    capsys: pytest.CaptureFixture[str], stand_in: Callable[..., StandIn]
+) -> None:
+    moved = {
+        "kind": "card.moved", "at": "t", "board": "alpha", "card": "task-0001",
+        "from": "inbox", "lane": "propose", "actor": "x",
+    }  # fmt: skip
+    state = {"lane": "inbox"}
+
+    def handler(seen: Seen) -> Reply:
+        if seen.target.startswith("/api/v1/events/stream"):
+
+            def script(write: Writer) -> None:
+                write(b"event: card.updated\ndata: {oops\n\n")
+                write(b'event: card.updated\ndata: {"kind": "card.updated"}\n\n')
+                time.sleep(0.3)
+                state["lane"] = "propose"
+                write(f"event: card.moved\ndata: {json.dumps(moved)}\n\n".encode())
+
+            return Reply(200, content_type="text/event-stream", stream=script)
+        card = {"id": "task-0001", "lane": state["lane"], "title": "A", "revision": 1}
+        in_lane = "lane=propose" not in seen.target or state["lane"] == "propose"
+        return Reply(200, {"cards": [card] if in_lane else []})
+
+    server = stand_in(handler)
+    result = run(
+        capsys, "card", "wait", "task-0001", "propose", url=server.url, env=ENV
+    )
+    assert (result.code, result.out) == (0, "task-0001\tpropose\n")
+
+
 def test_an_event_after_a_reconnect_is_heard(fake_kaban: FakeKaban) -> None:
     fake_kaban.add_card("task-0001")
     found: list[dict[str, object]] = []

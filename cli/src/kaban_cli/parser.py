@@ -20,10 +20,12 @@ commands:
   board list                  list the boards
   board create KEY NAME       create a board
   card list                   list the cards of a board, optionally one lane
+  card show ID                show a card with its body
   card add TITLE              add a card to the inbox
+  card edit ID                change a card (needs --revision N or --latest)
   card move ID LANE           move a card to a lane
   card wait ID LANE           wait until a card is in a lane
-  watch                       print card moves as they happen
+  watch                       print card moves and edits as they happen
 
 A value follows its option after a space or =, never glued on (-balpha is
 refused), and is always taken as it is, also when it starts with - (--body -v).
@@ -40,6 +42,29 @@ exit codes: 0 success, 1 refused, 2 usage, 3 server unreachable,
 4 not found, 5 conflict, 6 unexpected answer, 7 timed out
 
 Start a server with kaban-server; this command is only its client.
+"""
+
+# Hand-wrapped, because the help of `card edit` has to keep one phrase on one line.
+EDIT_DESCRIPTION = """\
+Change the fields named on the command line and leave the others alone.
+
+Every edit needs --revision N or --latest.
+--revision N: the edit is refused if the card is no longer at revision N; pass
+the revision you read when you decided what to write.
+--latest: the client reads the card and then writes, which protects only
+against a change between that read and the write. A caller who decided on an
+earlier read passes --revision instead.
+
+The body comes from --body, or from --body-file (- is stdin). Empty contents
+from --body-file are refused; to empty the body on purpose, use --body "".
+"""
+
+EDIT_EPILOG = """\
+--clear takes the name of an optional field: type, goal, impact, urgency,
+source, repo, change, depends-on, ai-budget-usd or external-ref, or the same
+with _ in place of -. The title and the body cannot be cleared.
+
+An id that starts with - goes after --: kaban card edit --latest --title X -- -x
 """
 
 NO_COMMAND = "no command given\n\n" + COMMAND_LIST
@@ -72,6 +97,12 @@ def _number(text: str) -> float:
     return float(text)
 
 
+def _positive_integer(text: str) -> int:
+    if not re.fullmatch(r"[0-9]+", text) or int(text) == 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a positive integer")
+    return int(text)
+
+
 def _positive_seconds(text: str) -> float:
     try:
         seconds = float(text)
@@ -99,6 +130,39 @@ def _add_settings(parser: Parser, *, before_command: bool) -> None:
         action="store_true",
         help="print the API's JSON instead of text",
         **default,
+    )
+
+
+def _add_field_options(parser: argparse.ArgumentParser) -> None:
+    """The card field options, declared once for `card add` and `card edit`.
+    The names in `commands.CARD_FIELDS` are these options' names."""
+    for option, help_text in (
+        ("--type", "card type, for example duty:triage"),
+        ("--goal", "goal the card serves"),
+        ("--source", "where the card came from"),
+        ("--repo", "repository the card concerns"),
+        ("--change", "OpenSpec change the card concerns"),
+        ("--external-ref", "reference in another system"),
+    ):
+        parser.add_argument(option, metavar="TEXT", help=help_text)
+    parser.add_argument("--impact", type=_integer, metavar="N", help="impact")
+    parser.add_argument("--urgency", type=_integer, metavar="N", help="urgency")
+    parser.add_argument(
+        "--ai-budget-usd", type=_number, metavar="USD", help="budget for AI work"
+    )
+    parser.add_argument(
+        "--depends-on",
+        action="append",
+        metavar="ID",
+        help="id of a card this one depends on; may be repeated",
+    )
+
+
+def _add_body_options(parser: argparse.ArgumentParser) -> None:
+    body = parser.add_mutually_exclusive_group()
+    body.add_argument("--body", metavar="TEXT", help="the card's body")
+    body.add_argument(
+        "--body-file", metavar="PATH", help="read the body from a file; - is stdin"
     )
 
 
@@ -222,9 +286,13 @@ def build_parser() -> Parser:
     groups = root.add_subparsers(dest="group", metavar="COMMAND")
 
     def leaf(
-        parent: argparse._SubParsersAction[Parser], name: str, help_text: str
+        parent: argparse._SubParsersAction[Parser],
+        name: str,
+        help_text: str,
+        **kwargs: Any,
     ) -> Parser:
-        parser = parent.add_parser(name, help=help_text, description=help_text)
+        kwargs.setdefault("description", help_text)
+        parser = parent.add_parser(name, help=help_text, **kwargs)
         _add_settings(parser, before_command=False)
         return parser
 
@@ -247,41 +315,66 @@ def build_parser() -> Parser:
     card_list.add_argument("--lane", help="only the cards in this lane")
     card_list.set_defaults(run=commands.card_list)
 
+    card_show = leaf(card_commands, "show", "show a card with its body")
+    card_show.add_argument("id", help="card id")
+    card_show.set_defaults(run=commands.card_show)
+
     card_add = leaf(card_commands, "add", "add a card to the inbox")
     card_add.epilog = (
-        'A title that starts with - goes after --: kaban card add -- "-WIP"'
+        'A title that starts with - goes after --: kaban card add -- "-WIP"\n'
+        "An empty --body-file is accepted here (an empty body); card edit "
+        "refuses one."
     )
     card_add.add_argument("title")
-    for option, help_text in (
-        ("--type", "card type, for example duty:triage"),
-        ("--goal", "goal the card serves"),
-        ("--source", "where the card came from"),
-        ("--repo", "repository the card concerns"),
-        ("--change", "OpenSpec change the card concerns"),
-        ("--external-ref", "reference in another system"),
-    ):
-        card_add.add_argument(option, metavar="TEXT", help=help_text)
-    card_add.add_argument("--impact", type=_integer, metavar="N", help="impact")
-    card_add.add_argument("--urgency", type=_integer, metavar="N", help="urgency")
-    card_add.add_argument(
-        "--ai-budget-usd", type=_number, metavar="USD", help="budget for AI work"
-    )
-    card_add.add_argument(
-        "--depends-on",
-        action="append",
-        metavar="ID",
-        help="id of a card this one depends on; may be repeated",
-    )
-    body = card_add.add_mutually_exclusive_group()
-    body.add_argument("--body", metavar="TEXT", help="the card's body")
-    body.add_argument(
-        "--body-file", metavar="PATH", help="read the body from a file; - is stdin"
-    )
+    _add_field_options(card_add)
+    _add_body_options(card_add)
     card_add.set_defaults(run=commands.card_add)
+
+    card_edit = leaf(
+        card_commands,
+        "edit",
+        "change a card",
+        description=EDIT_DESCRIPTION,
+        epilog=EDIT_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    card_edit.add_argument("id", help="card id")
+    # `card add` has the title as an argument because a card always has one; an
+    # edit may leave it alone.
+    card_edit.add_argument("--title", metavar="TEXT", help="the card's new title")
+    _add_field_options(card_edit)
+    _add_body_options(card_edit)
+    card_edit.add_argument(
+        "--clear",
+        action="append",
+        metavar="FIELD",
+        help="clear an optional field; may be repeated",
+    )
+    # Exactly one is needed; `commands.card_edit` checks that, so the message
+    # is ours. A group here only keeps the two together in the help.
+    base = card_edit.add_argument_group("what the edit is based on (one of)")
+    base.add_argument(
+        "--revision",
+        type=_positive_integer,
+        metavar="N",
+        help="refuse the edit if the card is no longer at revision N",
+    )
+    base.add_argument(
+        "--latest",
+        action="store_true",
+        help="read the card first and edit that revision",
+    )
+    card_edit.set_defaults(run=commands.card_edit)
 
     card_move = leaf(card_commands, "move", "move a card to a lane")
     card_move.add_argument("id", help="card id")
     card_move.add_argument("lane")
+    card_move.add_argument(
+        "--revision",
+        type=_positive_integer,
+        metavar="N",
+        help="refuse the move if the card is no longer at revision N",
+    )
     card_move.set_defaults(run=commands.card_move)
 
     card_wait = leaf(card_commands, "wait", "wait until a card is in a lane")
@@ -295,7 +388,7 @@ def build_parser() -> Parser:
     )
     card_wait.set_defaults(run=commands.card_wait)
 
-    watch = leaf(groups, "watch", "print card moves as they happen")
+    watch = leaf(groups, "watch", "print card moves and edits as they happen")
     watch.add_argument(
         "--all-boards",
         action="store_true",
