@@ -52,12 +52,12 @@ These are part of the contract for a rewrite (first design, decision 1): the typ
 
 Rejected: a separate task per connection that writes pings. Two writers on one ASGI `send` would need their own lock, and the drop/disconnect handling in `_write` already lives in the one loop.
 
-### 3. Web: one "last message" time, judged on the existing 5-second timer
+### 3. Web: one "last message" time, judged once a second
 
 In `stream.ts`:
 
 - `open()` adds a listener for `stream.ping` next to `card.moved`. Every listener the module adds (today `card.moved` and `stream.ping`; later `card.updated`, `card.commented`) first calls `noteMessage()`, which sets `lastMessageAt = deps.now()`. `onopen` sets it too, so a stream that opens and then says nothing counts from its open.
-- The existing `watch` interval (every `WAKE_CHECK_MS`, 5 seconds) runs its sleep check first, unchanged. Then, if the page is visible, the connection is `live`, and `now - lastMessageAt >= SILENCE_LIMIT_MS` (15,000), it calls the same `lost()` path as `onerror`: close the source, set `lost` with `lostAt = now`, schedule the retry, check the board. `onerror`'s body moves into that function, so the two causes of a loss cannot drift apart.
+- The `watch` interval runs every second (`LOOK_EVERY_MS`; it was `WAKE_CHECK_MS`, 5 seconds, until the lost state got its bounds of 21 and 22 seconds: a 5-second look could notice a 15-second silence only at 20 seconds, which left one second of margin). It runs its sleep check first, unchanged (the gap that means a sleep is still 20 seconds). Then, if the page is visible, the connection is `live`, and `now - lastMessageAt >= SILENCE_LIMIT_MS` (15,000), it calls the same `lost()` path as `onerror`: close the source, set `lost` with `lostAt = now`, schedule the retry, check the board. `onerror`'s body moves into that function, so the two causes of a loss cannot drift apart.
 - Order matters on a clock jump after sleep: the sleep check reopens the stream (which resets `lastMessageAt` on open), so the silence check does not also fire for the same gap.
 - Hidden page: no silence judgement (the `isVisible()` guard). On becoming visible, the standing `onVisibility` handler reopens a `Live` stream, which also resets `lastMessageAt`.
 - `parseEvent` is not used for pings: the page only needs to know a message arrived, not what it says. A malformed ping still counts as activity, because it proves bytes are flowing.
