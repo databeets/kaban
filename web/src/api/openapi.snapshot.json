@@ -150,23 +150,14 @@
                       },
                       "kind": {
                         "type": "string",
-                        "enum": [
-                          "queue",
-                          "agent",
-                          "gate",
-                          "waiting",
-                          "done"
-                        ],
+                        "enum": ["queue", "agent", "gate", "waiting", "done"],
                         "title": "Kind"
                       },
                       "display": {
                         "anyOf": [
                           {
                             "type": "string",
-                            "enum": [
-                              "column",
-                              "rail"
-                            ]
+                            "enum": ["column", "rail"]
                           },
                           {
                             "type": "null"
@@ -199,11 +190,7 @@
                     },
                     "additionalProperties": false,
                     "type": "object",
-                    "required": [
-                      "slug",
-                      "name",
-                      "kind"
-                    ],
+                    "required": ["slug", "name", "kind"],
                     "title": "LaneIn"
                   },
                   "TransitionIn": {
@@ -219,11 +206,7 @@
                       "by": {
                         "items": {
                           "type": "string",
-                          "enum": [
-                            "owner",
-                            "dispatcher",
-                            "agent"
-                          ]
+                          "enum": ["owner", "dispatcher", "agent"]
                         },
                         "type": "array",
                         "title": "By"
@@ -231,11 +214,7 @@
                     },
                     "additionalProperties": false,
                     "type": "object",
-                    "required": [
-                      "from",
-                      "to",
-                      "by"
-                    ],
+                    "required": ["from", "to", "by"],
                     "title": "TransitionIn"
                   }
                 },
@@ -286,21 +265,13 @@
                     },
                     "additionalProperties": false,
                     "type": "object",
-                    "required": [
-                      "start",
-                      "lanes",
-                      "transitions"
-                    ],
+                    "required": ["start", "lanes", "transitions"],
                     "title": "WorkflowIn"
                   }
                 },
                 "additionalProperties": false,
                 "type": "object",
-                "required": [
-                  "key",
-                  "name",
-                  "actor"
-                ],
+                "required": ["key", "name", "actor"],
                 "title": "BoardCreate"
               }
             }
@@ -625,10 +596,7 @@
                     "title": "External Ref"
                   }
                 },
-                "required": [
-                  "title",
-                  "actor"
-                ],
+                "required": ["title", "actor"],
                 "title": "CardCreate",
                 "type": "object"
               }
@@ -1126,10 +1094,7 @@
                     "title": "External Ref"
                   }
                 },
-                "required": [
-                  "revision",
-                  "actor"
-                ],
+                "required": ["revision", "actor"],
                 "title": "CardEdit",
                 "type": "object"
               }
@@ -1386,23 +1351,14 @@
                         "type": "string"
                       },
                       "kind": {
-                        "enum": [
-                          "queue",
-                          "agent",
-                          "gate",
-                          "waiting",
-                          "done"
-                        ],
+                        "enum": ["queue", "agent", "gate", "waiting", "done"],
                         "title": "Kind",
                         "type": "string"
                       },
                       "display": {
                         "anyOf": [
                           {
-                            "enum": [
-                              "column",
-                              "rail"
-                            ],
+                            "enum": ["column", "rail"],
                             "type": "string"
                           },
                           {
@@ -1434,11 +1390,7 @@
                         "title": "Runner"
                       }
                     },
-                    "required": [
-                      "slug",
-                      "name",
-                      "kind"
-                    ],
+                    "required": ["slug", "name", "kind"],
                     "title": "LaneIn",
                     "type": "object"
                   },
@@ -1455,22 +1407,14 @@
                       },
                       "by": {
                         "items": {
-                          "enum": [
-                            "owner",
-                            "dispatcher",
-                            "agent"
-                          ],
+                          "enum": ["owner", "dispatcher", "agent"],
                           "type": "string"
                         },
                         "title": "By",
                         "type": "array"
                       }
                     },
-                    "required": [
-                      "from",
-                      "to",
-                      "by"
-                    ],
+                    "required": ["from", "to", "by"],
                     "title": "TransitionIn",
                     "type": "object"
                   }
@@ -1513,19 +1457,12 @@
                         ]
                       }
                     },
-                    "required": [
-                      "start",
-                      "lanes",
-                      "transitions"
-                    ],
+                    "required": ["start", "lanes", "transitions"],
                     "title": "WorkflowIn",
                     "type": "object"
                   }
                 },
-                "required": [
-                  "actor",
-                  "workflow"
-                ],
+                "required": ["actor", "workflow"],
                 "title": "WorkflowReplace",
                 "type": "object"
               }
@@ -1670,10 +1607,7 @@
                     "title": "Revision"
                   }
                 },
-                "required": [
-                  "lane",
-                  "actor"
-                ],
+                "required": ["lane", "actor"],
                 "title": "CardMove",
                 "type": "object"
               }
@@ -1807,10 +1741,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "owner",
-          "dispatcher"
-        ],
+        "required": ["owner", "dispatcher"],
         "title": "ActorsOut"
       },
       "ErrorBody": {
@@ -1821,9 +1752,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "error"
-        ],
+        "required": ["error"],
         "title": "ErrorBody"
       },
       "LaneOut": {
@@ -1838,21 +1767,12 @@
           },
           "kind": {
             "type": "string",
-            "enum": [
-              "queue",
-              "agent",
-              "gate",
-              "waiting",
-              "done"
-            ],
+            "enum": ["queue", "agent", "gate", "waiting", "done"],
             "title": "Kind"
           },
           "display": {
             "type": "string",
-            "enum": [
-              "column",
-              "rail"
-            ],
+            "enum": ["column", "rail"],
             "title": "Display"
           },
           "skill": {
@@ -1879,14 +1799,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "slug",
-          "name",
-          "kind",
-          "display",
-          "skill",
-          "runner"
-        ],
+        "required": ["slug", "name", "kind", "display", "skill", "runner"],
         "title": "LaneOut"
       },
       "LanesInUseBody": {
@@ -1904,10 +1817,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "error",
-          "lanes"
-        ],
+        "required": ["error", "lanes"],
         "title": "LanesInUseBody",
         "description": "The body of a 409 for a workflow replacement that would strand cards."
       },
@@ -1931,9 +1841,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "error"
-        ],
+        "required": ["error"],
         "title": "StaleBody",
         "description": "The body of a 409 on a route that takes a revision.\n\n`card`, the card as it is now, is present for a stale revision and absent when\nthe card's file was changed on the disk."
       },
@@ -1950,22 +1858,14 @@
           "by": {
             "items": {
               "type": "string",
-              "enum": [
-                "owner",
-                "dispatcher",
-                "agent"
-              ]
+              "enum": ["owner", "dispatcher", "agent"]
             },
             "type": "array",
             "title": "By"
           }
         },
         "type": "object",
-        "required": [
-          "from",
-          "to",
-          "by"
-        ],
+        "required": ["from", "to", "by"],
         "title": "TransitionOut"
       },
       "WorkflowOut": {
@@ -1993,12 +1893,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "start",
-          "lanes",
-          "transitions",
-          "actors"
-        ],
+        "required": ["start", "lanes", "transitions", "actors"],
         "title": "WorkflowOut",
         "description": "A board's workflow as `GET` and a successful `PUT` answer it."
       }

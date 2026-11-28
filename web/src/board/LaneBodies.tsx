@@ -14,9 +14,19 @@ export function EmptyNote({ lane, first }: { lane: Lane; first?: boolean }) {
   const [title, text] = first
     ? ["This board is empty", "Press N or use New card to add its first card. Cards land here."]
     : [wording.emptyTitle, wording.emptyHint];
+  // The generic title speaks of the lane by name: the name is isolated for text direction.
+  const named = !first && title === `${lane.name} is empty`;
   return (
     <div className={first === true ? "empty first" : "empty"}>
-      <b>{title}</b>
+      <b>
+        {named ? (
+          <>
+            <bdi>{lane.name}</bdi> is empty
+          </>
+        ) : (
+          title
+        )}
+      </b>
       {text}
     </div>
   );
@@ -49,7 +59,11 @@ export function PlainBody({ lane, top, boardEmpty, target }: BodyProps) {
   return (
     <div className="lane-b">
       {top}
-      {target ? <div className="slot">Move to {lane.name}</div> : null}
+      {target ? (
+        <div className="slot">
+          Move to <bdi>{lane.name}</bdi>
+        </div>
+      ) : null}
       <CardList cards={cards} inBlocked={false} />
       {cards.length === 0 ? (
         <EmptyNote lane={lane} first={lane.slug === view.workflow.start && boardEmpty} />
@@ -84,7 +98,11 @@ export function AgentBody({ lane, top, boardEmpty, target }: BodyProps) {
     <>
       <div className="lane-b work">
         {top}
-        {target && !receiving ? <div className="slot">Move to {lane.name}</div> : null}
+        {target && !receiving ? (
+          <div className="slot">
+            Move to <bdi>{lane.name}</bdi>
+          </div>
+        ) : null}
         <CardList cards={work} inBlocked={false} />
         {total === 0 ? (
           <EmptyNote lane={lane} first={lane.slug === view.workflow.start && boardEmpty} />
@@ -130,12 +148,18 @@ export function AgentBody({ lane, top, boardEmpty, target }: BodyProps) {
                 <Icon name="lock" />
                 <span>
                   Lands in Blocked: waits on{" "}
-                  {draggedBlockers
-                    .map(
-                      (blocker) =>
-                        `${blocker.id} (${blocker.lane === null ? "unknown lane" : view.nameOf(blocker.lane)})`,
-                    )
-                    .join(", ")}
+                  {draggedBlockers.map((blocker, at) => (
+                    <span key={blocker.id}>
+                      {at > 0 ? ", " : ""}
+                      {blocker.id} (
+                      {blocker.lane === null ? (
+                        "unknown lane"
+                      ) : (
+                        <bdi>{view.nameOf(blocker.lane)}</bdi>
+                      )}
+                      )
+                    </span>
+                  ))}
                 </span>
               </div>
             ) : null}
@@ -159,7 +183,11 @@ export function DoneBody({ lane, top, target }: BodyProps) {
   return (
     <div className="lane-b">
       {top}
-      {target ? <div className="slot">Move to {lane.name}</div> : null}
+      {target ? (
+        <div className="slot">
+          Move to <bdi>{lane.name}</bdi>
+        </div>
+      ) : null}
       <CardList cards={shown} inBlocked={false} />
       {shown.length === 0 ? <div className="empty slim">{wordingFor(lane).quiet}</div> : null}
       {older.length > 0 ? (

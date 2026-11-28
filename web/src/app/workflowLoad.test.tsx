@@ -168,3 +168,50 @@ describe("a card in a lane the workflow does not have", () => {
     expect(server.callsOf("getWorkflow").filter((call) => call.board === "alpha").length).toBe(2);
   });
 });
+
+describe("reads that failed", () => {
+  test("a failed board list read at the first connection does not make a reconnect count as the first", async () => {
+    const server = docsServer();
+    server.failNext("getWorkflow", {
+      ok: false,
+      kind: "refused",
+      status: 500,
+      error: "store failed",
+    });
+    const page = await renderApp(server, { path: "/boards/docs", connect: false });
+    expect(screen.getByText(/store failed/)).toBeTruthy();
+    server.failNext("listBoards", { ok: false, kind: "unreachable" });
+    await page.connect();
+    expect(has("Drafted")).toBe(false);
+    act(() => {
+      page.source().fail();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    await page.connect();
+    expect(has("Drafted")).toBe(true);
+  });
+
+  test("a board shown after its workflow read failed is read again", async () => {
+    const server = new FakeServer([board("alpha"), board("beta")]);
+    const page = await renderApp(server, { path: "/boards/alpha" });
+    server.failNext("getWorkflow", { ok: false, kind: "unreachable" });
+    await page.deliver(server.replaceWorkflow("beta", documentReview));
+    const before = server.callsOf("getWorkflow").filter((call) => call.board === "beta").length;
+    await userEvent.click(screen.getByRole("button", { name: /\(beta\)/ }));
+    await settle(10);
+    const after = server.callsOf("getWorkflow").filter((call) => call.board === "beta").length;
+    expect(after).toBe(before + 1);
+    expect(has("Drafted")).toBe(true);
+  });
+
+  test("one move to an unknown lane on the shown board reads the workflow once", async () => {
+    const server = new FakeServer([board("alpha")], [makeCard({ id: "task-0001" })]);
+    const page = await renderApp(server, { path: "/boards/alpha" });
+    const before = server.count("getWorkflow");
+    await page.deliver(server.moveElsewhere("task-0001", "drafted"));
+    await settle(10);
+    expect(server.count("getWorkflow") - before).toBe(1);
+  });
+});

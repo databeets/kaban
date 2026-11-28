@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef } from "react";
-import type { Dispatch } from "react";
+import type { Dispatch, MutableRefObject } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { failureText } from "../api/client";
 import type { Card } from "../api/types";
 import { addressAdvice, useDeps } from "../app/deps";
 import { Row } from "../ui/Field";
 import { Icon } from "../ui/Icon";
+import { isolate } from "../ui/isolate";
 import { useFeedback } from "../ui/notices";
 import { buildCreateRequest, distinct } from "./build";
 import type { ComposerValues, FieldName } from "./build";
@@ -23,6 +24,7 @@ export function Composer({
   cards,
   locked,
   focusSeq,
+  focusRef,
   onClose,
   onCreated,
 }: {
@@ -34,6 +36,11 @@ export function Composer({
   locked: boolean;
   /** Changes whenever `New card` is activated again, to refocus the title. */
   focusSeq: number;
+  /**
+   * Which control of the composer last had the focus, by position: kept by `Board` so that a
+   * composer drawn again in another lane puts the focus back in the same field.
+   */
+  focusRef: MutableRefObject<number | null>;
   onClose: () => void;
   onCreated: (card: Card) => void;
 }) {
@@ -47,7 +54,22 @@ export function Composer({
     (values.dependsOn.length > 0 ? 1 : 0);
   const title = useRef<HTMLInputElement>(null);
 
+  const form = useRef<HTMLFormElement>(null);
+  const controls = () =>
+    Array.from(
+      form.current?.querySelectorAll<HTMLElement>("input, select, textarea, button") ?? [],
+    );
+  // Drawn for the first time, the composer puts the focus back where it was, else in `Title`.
   useEffect(() => {
+    const index = focusRef.current;
+    const all = form.current?.querySelectorAll<HTMLElement>("input, select, textarea, button");
+    const remembered = index === null ? undefined : all?.[index];
+    (remembered ?? title.current)?.focus();
+  }, [focusRef]);
+  const seen = useRef(focusSeq);
+  useEffect(() => {
+    if (seen.current === focusSeq) return;
+    seen.current = focusSeq;
     title.current?.focus();
   }, [focusSeq]);
 
@@ -55,6 +77,7 @@ export function Composer({
     dispatch({ type: "set", values: { [key]: value } });
   };
   const close = () => {
+    focusRef.current = null;
     dispatch({ type: "reset" });
     onClose();
   };
@@ -84,18 +107,19 @@ export function Composer({
     // The fields are cleared at once, so what is typed while the answer is awaited is the next
     // card; on a failure the sent values come back unless something else was typed meanwhile.
     const sent = values;
+    const { epoch } = draft;
     dispatch({ type: "sent" });
     void client.createCard(boardKey, built.body).then((result) => {
       if (result.ok) {
-        dispatch({ type: "created" });
+        dispatch({ type: "created", epoch });
         onCreated(result.value);
         title.current?.focus();
         return;
       }
-      dispatch({ type: "failed", sent });
+      dispatch({ type: "failed", sent, epoch });
       const advice = result.kind === "address" ? ` ${addressAdvice()}` : "";
       // Named by its title: the form may already hold the next card by now.
-      notify(`Could not add "${built.body.title}": ${failureText(result)}${advice}`);
+      notify(`Could not add "${isolate(built.body.title)}": ${failureText(result)}${advice}`);
     });
   };
 
@@ -112,6 +136,15 @@ export function Composer({
 
   return (
     <form
+      ref={form}
+      onFocus={(event) => {
+        const at = controls().indexOf(event.target);
+        if (at >= 0) focusRef.current = at;
+      }}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && !event.currentTarget.contains(next)) focusRef.current = null;
+      }}
       className="composer"
       aria-label="New card"
       noValidate

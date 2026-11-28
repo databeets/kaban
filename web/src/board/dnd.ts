@@ -45,9 +45,13 @@ export function useDnd(
     setOverLane(null);
   }, []);
 
+  // A lane that refuses the dragged card by now (the workflow changed mid-drag) is not over.
+  const over =
+    draggingId !== null && overLane !== null && accepts(draggingId, overLane) ? overLane : null;
+
   return {
     draggingId,
-    overLane,
+    overLane: over,
     cardProps: (id, enabled) => ({
       draggable: enabled,
       onDragStart: (event) => {

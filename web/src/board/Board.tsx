@@ -86,6 +86,7 @@ export function Board({
   const [draft, dispatchDraft] = useReducer(draftReducer, undefined, initialDraft);
   const [loadError, setLoadError] = useState<Failure | null>(null);
   const folds = useFolds(state.workflow);
+  const composerFocus = useRef<number | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [navigatorShown, setNavigatorShown] = useState(false);
   const [, setLayoutTick] = useState(0);
@@ -269,6 +270,11 @@ export function Board({
     }
   }, [state.voided, notify]);
 
+  // The view as last drawn, for actions that run after the next render.
+  const viewRef = useRef(view);
+  useLayoutEffect(() => {
+    viewRef.current = view;
+  });
   // Actions that need the DOM after the next render: focusing a moved card, scrolling to a lane.
   useLayoutEffect(() => {
     const action = afterRender.current;
@@ -289,7 +295,16 @@ export function Board({
         return;
       }
       const element = boardRef.current?.querySelector<HTMLElement>(cardSelector(id));
-      if (element === null || element === undefined) return;
+      if (element === null || element === undefined) {
+        // A card now in a closed rail is not drawn: its rail's open control takes the focus.
+        const lane = viewRef.current.laneOf(id);
+        if (lane !== undefined) {
+          boardRef.current
+            ?.querySelector<HTMLElement>(`[data-lane="${lane}"] .rail`)
+            ?.focus({ preventScroll: true });
+        }
+        return;
+      }
       element.focus({ preventScroll: true });
       if (scroll && typeof element.scrollIntoView === "function") {
         element.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -390,9 +405,39 @@ export function Board({
       if (isRail(view.workflow.start)) folds.openRail(view.workflow.start);
     };
   });
+  // It also does so when a replacement changes the start lane or draws it as a rail.
+  const startLane = view.workflow.start;
+  const startIsRail = isRail(startLane);
   useEffect(() => {
     if (composerOpen) openStartRail.current();
-  }, [composerOpen, composerSeq]);
+  }, [composerOpen, composerSeq, startLane, startIsRail]);
+
+  // Focus is never left on the page when a replacement takes away what held it: the lane that
+  // held it, if it is now a closed rail, gets it back on its open control, otherwise the first
+  // lane's heading takes it.
+  const focusedLane = useRef<string | null>(null);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      const target = event.target;
+      focusedLane.current =
+        target instanceof Element
+          ? (target.closest("[data-lane]")?.getAttribute("data-lane") ?? null)
+          : null;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+    };
+  }, []);
+  useEffect(() => {
+    const lane = focusedLane.current;
+    const active = document.activeElement;
+    if (lane === null || (active !== null && active !== document.body)) return;
+    const root = boardRef.current;
+    const rail = root?.querySelector<HTMLElement>(`[data-lane="${lane}"] .rail`);
+    const first = root?.querySelector("[data-lane]");
+    (rail ?? first?.querySelector<HTMLElement>("h2, .rail"))?.focus({ preventScroll: true });
+  }, [state.workflow]);
 
   const jumpTo = (id: string) => {
     const lane = view.laneOf(id);
@@ -548,6 +593,7 @@ export function Board({
         locked={locked}
         to={toLane}
         waitsOn={view.blockersOf(confirmCard).map((blocker) => idNumber(blocker.id))}
+        nameOf={view.nameOf}
         onConfirm={() => {
           startMove(confirm.id, confirm.to);
           focusCard(confirm.id, false);
@@ -568,6 +614,7 @@ export function Board({
       cards={cards}
       locked={locked}
       focusSeq={composerSeq}
+      focusRef={composerFocus}
       onClose={onComposerClose}
       onCreated={(card) => {
         dispatch({ type: "cardCreated", card, now: clockSource.mono() });

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Card } from "../api/types";
-import type { Lane } from "../workflow/types";
-import { decisionName, decisionText, wordingFor } from "../workflow/wording";
+import type { Lane, LaneSlug } from "../workflow/types";
+import { decisionName, decisionParts, wordingFor } from "../workflow/wording";
 import { Icon } from "../ui/Icon";
 
 const WIDTH = 300;
@@ -15,6 +15,7 @@ export function GateConfirm({
   from,
   to,
   waitsOn,
+  nameOf,
   locked,
   onConfirm,
   onCancel,
@@ -23,6 +24,8 @@ export function GateConfirm({
   from: Lane;
   to: Lane;
   waitsOn: readonly string[];
+  /** A lane's name in the workflow. */
+  nameOf: (slug: LaneSlug) => string;
   /** The live connection is down: the move cannot be sent until it is back. */
   locked: boolean;
   onConfirm: () => void;
@@ -66,14 +69,22 @@ export function GateConfirm({
       <div className="confirm-wrap" onClick={onCancel} />
       <dialog ref={dialog} open className="confirm" aria-label={`${verb} ${card.id}`}>
         <div className="cf-route">
-          <span className={tag(from)}>{from.name}</span>
+          <span className={tag(from)}>
+            <bdi>{from.name}</bdi>
+          </span>
           <Icon name="arrow" />
-          <span className={tag(to)}>{to.name}</span>
+          <span className={tag(to)}>
+            <bdi>{to.name}</bdi>
+          </span>
         </div>
         <div className="cf-title">
-          <span className="mono">{card.id}</span> {card.title}
+          <span className="mono">{card.id}</span> <bdi>{card.title}</bdi>
         </div>
-        <p className="cf-text">{decisionText(from, to, waitsOn)}</p>
+        <p className="cf-text">
+          {decisionParts(from, to, waitsOn, nameOf).map((part, at) =>
+            typeof part === "string" ? part : <bdi key={at}>{part.lane}</bdi>,
+          )}
+        </p>
         {locked ? (
           <p className="cf-lock" role="alert">
             The connection to the Kaban server is down, so this move cannot be sent until the

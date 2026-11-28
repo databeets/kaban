@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import type { Lane } from "../workflow/types";
 import { wordingFor } from "../workflow/wording";
@@ -24,6 +25,17 @@ export function LaneView({
   const wording = wordingFor(lane);
   const isRail = lane.display === "rail";
   const open = !isRail || openRails.has(lane.slug);
+  // Activating a rail's control moves the focus to the control that undoes it.
+  const group = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef<"close" | "open" | null>(null);
+  useEffect(() => {
+    const which = focusAfter.current;
+    focusAfter.current = null;
+    if (which === null) return;
+    group.current
+      ?.querySelector<HTMLElement>(which === "close" ? ".collapse-btn" : ".rail")
+      ?.focus();
+  }, [open]);
   const count = countText(view, lane.slug);
   // The lane lights up only while the dragged card is over it and the workflow lets it land here.
   const target = dnd.draggingId !== null && dnd.overLane === lane.slug;
@@ -48,11 +60,14 @@ export function LaneView({
         aria-label={`Open ${lane.name}, ${count}`}
         title={`Open ${lane.name}`}
         onClick={() => {
+          focusAfter.current = "close";
           openRail(lane.slug);
         }}
       >
         <Icon name="chevronRight" />
-        <span className="v">{lane.name}</span>
+        <span className="v">
+          <bdi>{lane.name}</bdi>
+        </span>
         <span className="cnt">{count}</span>
       </button>
     );
@@ -61,7 +76,9 @@ export function LaneView({
     content = (
       <>
         <div className="lane-h">
-          <h2 className="nm">{lane.name}</h2>
+          <h2 className="nm" tabIndex={-1}>
+            <bdi>{lane.name}</bdi>
+          </h2>
           <span className="cnt">{count}</span>
           {wording.tag !== undefined ? <span className="tag">{wording.tag}</span> : null}
           {blockedCount > 0 ? (
@@ -82,6 +99,7 @@ export function LaneView({
                 aria-label={`Close ${lane.name}`}
                 title={`Close ${lane.name}`}
                 onClick={() => {
+                  focusAfter.current = "open";
                   closeRail(lane.slug);
                 }}
               >
@@ -104,6 +122,7 @@ export function LaneView({
 
   return (
     <div
+      ref={group}
       className={classes}
       role="group"
       aria-label={lane.name}

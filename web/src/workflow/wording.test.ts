@@ -65,6 +65,8 @@ describe("wordingFor", () => {
 });
 
 describe("decisions out of a gate", () => {
+  const plain = (slug: string) => slug.charAt(0).toUpperCase() + slug.slice(1);
+
   test("the names stay tied to approve and verify", () => {
     expect(
       ["implement", "propose", "inbox", "archive", "verify"].map((to) =>
@@ -80,8 +82,8 @@ describe("decisions out of a gate", () => {
   test("any other gate says where the card goes, and what a blocked card waits for", () => {
     const from = { slug: "awaiting-decision", name: "Awaiting decision" };
     const to = { slug: "revising", name: "Revising", kind: "agent" as const };
-    expect(decisionText(from, to, [])).toBe("Leaves Awaiting decision for Revising.");
-    expect(decisionText(from, to, ["0001", "0002"])).toBe(
+    expect(decisionText(from, to, [], plain)).toBe("Leaves Awaiting decision for Revising.");
+    expect(decisionText(from, to, ["0001", "0002"], plain)).toBe(
       "Leaves Awaiting decision for Revising. It waits in Blocked in Revising until 0001 and 0002 reach a done lane.",
     );
   });
@@ -89,12 +91,50 @@ describe("decisions out of a gate", () => {
   test("today's sentences stay for approve and verify", () => {
     const approve = { slug: "approve", name: "Approve" };
     const implement = { slug: "implement", name: "Implement", kind: "agent" as const };
-    expect(decisionText(approve, implement, ["0001"])).toBe(
+    expect(decisionText(approve, implement, ["0001"], plain)).toBe(
       "Approving starts the build: an agent picks the card up in Implement. It waits in Blocked until 0001 reach Archive.",
     );
     const verify = { slug: "verify", name: "Verify" };
-    expect(decisionText(verify, { slug: "archive", name: "Archive", kind: "done" }, [])).toBe(
-      "Accepting marks the work as done and moves it to Archive.",
+    expect(
+      decisionText(verify, { slug: "archive", name: "Archive", kind: "done" }, [], plain),
+    ).toBe("Accepting marks the work as done and moves it to Archive.");
+  });
+});
+
+describe("the sentences use the workflow's names for the lanes they speak of", () => {
+  const names: Record<string, string> = {
+    implement: "Build",
+    propose: "Plan",
+    inbox: "Intake",
+    archive: "Shelf",
+  };
+  const nameOf = (slug: string) => names[slug] ?? slug;
+  const approve = { slug: "approve", name: "Approve" };
+  const verify = { slug: "verify", name: "Verify" };
+  const lane = (slug: string, kind: "queue" | "agent" | "done") => ({
+    slug,
+    name: nameOf(slug),
+    kind,
+  });
+
+  test("out of Approve", () => {
+    expect(decisionText(approve, lane("implement", "agent"), ["0001"], nameOf)).toBe(
+      "Approving starts the build: an agent picks the card up in Build. It waits in Blocked until 0001 reach Shelf.",
+    );
+    expect(decisionText(approve, lane("propose", "agent"), [], nameOf)).toBe(
+      "Back to Plan: an agent revises the proposal.",
+    );
+    expect(decisionText(approve, lane("inbox", "queue"), [], nameOf)).toBe(
+      "Back to Intake, to be triaged again.",
+    );
+  });
+
+  test("out of Verify", () => {
+    expect(decisionText(verify, lane("archive", "done"), [], nameOf)).toBe(
+      "Accepting marks the work as done and moves it to Shelf.",
+    );
+    expect(decisionText(verify, lane("implement", "agent"), [], nameOf)).toBe(
+      "Back to Build: an agent builds it again.",
     );
   });
 });

@@ -83,7 +83,9 @@ export function BlockerChip({
       }}
     >
       <span className="mono">{idNumber(id)}</span>
-      <span className={`ln k-${tone}`}>{where}</span>
+      <span className={`ln k-${tone}`}>
+        <bdi>{where}</bdi>
+      </span>
     </button>
   );
 }

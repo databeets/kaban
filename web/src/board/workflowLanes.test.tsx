@@ -82,8 +82,10 @@ describe("the lanes of a board's own workflow", () => {
   test("empty lanes say so with their own names, the start lane invites the first card", async () => {
     await openDocs();
     expect(within(lane("Drafted")).getByText("This board is empty")).toBeTruthy();
-    expect(within(lane("Revising")).getByText("Revising is empty")).toBeTruthy();
-    expect(within(lane("Open for comment")).getByText("Open for comment is empty")).toBeTruthy();
+    expect(lane("Revising").querySelector(".empty b")?.textContent).toBe("Revising is empty");
+    expect(lane("Open for comment").querySelector(".empty b")?.textContent).toBe(
+      "Open for comment is empty",
+    );
   });
 
   test("the default lanes keep their own empty texts", async () => {

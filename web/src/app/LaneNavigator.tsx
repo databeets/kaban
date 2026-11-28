@@ -45,7 +45,9 @@ export function LaneNavigator({
               onGo(entry.slug);
             }}
           >
-            <span className="nm">{entry.short}</span>
+            <span className="nm">
+              <bdi>{entry.short}</bdi>
+            </span>
             <span className="n">{entry.count}</span>
           </button>
         );

@@ -138,7 +138,7 @@ describe("dropping a card", () => {
     await docs("drafted");
     dragOver(card(A), lane("Open for comment"));
     await settle();
-    expect(screen.getByText("Move to Open for comment")).toBeTruthy();
+    expect(document.querySelector(".slot")?.textContent).toBe("Move to Open for comment");
   });
 
   test("on a closed rail moves it without opening the rail, and the count follows", async () => {

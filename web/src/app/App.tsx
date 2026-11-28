@@ -237,9 +237,10 @@ function Shell() {
 
   // The shown board is drawn only once its workflow is read: read it as soon as the board is shown.
   useEffect(() => {
-    if (currentKey !== null && workflows.get(currentKey).workflow === null) {
-      void workflows.read(currentKey);
-    }
+    if (currentKey === null) return;
+    // A board whose workflow is not held, or whose last read failed, is read when it is shown.
+    const held = workflows.get(currentKey);
+    if (held.workflow === null || held.failure !== null) void workflows.read(currentKey);
   }, [currentKey, workflows]);
 
   /** Reads the cards and the workflow of the boards the index does not hold yet. */
@@ -269,14 +270,15 @@ function Shell() {
    * other board (the shown board reads its own cards).
    */
   const refreshAll = useCallback(async () => {
+    // The first connection of a page load does not read the shown board's workflow again: it is
+    // being read already, and a failed read must stay on screen until `Retry` or a reconnect.
+    // The connection counts as the first whatever the board list read does after it.
+    const firstOpen = !openedBefore.current;
+    openedBefore.current = true;
     const list = await loadBoards();
     if (list === null) return;
     const keys = list.map((board) => board.key);
     const since = stampRef.current;
-    // The first connection of a page load does not read the shown board's workflow again: it is
-    // being read already, and a failed read must stay on screen until `Retry` or a reconnect.
-    const firstOpen = !openedBefore.current;
-    openedBefore.current = true;
     await readAll(keys, async (key) => {
       const workflow =
         firstOpen && key === currentKeyRef.current ? workflows.settled(key) : workflows.read(key);
@@ -315,8 +317,10 @@ function Shell() {
       const result = applyEvent(indexRef.current, event, stampRef.current);
       // A card in a lane the held workflow lacks: that workflow may be out of date.
       const held = workflows.get(event.board).workflow;
+      // (The shown board's own `Board` asks for that read, so that it happens once.)
       if (
         held !== null &&
+        event.board !== currentKeyRef.current &&
         event.kind === "card.moved" &&
         !held.lanes.some((lane) => lane.slug === event.lane)
       ) {

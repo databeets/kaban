@@ -51,3 +51,19 @@ describe("the composer in the start lane", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Half typed");
   });
 });
+
+describe("a create that fails after the composer was closed", () => {
+  test("does not refill the composer when it opens again", async () => {
+    const server = new FakeServer([board("alpha")]);
+    await renderApp(server, { path: "/boards/alpha" });
+    await userEvent.click(screen.getByRole("button", { name: /New card/ }));
+    const held = server.holdNext("createCard");
+    await userEvent.type(screen.getByLabelText("Title"), "Lost{Enter}");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Title")).toBeNull();
+    held.release({ ok: false, kind: "refused", status: 400, error: "title: invalid" });
+    await settle(10);
+    await userEvent.click(screen.getByRole("button", { name: /New card/ }));
+    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("");
+  });
+});

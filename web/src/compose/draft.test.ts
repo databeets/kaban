@@ -12,6 +12,7 @@ describe("the composer's draft", () => {
       errors: {},
       busy: false,
       moreOpen: false,
+      epoch: 0,
     });
   });
 
@@ -27,7 +28,7 @@ describe("the composer's draft", () => {
       { type: "sent" },
     );
     expect(sending).toMatchObject({ values: emptyValues, busy: true, errors: {} });
-    expect(draftReducer(sending, { type: "created" })).toMatchObject({
+    expect(draftReducer(sending, { type: "created", epoch: 0 })).toMatchObject({
       busy: false,
       moreOpen: false,
     });
@@ -35,13 +36,13 @@ describe("the composer's draft", () => {
 
   test("a failed create gives the sent values back unless something was typed meanwhile", () => {
     const sending = draftReducer({ ...initialDraft(), values: typed }, { type: "sent" });
-    const back = draftReducer(sending, { type: "failed", sent: typed });
+    const back = draftReducer(sending, { type: "failed", sent: typed, epoch: 0 });
     expect(back.values).toEqual(typed);
     expect(back.moreOpen).toBe(true);
     const typedMeanwhile = draftReducer(sending, { type: "set", values: { title: "Other" } });
-    expect(draftReducer(typedMeanwhile, { type: "failed", sent: typed }).values.title).toBe(
-      "Other",
-    );
+    expect(
+      draftReducer(typedMeanwhile, { type: "failed", sent: typed, epoch: 0 }).values.title,
+    ).toBe("Other");
   });
 
   test("a flagged hidden field opens More fields, and reset forgets everything", () => {
@@ -52,6 +53,16 @@ describe("the composer's draft", () => {
     });
     expect(flagged.moreOpen).toBe(true);
     expect(draftReducer(flagged, { type: "toggleMore" }).moreOpen).toBe(false);
-    expect(draftReducer({ ...flagged, values: typed }, { type: "reset" })).toEqual(initialDraft());
+    expect(draftReducer({ ...flagged, values: typed }, { type: "reset" })).toEqual({
+      ...initialDraft(),
+      epoch: 1,
+    });
+  });
+
+  test("the answer to a create from before a reset is ignored", () => {
+    const sending = draftReducer({ ...initialDraft(), values: typed }, { type: "sent" });
+    const closed = draftReducer(sending, { type: "reset" });
+    expect(draftReducer(closed, { type: "failed", sent: typed, epoch: 0 })).toBe(closed);
+    expect(draftReducer(closed, { type: "created", epoch: 0 })).toBe(closed);
   });
 });

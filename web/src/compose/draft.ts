@@ -13,6 +13,8 @@ export interface DraftState {
   busy: boolean;
   /** `More fields` holds Repo, Source and Depends on; it is closed whenever the composer opens. */
   moreOpen: boolean;
+  /** Counts up whenever the draft is reset, so that an answer to a create from before it is ignored. */
+  epoch: number;
 }
 
 export type DraftAction =
@@ -20,14 +22,14 @@ export type DraftAction =
   | { type: "invalid"; errors: Errors; openMore: boolean }
   /** The create was sent: the fields are cleared at once, so what is typed next is the next card. */
   | { type: "sent" }
-  | { type: "created" }
+  | { type: "created"; epoch: number }
   /** The create failed: the sent values come back unless something else was typed meanwhile. */
-  | { type: "failed"; sent: ComposerValues }
+  | { type: "failed"; sent: ComposerValues; epoch: number }
   | { type: "toggleMore" }
   | { type: "reset" };
 
 export function initialDraft(): DraftState {
-  return { values: emptyValues, errors: {}, busy: false, moreOpen: false };
+  return { values: emptyValues, errors: {}, busy: false, moreOpen: false, epoch: 0 };
 }
 
 function isEmpty(values: ComposerValues): boolean {
@@ -48,8 +50,11 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
     case "sent":
       return { ...state, errors: {}, busy: true, values: emptyValues };
     case "created":
+      if (action.epoch !== state.epoch) return state;
       return { ...state, busy: false, moreOpen: false };
     case "failed": {
+      // A composer closed since the create was sent is not refilled by its answer.
+      if (action.epoch !== state.epoch) return state;
       const { sent } = action;
       return {
         ...state,
@@ -63,6 +68,6 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
     case "toggleMore":
       return { ...state, moreOpen: !state.moreOpen };
     case "reset":
-      return initialDraft();
+      return { ...initialDraft(), epoch: state.epoch + 1 };
   }
 }

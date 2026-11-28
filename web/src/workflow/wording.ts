@@ -155,37 +155,68 @@ export function decisionName(from: LaneSlug, to: LaneSlug): string {
   return "Move";
 }
 
+/** A piece of a sentence: plain words, or the name of a lane, which comes from the server. */
+export type Part = string | { lane: string };
+
 /**
- * The sentence under the confirmation's title (visual copy from the approved mock-up). Today's
- * sentences stay for the gates `approve` and `verify`; any other gate says where the card goes.
- * `waitsOn` are the numbers of the open dependencies the card would wait on.
+ * The sentence under the confirmation's title (visual copy from the approved mock-up), in parts so
+ * that lane names can be shown isolated for text direction. Today's sentences stay for the gates
+ * `approve` and `verify`, with the workflow's own names for the lanes they speak of; any other
+ * gate says where the card goes. `waitsOn` are the numbers of the open dependencies the card
+ * would wait on, and `nameOf` gives a lane's name in the workflow.
  */
+export function decisionParts(
+  from: Pick<Lane, "slug" | "name">,
+  to: Pick<Lane, "slug" | "name" | "kind">,
+  waitsOn: readonly string[],
+  nameOf: (slug: LaneSlug) => string,
+): Part[] {
+  const ids = waitsOn.join(" and ");
+  if (from.slug !== "approve" && from.slug !== "verify") {
+    const wait: Part[] =
+      to.kind === "agent" && waitsOn.length > 0
+        ? [" It waits in Blocked in ", { lane: to.name }, ` until ${ids} reach a done lane.`]
+        : [];
+    return ["Leaves ", { lane: from.name }, " for ", { lane: to.name }, ".", ...wait];
+  }
+  const wait: Part[] =
+    to.slug === "implement" && waitsOn.length > 0
+      ? [` It waits in Blocked until ${ids} reach `, { lane: nameOf("archive") }, "."]
+      : [];
+  if (from.slug === "approve") {
+    if (to.slug === "implement") {
+      return [
+        "Approving starts the build: an agent picks the card up in ",
+        { lane: nameOf("implement") },
+        ".",
+        ...wait,
+      ];
+    }
+    if (to.slug === "propose") {
+      return ["Back to ", { lane: nameOf("propose") }, ": an agent revises the proposal."];
+    }
+    if (to.slug === "inbox")
+      return ["Back to ", { lane: nameOf("inbox") }, ", to be triaged again."];
+    if (to.slug === "archive") return ["Archived without being built. Nothing is deleted."];
+    return ["Leaves ", { lane: from.name }, " without approving it; no build starts."];
+  }
+  if (to.slug === "archive") {
+    return ["Accepting marks the work as done and moves it to ", { lane: nameOf("archive") }, "."];
+  }
+  if (to.slug === "implement") {
+    return ["Back to ", { lane: nameOf("implement") }, ": an agent builds it again.", ...wait];
+  }
+  return ["Leaves ", { lane: from.name }, " without accepting the work."];
+}
+
+/** The sentence as plain text. */
 export function decisionText(
   from: Pick<Lane, "slug" | "name">,
   to: Pick<Lane, "slug" | "name" | "kind">,
   waitsOn: readonly string[],
+  nameOf: (slug: LaneSlug) => string,
 ): string {
-  if (from.slug !== "approve" && from.slug !== "verify") {
-    const wait =
-      to.kind === "agent" && waitsOn.length > 0
-        ? ` It waits in Blocked in ${to.name} until ${waitsOn.join(" and ")} reach a done lane.`
-        : "";
-    return `Leaves ${from.name} for ${to.name}.${wait}`;
-  }
-  const wait =
-    to.slug === "implement" && waitsOn.length > 0
-      ? ` It waits in Blocked until ${waitsOn.join(" and ")} reach Archive.`
-      : "";
-  if (from.slug === "approve") {
-    if (to.slug === "implement") {
-      return `Approving starts the build: an agent picks the card up in Implement.${wait}`;
-    }
-    if (to.slug === "propose") return "Back to Propose: an agent revises the proposal.";
-    if (to.slug === "inbox") return "Back to Inbox, to be triaged again.";
-    if (to.slug === "archive") return "Archived without being built. Nothing is deleted.";
-    return "Leaves Approve without approving it; no build starts.";
-  }
-  if (to.slug === "archive") return "Accepting marks the work as done and moves it to Archive.";
-  if (to.slug === "implement") return `Back to Implement: an agent builds it again.${wait}`;
-  return "Leaves Verify without accepting the work.";
+  return decisionParts(from, to, waitsOn, nameOf)
+    .map((part) => (typeof part === "string" ? part : part.lane))
+    .join("");
 }
