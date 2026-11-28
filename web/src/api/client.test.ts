@@ -18,6 +18,7 @@ const card: Card = {
   ai_budget_usd: null,
   external_ref: null,
   revision: 2,
+  previous_lane: null,
   created: "2026-01-01T00:00:00Z",
   updated: "2026-01-01T00:00:00Z",
 };
@@ -150,7 +151,7 @@ test("one malformed card is left out and the rest of the list is kept (a quote i
   const { client } = setup(() =>
     Promise.resolve(
       reply(200, {
-        cards: [card, { ...card, id: 'bad"]id' }, { ...card, id: "task-0002", lane: "nowhere" }],
+        cards: [card, { ...card, id: 'bad"]id' }, { ...card, id: "task-0002", lane: "No Where" }],
       }),
     ),
   );
@@ -355,5 +356,100 @@ describe("editing one card", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       expect(await pending).toEqual({ ok: false, kind: "unreachable" });
     }
+  });
+});
+
+describe("reading a workflow", () => {
+  const workflow = {
+    start: "drafted",
+    lanes: [{ slug: "drafted", name: "Drafted", kind: "queue", display: "column" }],
+    transitions: [],
+    actors: { owner: ["owner"], dispatcher: [] },
+  };
+
+  test("a GET of the board's workflow, parsed", async () => {
+    const { client, calls } = setup(() => Promise.resolve(reply(200, workflow)));
+    const result = await client.getWorkflow("docs");
+    expect(calls[0]?.path).toBe("/api/v1/boards/docs/workflow");
+    expect(calls[0]?.init.method).toBe("GET");
+    expect(calls[0]?.init.body).toBeUndefined();
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        start: "drafted",
+        lanes: [{ slug: "drafted", name: "Drafted", kind: "queue", display: "column" }],
+        transitions: [],
+        actors: { owner: ["owner"], dispatcher: [] },
+      },
+    });
+  });
+
+  test("a 200 whose body is not a workflow is unreachable", async () => {
+    const text = setup(() => Promise.resolve(reply(200, "not json")));
+    expect(await text.client.getWorkflow("docs")).toEqual({ ok: false, kind: "unreachable" });
+    const wrong = setup(() => Promise.resolve(reply(200, { lanes: 1 })));
+    expect(await wrong.client.getWorkflow("docs")).toEqual({ ok: false, kind: "unreachable" });
+  });
+
+  test("a 500 with an error is a refusal with its text and status", async () => {
+    const { client } = setup(() => Promise.resolve(reply(500, { error: "store failed" })));
+    expect(await client.getWorkflow("docs")).toEqual({
+      ok: false,
+      kind: "refused",
+      status: 500,
+      error: "store failed",
+    });
+  });
+
+  test("a 502 is unreachable and a 403 is the wrong address, with its status", async () => {
+    const gateway = setup(() => Promise.resolve(reply(502, "Bad gateway")));
+    expect(await gateway.client.getWorkflow("docs")).toEqual({ ok: false, kind: "unreachable" });
+    const forbidden = setup(() => Promise.resolve(reply(403, { error: "origin" })));
+    expect(await forbidden.client.getWorkflow("docs")).toEqual({
+      ok: false,
+      kind: "address",
+      status: 403,
+      error: "origin",
+    });
+  });
+});
+
+describe("the lanes of cards", () => {
+  test("a card in a lane named by any slug is accepted, one with another lane is malformed", async () => {
+    const drafted = { ...card, lane: "drafted" };
+    const capital = { ...card, id: "task-0002", lane: "Drafted" };
+    const { client } = setup(() => Promise.resolve(reply(200, { cards: [drafted, capital] })));
+    expect(await client.listCards("docs")).toEqual({ ok: true, value: [drafted] });
+  });
+
+  test("a card without previous_lane is read with null, and a present one is kept", async () => {
+    const bare: Record<string, unknown> = { ...card };
+    delete bare["previous_lane"];
+    const { client } = setup(() =>
+      Promise.resolve(
+        reply(200, { cards: [bare, { ...card, id: "task-0002", previous_lane: "inbox" }] }),
+      ),
+    );
+    const result = await client.listCards("alpha");
+    expect(result.ok ? result.value.map((item) => item.previous_lane) : []).toEqual([
+      null,
+      "inbox",
+    ]);
+  });
+
+  test("a card whose previous_lane is not a slug or null is malformed", async () => {
+    const { client } = setup(() =>
+      Promise.resolve(reply(200, { cards: [{ ...card, previous_lane: 3 }, card] })),
+    );
+    expect(await client.listCards("alpha")).toEqual({ ok: true, value: [card] });
+  });
+
+  test("a move to a lane named by a string is sent as given", async () => {
+    const { client, calls } = setup(() => Promise.resolve(reply(200, card)));
+    await client.moveCard("docs", "task-0001", "open-for-comment");
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
+      lane: "open-for-comment",
+      actor: "owner",
+    });
   });
 });

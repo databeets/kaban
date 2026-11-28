@@ -1,57 +1,86 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
+import type { Dispatch, MutableRefObject } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { failureText } from "../api/client";
 import type { Card } from "../api/types";
 import { addressAdvice, useDeps } from "../app/deps";
 import { Row } from "../ui/Field";
 import { Icon } from "../ui/Icon";
+import { isolate } from "../ui/isolate";
 import { useFeedback } from "../ui/notices";
-import { buildCreateRequest, distinct, emptyValues } from "./build";
-import type { ComposerValues, Errors, FieldName } from "./build";
+import { buildCreateRequest, distinct } from "./build";
+import type { ComposerValues, FieldName } from "./build";
 import { DependencyPicker } from "./DependencyPicker";
+import type { DraftAction, DraftState } from "./draft";
 
-function isEmpty(values: ComposerValues): boolean {
-  return JSON.stringify(values) === JSON.stringify(emptyValues);
-}
-
-/** The add-card composer at the top of Inbox. */
+/**
+ * The add-card composer at the top of the board's start lane: a view of the draft `Board` holds,
+ * which stays when the view is drawn again.
+ */
 export function Composer({
   boardKey,
+  draft,
+  dispatch,
   cards,
   locked,
   focusSeq,
+  focusRef,
   onClose,
   onCreated,
 }: {
   boardKey: string;
+  draft: DraftState;
+  dispatch: Dispatch<DraftAction>;
   cards: readonly Card[];
   /** Writes are disabled: typing is kept but nothing is sent. */
   locked: boolean;
   /** Changes whenever `New card` is activated again, to refocus the title. */
   focusSeq: number;
+  /**
+   * Which control of the composer holds the focus, by position, or `null` when none does: kept by
+   * `Board` so that a composer drawn again in another lane puts the focus back in the same field.
+   */
+  focusRef: MutableRefObject<number | null>;
   onClose: () => void;
   onCreated: (card: Card) => void;
 }) {
   const { client } = useDeps();
   const { notify } = useFeedback();
   const ids = useId();
-  const [values, setValues] = useState<ComposerValues>(emptyValues);
-  const [errors, setErrors] = useState<Errors>({});
-  const [busy, setBusy] = useState(false);
-  // `More fields` holds Repo, Source and Depends on; it is closed whenever the composer opens.
-  const [moreOpen, setMoreOpen] = useState(false);
+  const { values, errors, busy, moreOpen } = draft;
   const optionalCount =
     (values.repo.trim() !== "" ? 1 : 0) +
     (values.source.trim() !== "" ? 1 : 0) +
     (values.dependsOn.length > 0 ? 1 : 0);
   const title = useRef<HTMLInputElement>(null);
 
+  const form = useRef<HTMLFormElement>(null);
+  const controls = () =>
+    Array.from(
+      form.current?.querySelectorAll<HTMLElement>("input, select, textarea, button") ?? [],
+    );
+  // Drawn, the composer puts the focus back in the field that held it. `Board` sets the first
+  // field (`Title`) when the composer is closed, so a real open starts there; a composer drawn
+  // again while the focus was elsewhere takes none.
   useEffect(() => {
+    const index = focusRef.current;
+    const all = form.current?.querySelectorAll<HTMLElement>("input, select, textarea, button");
+    if (index !== null) all?.[index]?.focus();
+  }, [focusRef]);
+  const seen = useRef(focusSeq);
+  useEffect(() => {
+    if (seen.current === focusSeq) return;
+    seen.current = focusSeq;
     title.current?.focus();
   }, [focusSeq]);
 
   const set = <K extends keyof ComposerValues>(key: K, value: ComposerValues[K]) => {
-    setValues((current) => ({ ...current, [key]: value }));
+    dispatch({ type: "set", values: { [key]: value } });
+  };
+  const close = () => {
+    focusRef.current = null;
+    dispatch({ type: "reset" });
+    onClose();
   };
   const id = (name: string) => `${ids}-${name}`;
   const errorProps = (name: FieldName) =>
@@ -65,42 +94,40 @@ export function Composer({
     if (busy || locked) return;
     const built = buildCreateRequest(values);
     if (!built.ok) {
-      setErrors(built.errors);
-      // A flagged field must be seen: open the disclosure when it holds the flagged one.
-      if (built.errors.repo !== undefined || built.errors.source !== undefined) setMoreOpen(true);
+      dispatch({
+        type: "invalid",
+        errors: built.errors,
+        openMore: built.errors.repo !== undefined || built.errors.source !== undefined,
+      });
       const first = (["title", "dutyName", "goal", "repo", "source"] as const).find(
         (name) => built.errors[name] !== undefined,
       );
       if (first === "title") title.current?.focus();
       return;
     }
-    setErrors({});
-    setBusy(true);
     // The fields are cleared at once, so what is typed while the answer is awaited is the next
     // card; on a failure the sent values come back unless something else was typed meanwhile.
     const sent = values;
-    setValues(emptyValues);
+    const { epoch } = draft;
+    dispatch({ type: "sent" });
     void client.createCard(boardKey, built.body).then((result) => {
-      setBusy(false);
       if (result.ok) {
+        dispatch({ type: "created", epoch });
         onCreated(result.value);
-        setMoreOpen(false);
         title.current?.focus();
         return;
       }
-      setValues((current) => (isEmpty(current) ? sent : current));
-      // A value put back into a hidden field must be seen.
-      if (sent.repo !== "" || sent.source !== "" || sent.dependsOn.length > 0) setMoreOpen(true);
+      dispatch({ type: "failed", sent, epoch });
       const advice = result.kind === "address" ? ` ${addressAdvice()}` : "";
       // Named by its title: the form may already hold the next card by now.
-      notify(`Could not add "${built.body.title}": ${failureText(result)}${advice}`);
+      notify(`Could not add "${isolate(built.body.title)}": ${failureText(result)}${advice}`);
     });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      onClose();
+      close();
     }
   };
 
@@ -110,6 +137,15 @@ export function Composer({
 
   return (
     <form
+      ref={form}
+      onFocus={(event) => {
+        const at = controls().indexOf(event.target);
+        if (at >= 0) focusRef.current = at;
+      }}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && !event.currentTarget.contains(next)) focusRef.current = null;
+      }}
       className="composer"
       aria-label="New card"
       noValidate
@@ -217,7 +253,7 @@ export function Composer({
             aria-expanded={moreOpen}
             aria-controls={id("more")}
             onClick={() => {
-              setMoreOpen((open) => !open);
+              dispatch({ type: "toggleMore" });
             }}
           >
             <Icon name={moreOpen ? "chevron" : "chevronRight"} />
@@ -293,7 +329,7 @@ export function Composer({
         <button type="submit" className="btn primary" disabled={locked || busy}>
           Add card
         </button>
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" onClick={close}>
           Cancel
         </button>
       </div>

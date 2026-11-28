@@ -1,5 +1,6 @@
-import type { LaneSlug } from "../lanes";
-import { isLaneSlug } from "../lanes";
+import { parseWorkflow } from "../workflow/parse";
+import { isLaneSlug } from "../workflow/types";
+import type { LaneSlug, Workflow } from "../workflow/types";
 import { CARD_ID } from "./ids";
 import type {
   Board,
@@ -63,22 +64,29 @@ function isBoard(value: unknown): value is Board {
   return matchesShape(value, boardFields);
 }
 
-function isCard(value: unknown): value is Card {
-  if (!matchesShape(value, cardFields)) return false;
-  const card = value as Card;
-  return (
-    CARD_ID.test(card.id) &&
-    isLaneSlug(card.lane) &&
-    card.depends_on.every((id) => typeof id === "string")
-  );
+/**
+ * A card from an answer, or `undefined` when it is malformed. `previous_lane` may be absent (an
+ * older server) and is then `null`; present, it is a lane slug or `null`.
+ */
+function readCard(value: unknown): Card | undefined {
+  if (!matchesShape(value, cardFields)) return undefined;
+  const card = value as Omit<Card, "previous_lane"> & { previous_lane?: unknown };
+  const previous = card.previous_lane ?? null;
+  if (previous !== null && !isLaneSlug(previous)) return undefined;
+  if (
+    !CARD_ID.test(card.id) ||
+    !isLaneSlug(card.lane) ||
+    !card.depends_on.every((id) => typeof id === "string")
+  ) {
+    return undefined;
+  }
+  return { ...card, previous_lane: previous };
 }
 
-function isCardCreated(value: unknown): value is CardCreated {
-  return matchesShape(value, cardCreatedFields) && isCard(value);
-}
-
-function isCardDetail(value: unknown): value is CardDetail {
-  return isCardCreated(value);
+function readCardCreated(value: unknown): CardCreated | undefined {
+  if (!matchesShape(value, cardCreatedFields)) return undefined;
+  const card = readCard(value);
+  return card === undefined ? undefined : { ...card, body: (value as CardCreated).body };
 }
 
 function field(value: unknown, key: string): unknown {
@@ -101,6 +109,7 @@ export interface Client {
     lane: LaneSlug,
     revision?: number,
   ) => Promise<ApiResult<Card>>;
+  getWorkflow: (board: string) => Promise<ApiResult<Workflow>>;
   getCard: (board: string, id: string) => Promise<ApiResult<CardDetail>>;
   editCard: (
     board: string,
@@ -197,36 +206,38 @@ export function createClient(
         const cards = field(json, "cards");
         // One malformed card is left out; the rest of the list still shows.
         // An entry of `depends_on` that is not an id is kept: the card shows it as unreadable.
-        return Array.isArray(cards) ? cards.filter(isCard) : undefined;
+        return Array.isArray(cards)
+          ? cards.flatMap((card) => {
+              const read = readCard(card);
+              return read === undefined ? [] : [read];
+            })
+          : undefined;
       }),
     createCard: (board, fields) => {
       const body: CardCreate = { ...fields, actor: ACTOR };
       return request("POST", `/api/v1/boards/${enc(board)}/cards`, body, (json) =>
-        isCardCreated(json) ? json : undefined,
+        readCardCreated(json),
       );
     },
     moveCard: (board, id, lane, revision) => {
       const body: CardMove = { lane, actor: ACTOR };
       if (revision !== undefined) body.revision = revision;
-      return request("POST", `/api/v1/boards/${enc(board)}/cards/${enc(id)}/move`, body, (json) =>
-        isCard(json) ? json : undefined,
-      );
+      return request("POST", `/api/v1/boards/${enc(board)}/cards/${enc(id)}/move`, body, readCard);
     },
+    getWorkflow: (board) =>
+      request("GET", `/api/v1/boards/${enc(board)}/workflow`, undefined, (json) => {
+        return parseWorkflow(json) ?? undefined;
+      }),
     getCard: (board, id) =>
-      request("GET", `/api/v1/boards/${enc(board)}/cards/${enc(id)}`, undefined, (json) =>
-        isCardDetail(json) ? json : undefined,
-      ),
+      request("GET", `/api/v1/boards/${enc(board)}/cards/${enc(id)}`, undefined, readCardCreated),
     editCard: (board, id, fields) => {
       const body: CardEdit = { ...fields, actor: ACTOR };
       return request(
         "PATCH",
         `/api/v1/boards/${enc(board)}/cards/${enc(id)}`,
         body,
-        (json) => (isCardDetail(json) ? json : undefined),
-        (json) => {
-          const current = field(json, "card");
-          return isCardDetail(current) ? current : null;
-        },
+        readCardCreated,
+        (json) => readCardCreated(field(json, "card")) ?? null,
       );
     },
   };
