@@ -48,6 +48,12 @@ def board_line(board: JsonObject) -> str:
     return f"{_field(board, 'key')}\t{_field(board, 'name')}"
 
 
+def workflow_line(board: str, workflow: JsonObject) -> str:
+    """The board's key, then the lanes' slugs in order, joined by spaces."""
+    slugs = " ".join(_field(lane, "slug") for lane in workflow["lanes"])
+    return f"{safe(board)}\t{slugs}"
+
+
 def card_line(card: JsonObject) -> str:
     return f"{_field(card, 'id')}\t{_field(card, 'lane')}\t{_field(card, 'title')}"
 
@@ -189,21 +195,29 @@ def print_error(
     multiline: bool = False,
     card: JsonObject | None = None,
     hint: str | None = None,
+    lanes: list[str] | None = None,
 ) -> None:
     """One line on standard error: `kaban: <message>`, or with `--json` an
     object holding the message and the HTTP status (`null` when there was no
     HTTP answer). A conflict also passes the card as it is now: as a third key
     in JSON, and as its revision at the end of the text line. A `hint` (for a
-    refused access token) ends the text line and is left out of JSON."""
+    refused access token) ends the text line and is left out of JSON. A
+    conflict over lanes that hold cards names them: as a key in JSON, and at
+    the end of the text line."""
     if as_json:
         error: JsonObject = {"error": message, "status": status}
         if card is not None:
             error["card"] = card  # as received, like every other JSON
+        if lanes is not None:
+            error["lanes"] = lanes
         line = json_text(error)
     else:
         line = "kaban: " + safe(message, "\n" if multiline else "")
         if card is not None and "revision" in card:
             line += f" (the card is now at revision {safe(str(card['revision']))})"
+        if lanes:
+            shown = ", ".join(safe(lane) for lane in lanes)
+            line += f" (lanes that hold cards: {shown})"
         if hint is not None:
             line += f" ({safe(hint)})"
     sys.stderr.write(line + "\n")

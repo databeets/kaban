@@ -9,7 +9,7 @@ of its own, so it never overwrites a value given before the command.
 import argparse
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, NoReturn
 
 from kaban_cli import commands
@@ -26,6 +26,8 @@ commands:
   card move ID LANE           move a card to a lane
   card wait ID LANE           wait until a card is in a lane
   watch                       print card moves and edits as they happen
+  workflow show               print a board's workflow as YAML
+  workflow replace            replace a board's workflow from a file or example
 
 A value follows its option after a space or =, never glued on (-balpha is
 refused), and is always taken as it is, also when it starts with - (--body -v).
@@ -177,6 +179,22 @@ def _add_body_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_workflow_source_options(parser: argparse.ArgumentParser) -> None:
+    """Where a workflow comes from, at most one of two (`workflow replace`
+    needs exactly one, which `workflow_source` checks)."""
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
+        "--workflow-file",
+        metavar="PATH",
+        help="read the workflow from a YAML or JSON file; - is stdin",
+    )
+    source.add_argument(
+        "--example",
+        metavar="NAME",
+        help="use a workflow shipped with the client: factory or document-review",
+    )
+
+
 def _option_tables(parser: argparse.ArgumentParser) -> tuple[dict[str, str], set[str]]:
     """What the parser and all of its commands accept: every spelling of every
     option that takes a value, mapped to its long spelling, and every spelling
@@ -316,6 +334,7 @@ def build_parser() -> Parser:
     board_create = leaf(board_commands, "create", "create a board")
     board_create.add_argument("key", help="board key, for example factory")
     board_create.add_argument("name", help="board name")
+    _add_workflow_source_options(board_create)
     board_create.set_defaults(run=commands.board_create)
 
     card = groups.add_parser("card", help="cards")
@@ -407,4 +426,30 @@ def build_parser() -> Parser:
     )
     watch.set_defaults(run=commands.watch)
 
+    _add_workflow_commands(groups, leaf)
+
     return root
+
+
+def _add_workflow_commands(
+    groups: argparse._SubParsersAction[Parser],
+    leaf: Callable[..., Parser],
+) -> None:
+    """The `workflow` group: show and replace a board's workflow."""
+    workflow = groups.add_parser("workflow", help="a board's workflow")
+    subcommands = workflow.add_subparsers(
+        dest="command", metavar="COMMAND", required=True
+    )
+    show = leaf(
+        subcommands,
+        "show",
+        "print a board's workflow as YAML that workflow replace takes back",
+    )
+    show.set_defaults(run=commands.workflow_show)
+    replace = leaf(
+        subcommands,
+        "replace",
+        "replace a board's workflow (needs --workflow-file or --example)",
+    )
+    _add_workflow_source_options(replace)
+    replace.set_defaults(run=commands.workflow_replace)
