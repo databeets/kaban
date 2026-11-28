@@ -29,12 +29,17 @@ A comments file SHALL be UTF-8 text holding one line per comment, in the order t
 - **THEN** the comments file's line holds the UTF-8 bytes of `Café` (the e with acute accent as the two bytes C3 A9) and no backslash
 
 ### Requirement: One comment per line
-In a comments file, the only control character SHALL be the line feed that ends each line, and the file SHALL hold no raw U+2028 or U+2029. Such characters in a comment's text SHALL be written as JSON escapes.
+In a line the server writes, the only control character SHALL be the line feed that ends it, and the line SHALL hold no raw U+2028 or U+2029: such characters in a comment's text SHALL be written as JSON escapes. A line a person wrote SHALL be kept byte for byte when the server rewrites the file.
 
 #### Scenario: Line breaks and separators in a comment
 - **GIVEN** a card `<id>` on `alpha` with no comments
 - **WHEN** a client adds a comment with `"text": "one\ntwo\tthree\u2028four"` (JSON escapes, so the text holds a real line feed, tab and U+2028)
 - **THEN** the comments file holds exactly one line, which contains no tab and no U+2028, and which parses as JSON whose `text` is exactly the text sent
+
+#### Scenario: A person's line kept as written
+- **GIVEN** the server is stopped, card `<id>` on `alpha` has no comments, and a person creates its comments file holding one valid comment line `c1` whose text holds a raw U+2028 (the bytes E2 80 A8), and the server is started again
+- **WHEN** a client adds a comment to `<id>` and receives the 201 response
+- **THEN** the comments file's first line is byte for byte the person's line, and its second line holds no raw U+2028
 
 ### Requirement: Comments file is current when the response is sent
 When the server answers an added comment with 201, the comments file SHALL already hold that comment as returned.
@@ -98,7 +103,7 @@ A comments file SHALL be valid when every line is a JSON object with exactly the
 - **THEN** the process exits with a non-zero status without listening, and its standard error names that comments file
 
 ### Requirement: Invalid comments file stops the start
-When a comments file is not a valid comments file, cannot be read, is not a regular file, or belongs to no card (no card file with the same id in the same folder), the server SHALL exit with a non-zero status without listening, after writing a message on standard error that names the file, and SHALL change no file in the data directory.
+When a comments file is not a valid comments file, is larger than 33,554,432 bytes (judged without reading it whole), cannot be read, is not a regular file, or belongs to no card (no card file with the same id in the same folder, or a name ending in `.comments.jsonl` that does not begin with a card id), the server SHALL exit with a non-zero status without listening, after writing a message on standard error that names the file, and SHALL change no file in the data directory.
 
 #### Scenario: A line that is not JSON
 - **GIVEN** the server is stopped and a person appends the line `remember the milk` to the comments file of card `<id>` on `alpha`
@@ -117,6 +122,16 @@ When a comments file is not a valid comments file, cannot be read, is not a regu
 
 #### Scenario: Comments file that cannot be read
 - **GIVEN** the server is stopped and will not run as the superuser, and the comments file of card `<id>` on `alpha` holds a valid line and has its permissions set so that nobody may read it (mode 000)
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, and its standard error names that comments file
+
+#### Scenario: A comments file without a card id
+- **GIVEN** the server is stopped and a person creates `boards/alpha/cards/notes.comments.jsonl` holding one valid comment line
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, and its standard error names that file
+
+#### Scenario: A comments file too large to read
+- **GIVEN** the server is stopped, and the comments file of card `<id>` on `alpha` is 33,554,433 bytes long (for example 33,554,432 characters `a` and a line feed)
 - **WHEN** the server is started on that data directory
 - **THEN** the process exits with a non-zero status without listening, and its standard error names that comments file
 

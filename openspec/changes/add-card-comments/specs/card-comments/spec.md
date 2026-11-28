@@ -121,6 +121,14 @@ Adding a comment SHALL NOT change the card's own fields, `lane`, `revision`, `la
 - **WHEN** the first client sends `PATCH /api/v1/boards/alpha/cards/<id>` with `{"revision": 1, "actor": "owner", "title": "New"}`
 - **THEN** the response status is 200 with `revision` 2
 
+### Requirement: Card file changed by hand
+Adding a comment to a card whose card file is missing or differs from what the server last read or wrote SHALL be refused with 409 and the JSON error body, as an edit or a move of that card is. It SHALL write no file and emit no event.
+
+#### Scenario: Card file deleted while the server runs
+- **GIVEN** the server is running, card `<id>` on `alpha` has no comments, and a person deletes its card file `boards/alpha/cards/<id>.md`
+- **WHEN** a client adds a comment to `<id>`
+- **THEN** the response status is 409 with a JSON `error` body, the data directory has no file `boards/alpha/cards/<id>.comments.jsonl` and no file `boards/alpha/cards/<id>.md`, and no event is emitted
+
 ### Requirement: Comments in every lane and by every actor
 A comment, a question or an answer SHALL be accepted on a card in any lane, a lane of kind `done` included, and from any actor, whatever the board's workflow allows that actor to move.
 

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Comment refusals in the order of checks
-In "Order of checks", an invalid comment body, including an answer that names no question of the card, SHALL count as body validation (400), and an answer to a question that has an answer, an add past a card's comment limits, and a comments file changed by hand SHALL count as conflicts (409). Which of these 409s is answered when more than one applies is not part of the contract.
+In "Order of checks", an invalid comment body, including an answer that names no question of the card, SHALL count as body validation (400), and an answer to a question that has an answer, an add past a card's comment limits, and a card file or comments file changed by hand SHALL count as conflicts (409). Which of these 409s is answered when more than one applies is not part of the contract.
 
 #### Scenario: Invalid body before an answered question
 - **GIVEN** card `<id>` on `alpha` has the question `c1` and its answer `c2`
