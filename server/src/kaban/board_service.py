@@ -370,8 +370,9 @@ class BoardService:
 
         In order: 404, 400 for an answer naming no question of the card, the
         actor (400, or 403 with identity on), 409 for a question that has its
-        answer or a card whose comments are full, 409 for a comments file
-        changed by hand, then the write and one `card.commented` event.
+        answer or a card whose comments are full, 409 for a card file or a
+        comments file changed by hand, then the write and one `card.commented`
+        event.
         """
         async with self._lock:
             card = self.get_card(board, card_id)
@@ -390,8 +391,15 @@ class BoardService:
             )
             try:
                 thread.added(comment)
+                # As for an edit or a move: a card file changed by hand blocks it.
+                self._store.check_card_file(board, card_id)
                 thread = self._store.add_comment(board, card_id, comment)
-            except (QuestionAnswered, CommentsFull, CommentsFileChanged) as error:
+            except (
+                QuestionAnswered,
+                CommentsFull,
+                CardFileChanged,
+                CommentsFileChanged,
+            ) as error:
                 raise ConflictError(str(error)) from None
             self._hub.publish(
                 CommentedEvent(

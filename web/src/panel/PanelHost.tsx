@@ -50,7 +50,7 @@ export function PanelHost({
     keyboard: boolean,
     revision?: number,
     focusBack?: HTMLElement,
-  ) => void;
+  ) => string | null;
   onClose: () => void;
   onDirtyChange: (dirty: boolean) => void;
   root: HTMLElement;
@@ -112,9 +112,7 @@ export function PanelHost({
       canMove={boardCard !== undefined && !moving}
       askSeq={askSeq}
       onClose={onClose}
-      onMove={(lane, revision, focusBack) => {
-        requestMove(id, lane, true, revision, focusBack);
-      }}
+      onMove={(lane, revision, focusBack) => requestMove(id, lane, true, revision, focusBack)}
       root={root}
       comments={comments}
       closeAsks={dirty}

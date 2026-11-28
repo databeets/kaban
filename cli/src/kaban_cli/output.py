@@ -186,7 +186,8 @@ def comments_text(body: JsonObject) -> str:
         elif comment.get("kind") == "question" and comment.get("id") not in answered:
             header.append("open")
         text = safe(_field_text(comment), keep="\n\t").removesuffix("\n")
-        lines = ["  ".join(header), *("  " + line for line in text.split("\n"))]
+        # The header is tab-separated, like every other text line; the text is indented.
+        lines = ["\t".join(header), *("  " + line for line in text.split("\n"))]
         blocks.append("\n".join(lines) + "\n")
     return "\n".join(blocks)
 

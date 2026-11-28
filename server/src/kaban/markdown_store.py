@@ -10,6 +10,7 @@ from pathlib import Path
 from kaban.comments import EMPTY_THREAD, Comment, CommentsFileChanged, CommentThread
 from kaban.comments_file import (
     COMMENTS_SUFFIX,
+    MAX_COMMENTS_FILE_BYTES,
     CommentsFileError,
     comment_line,
     thread_from_bytes,
@@ -253,6 +254,9 @@ class MarkdownStore:
         """
         key = (board, card_id)
         thread = self.comment_thread(board, card_id).added(comment)
+        # A card whose own file a person changed or removed gets no comments either: the
+        # comments file would belong to no card at the next start.
+        self.check_card_file(board, card_id)
         path = self._comments_path(board, card_id)
         old = self._check_comments_file(board, card_id)
         data = (old or b"") + comment_line(comment)
@@ -303,14 +307,23 @@ class MarkdownStore:
         """Read every `<card-id>.comments.jsonl`; any fault names the file."""
         for path in sorted(cards_dir.glob(f"*{COMMENTS_SUFFIX}")):
             card_id = path.name.removesuffix(COMMENTS_SUFFIX)
-            if _hidden(path) or CARD_ID_PATTERN.fullmatch(card_id) is None:
+            if _hidden(path):
                 continue
+            if CARD_ID_PATTERN.fullmatch(card_id) is None:
+                raise FileFormatError(
+                    f"{path}: a comments file whose name does not begin with a card "
+                    "id, so it belongs to no card"
+                )
             if card_id not in self._cards[board]:
                 raise FileFormatError(
                     f"{path}: a comments file for {card_id}, which has no card file "
                     "in the same folder"
                 )
-            thread, fingerprint = _read_bytes(path, _parse_comments)
+            # At most one byte more than the limit is read: a huge file is refused
+            # without being held in memory.
+            thread, fingerprint = _read_bytes(
+                path, _parse_comments, max_bytes=MAX_COMMENTS_FILE_BYTES
+            )
             self._threads[board, card_id] = thread
             self._comment_prints[board, card_id] = fingerprint
 
@@ -497,6 +510,11 @@ def _read_card(path: Path) -> tuple[Card, Fingerprint]:
 
 
 def _parse_comments(data: bytes) -> tuple[CommentThread, Fingerprint]:
+    if len(data) > MAX_COMMENTS_FILE_BYTES:
+        raise FileFormatError(
+            f"larger than {MAX_COMMENTS_FILE_BYTES} bytes, the most a comments file "
+            "may be"
+        )
     try:
         return thread_from_bytes(data), _fingerprint(data)
     except CommentsFileError as error:

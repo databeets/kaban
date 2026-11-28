@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, Ref } from "react";
 import { failureText } from "../api/client";
 import type { Comment } from "../api/types";
@@ -58,12 +58,17 @@ export function CommentsSection({
   now: number;
   /** Where an answer can send the card back to, when the page offers that move; else null. */
   sendBack: SendBack | null;
-  /** Moves the card back, after its answer was saved; focus then returns to `element`. */
-  onSendBack: (element: HTMLElement | null) => void;
+  /**
+   * Moves the card back, after its answer was saved; focus then returns to `element`. Returns why
+   * the move was not sent, in words, or null when it was.
+   */
+  onSendBack: (element: HTMLElement | null) => string | null;
 }) {
   const ids = useId();
   const section = useRef<HTMLElement>(null);
   const newComment = useRef<HTMLTextAreaElement>(null);
+  // Set when an answer was saved but its move back could not be sent: said, never silent.
+  const [notSentBack, setNotSentBack] = useState<string | null>(null);
   const { state } = comments;
   const { sending } = state;
 
@@ -170,8 +175,12 @@ export function CommentsSection({
               disabled={!comments.canSend}
               onClick={() => {
                 if (!comments.canSend) return;
+                setNotSentBack(null);
                 comments.sendAnswer(question, () => {
-                  onSendBack(newComment.current);
+                  const reason = onSendBack(newComment.current);
+                  if (reason !== null) {
+                    setNotSentBack(`${id} was answered but not sent back, because ${reason}.`);
+                  }
                 });
               }}
             >
@@ -192,10 +201,15 @@ export function CommentsSection({
       <li key={comment.id} className="cm-item" data-comment={comment.id}>
         <div className="cm-head">
           <span className="mono cm-id">{comment.id}</span>
-          <span className="cm-author">{comment.author}</span>
+          {/* Names and ids from the server are other people's text: kept apart in direction. */}
+          <span className="cm-author">
+            <bdi>{comment.author}</bdi>
+          </span>
           {comment.kind === "question" ? <span className="cm-kind">Question</span> : null}
           {comment.kind === "answer" && comment.answers !== null ? (
-            <span className="cm-kind">{`Answer to ${comment.answers}`}</span>
+            <span className="cm-kind">
+              Answer to <bdi>{comment.answers}</bdi>
+            </span>
           ) : null}
           <span className="sp" />
           <time dateTime={comment.created} title={relativeTime(comment.created, now)}>
@@ -251,6 +265,11 @@ export function CommentsSection({
         <ul className="cm-list" aria-label={`Comments on ${id}`}>
           {list.map(item)}
         </ul>
+      ) : null}
+      {notSentBack !== null ? (
+        <p className="cm-notice" role="alert">
+          {notSentBack}
+        </p>
       ) : null}
       <div className="cm-new">
         {field(

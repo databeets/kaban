@@ -23,6 +23,9 @@ from kaban.comments import (
 from kaban.models import InvalidValue
 
 COMMENTS_SUFFIX = ".comments.jsonl"
+# A file larger than this is refused at start without being read whole: 500 comments of
+# 10 MiB of text in all, as JSON, fit well within it.
+MAX_COMMENTS_FILE_BYTES = 33_554_432
 
 # Raw characters a written line must not hold, though JSON allows them in strings.
 _ESCAPED = {code: f"\\u{code:04x}" for code in (*range(0x7F, 0xA0), 0x2028, 0x2029)}

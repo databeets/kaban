@@ -105,7 +105,7 @@ export function CardPanel({
    * Moves the card, based on the revision the panel last read. `focusBack` takes the focus when
    * the move (or its confirmation) ends, instead of the panel's move control.
    */
-  onMove: (lane: LaneSlug, revision: number, focusBack?: HTMLElement) => void;
+  onMove: (lane: LaneSlug, revision: number, focusBack?: HTMLElement) => string | null;
   root: HTMLElement;
   /** The card's comments (add-card-comments). */
   comments: PanelComments;
@@ -252,6 +252,20 @@ export function CardPanel({
     }
   };
 
+  // An answer's move back runs once the answer is saved: by then the card or the board may have
+  // changed, so it is judged on the panel as last drawn, not as it was when the answer was sent.
+  const sendBackLatest = useRef<(element: HTMLElement | null) => string | null>(() => null);
+  useEffect(() => {
+    sendBackLatest.current = (element) => {
+      if (base === null) return "the card is not shown";
+      const back = sendBackOf(view, id, base.lane, base.previous_lane);
+      if (back === null) {
+        return `it is now in ${view.nameOf(base.lane)}, from where the panel offers no way back`;
+      }
+      return onMove(back.slug, base.revision, element ?? undefined);
+    };
+  });
+
   const headingId = `${ids}-heading`;
   const askId = `${ids}-ask`;
   const title = base?.title ?? titleHint;
@@ -342,10 +356,7 @@ export function CardPanel({
             locked={locked}
             now={now}
             sendBack={sendBackOf(view, id, base.lane, base.previous_lane)}
-            onSendBack={(element) => {
-              const back = sendBackOf(view, id, base.lane, base.previous_lane);
-              if (back !== null) onMove(back.slug, base.revision, element ?? undefined);
-            }}
+            onSendBack={(element) => sendBackLatest.current(element)}
           />
         </div>
         <footer className="pn-foot">

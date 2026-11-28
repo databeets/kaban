@@ -298,3 +298,51 @@ describe("a question answered elsewhere", () => {
     expect(button(BACK)).toBeTruthy();
   });
 });
+
+// Review round 1, item 2: an answer saved whose move back is then not sent says so.
+describe("an answer saved but not sent back", () => {
+  test("the card moved elsewhere while the answer was sent: no move, and a notice", async () => {
+    const { server, page, user } = await onBuild();
+    const held = server.holdNext("addComment");
+    await user.click(button("Answer c1"));
+    await user.type(field("c1"), "Use files.");
+    await user.click(button(BACK));
+    await settle(8);
+    await page.deliver(server.moveElsewhere(A, "archive"));
+    act(() => {
+      held.release();
+    });
+    await settle(8);
+    expect(server.count("moveCard")).toBe(0);
+    const notice = screen
+      .getAllByRole("alert")
+      .find((item) => item.textContent?.includes("not sent back"));
+    expect(notice?.textContent).toContain(A);
+    expect(notice?.textContent).toContain("Archive");
+    expect(items().at(-1)?.textContent).toContain("Answer to c1");
+    expect(document.activeElement).toBe(newComment());
+  });
+
+  test("the connection was lost while the answer was sent: no move, and a notice", async () => {
+    const { server, page, user } = await onBuild();
+    const held = server.holdNext("addComment");
+    await user.click(button("Answer c1"));
+    await user.type(field("c1"), "Use files.");
+    await user.click(button(BACK));
+    await settle(8);
+    act(() => {
+      page.source().fail();
+    });
+    await settle();
+    act(() => {
+      held.release();
+    });
+    await settle(8);
+    expect(server.count("moveCard")).toBe(0);
+    const notice = screen
+      .getAllByRole("alert")
+      .find((item) => item.textContent?.includes("not sent back"));
+    expect(notice?.textContent).toContain("connection");
+    expect(document.activeElement).toBe(newComment());
+  });
+});

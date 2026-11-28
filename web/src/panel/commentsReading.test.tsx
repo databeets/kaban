@@ -178,3 +178,21 @@ describe("comments made elsewhere", () => {
     expect(answerField("c1")).toBeNull();
   });
 });
+
+// Review round 1, item 3: the author and the question id an answer names are each in a `bdi`.
+describe("other people's text in a comment's header", () => {
+  test("the author and the answered question's id are isolated in direction", async () => {
+    const RLO = String.fromCodePoint(0x202e);
+    await openPanel({
+      before: (s) => {
+        s.commentElsewhere(A, "Why?", { kind: "question", author: `x${RLO}y` });
+        s.commentElsewhere(A, "Because.", { kind: "answer", answers: "c1", author: "owner" });
+      },
+    });
+    const author = itemFor("c1").querySelector(".cm-author bdi");
+    expect(author?.textContent).toBe(`x${RLO}y`);
+    const answered = itemFor("c2").querySelector(".cm-kind bdi");
+    expect(answered?.textContent).toBe("c1");
+    expect(itemFor("c2").querySelector(".cm-kind")?.textContent).toBe("Answer to c1");
+  });
+});

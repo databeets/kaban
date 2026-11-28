@@ -507,3 +507,28 @@ def test_a_comment_event_does_not_end_a_wait(
     )
     assert (result.code, result.out) == (0, "task-0001\tpropose\n")
     assert time.monotonic() - started >= 0.5
+
+
+# Review round 1, item 7: the header's fields are separated by tabs.
+
+
+def test_header_fields_are_tab_separated(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(
+        comments(
+            comment(1, "question", author="agent:writer", text="Why?"),
+            comment(2, "answer", "c1", author="owner", text="Because."),
+            comment(3, "question", author="agent:writer", text="And?"),
+        )
+    )
+    headers = [
+        line.split("\t")
+        for line in listing(capsys, server).out.splitlines()
+        if line and not line.startswith("  ")
+    ]
+    assert headers == [
+        ["c1", "2026-01-02T03:04:01Z", "agent:writer", "question"],
+        ["c2", "2026-01-02T03:04:02Z", "owner", "answer", "answers c1"],
+        ["c3", "2026-01-02T03:04:03Z", "agent:writer", "question", "open"],
+    ]

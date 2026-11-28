@@ -1,9 +1,9 @@
 // `card.commented` on the board: the card's open questions follow the event, nothing else does
 // (task 5.2).
 import { describe, expect, test } from "vitest";
-import type { CardCommentedEvent } from "../api/types";
+import type { Card, CardCommentedEvent } from "../api/types";
 import { parseEvent } from "../live/stream";
-import { makeCard } from "../test/factory";
+import { makeCard, makeEvent } from "../test/factory";
 import { defaultWorkflow } from "../workflow/fixtures";
 import type { Action, BoardState } from "./state";
 import { initialState, reducer } from "./state";
@@ -111,5 +111,103 @@ describe("card.commented", () => {
     ]) {
       expect(parseEvent(JSON.stringify(broken))).toBeNull();
     }
+  });
+});
+
+// Review round 1, item 1: every path that replaces a held card keeps the comment keys of the side
+// with the higher `comment_count` (on a tie, the side that arrived last).
+describe("comment keys against every path that replaces a card", () => {
+  const asked = commented();
+  const withQuestion = (revision: number) =>
+    makeCard({ id: A, revision, comment_count: 1, open_questions: ["c1"] });
+  const withoutQuestion = (revision: number) =>
+    makeCard({ id: A, revision, comment_count: 0, open_questions: [] });
+  const start = () => run([loaded([withoutQuestion(1)])]);
+  const open = (state: BoardState) => state.cards[A]?.open_questions;
+
+  const paths: { name: string; replace: (card: Card) => Action }[] = [
+    { name: "a list read", replace: (card) => loaded([card], 0) },
+    { name: "a card read", replace: (card) => ({ type: "cardRead", card, now: NOW }) },
+    {
+      name: "a move's answer",
+      replace: (card) => ({ type: "moveSucceeded", card: { ...card, lane: "propose" }, now: NOW }),
+    },
+    { name: "a save's answer", replace: (card) => ({ type: "cardSaved", card, now: NOW }) },
+  ];
+
+  for (const path of paths) {
+    test(`${path.name} that predates the question does not take it away`, () => {
+      const state = run(
+        [{ type: "commented", event: asked }, path.replace(withoutQuestion(2))],
+        start(),
+      );
+      expect(state.cards[A]?.revision).toBe(2);
+      expect(open(state)).toEqual(["c1"]);
+      expect(state.cards[A]?.comment_count).toBe(1);
+    });
+
+    test(`${path.name} that holds the question, before the event, keeps it`, () => {
+      const state = run(
+        [path.replace(withQuestion(2)), { type: "commented", event: asked }],
+        start(),
+      );
+      expect(open(state)).toEqual(["c1"]);
+    });
+
+    test(`${path.name} with more comments than the held card wins`, () => {
+      const state = run([{ type: "commented", event: asked }], start());
+      const answered = makeCard({ id: A, revision: 2, comment_count: 2, open_questions: [] });
+      expect(open(reducer(state, path.replace(answered)))).toEqual([]);
+    });
+
+    test(`${path.name} with the same count, arriving last, is taken`, () => {
+      const state = run([{ type: "commented", event: asked }], start());
+      const same = makeCard({ id: A, revision: 2, comment_count: 1, open_questions: [] });
+      expect(open(reducer(state, path.replace(same)))).toEqual([]);
+    });
+  }
+
+  test("an older comment event after a newer read changes nothing", () => {
+    const state = run(
+      [
+        loaded([makeCard({ id: A, revision: 1, comment_count: 2, open_questions: [] })], 0),
+        { type: "commented", event: asked },
+      ],
+      start(),
+    );
+    expect(open(state)).toEqual([]);
+    expect(state.cards[A]?.comment_count).toBe(2);
+  });
+
+  test("sequence (a): a move event before the list read that holds the question", () => {
+    const before = start();
+    const since = before.mutation;
+    const state = run(
+      [
+        // The stream dropped; meanwhile the agent asked c1 and moved the card.
+        { type: "eventReceived", event: makeEvent(A, "propose", 2, { from: "inbox" }), now: NOW },
+        {
+          type: "listLoaded",
+          cards: [{ ...withQuestion(2), lane: "propose" }],
+          since,
+          now: NOW,
+        },
+      ],
+      before,
+    );
+    expect(state.cards[A]?.lane).toBe("propose");
+    expect(open(state)).toEqual(["c1"]);
+  });
+
+  test("sequence (b): a card read answered before the question arrives after its event", () => {
+    const state = run(
+      [
+        { type: "commented", event: asked },
+        { type: "cardRead", card: withoutQuestion(2), now: NOW },
+      ],
+      start(),
+    );
+    expect(state.cards[A]?.revision).toBe(2);
+    expect(open(state)).toEqual(["c1"]);
   });
 });

@@ -231,7 +231,8 @@ def test_an_unreadable_file_stops_the_load(tmp_path: Path) -> None:
 
 def test_other_names_are_ignored(tmp_path: Path) -> None:
     started(tmp_path)
-    for name in ("notes.comments.jsonl", ".task-0001.comments.jsonl", "x.jsonl"):
+    # (A visible `notes.comments.jsonl` stops the start: see review round 1 below.)
+    for name in (".task-0001.comments.jsonl", "x.jsonl", "task-0001.notes.json"):
         (cards_dir(tmp_path) / name).write_text("remember the milk\n")
     assert MarkdownStore(tmp_path).comment_thread("alpha", "task-0001").count == 0
 
@@ -353,3 +354,99 @@ def test_comments_are_kept_per_card(tmp_path: Path) -> None:
     assert restarted.comment_thread("alpha", "task-0001").count == 2
     assert restarted.comment_thread("alpha", "task-0002").count == 1
     assert restarted.comment_thread("alpha", "task-0002").next_id == "c2"
+
+
+# Review round 1
+
+
+def test_a_file_over_32_mib_stops_the_load_without_being_read_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kaban import markdown_store
+
+    started(tmp_path)
+    path = comments_path(tmp_path)
+    limit = 33_554_432
+    with path.open("wb") as handle:
+        handle.truncate(limit + 10_000_000)  # sparse: big on paper, cheap on disk
+    sizes: list[int | None] = []
+    real = markdown_store._read_regular_file
+
+    def watched(target: Path, max_bytes: int | None = None) -> bytes:
+        sizes.append(max_bytes)
+        return real(target, max_bytes)
+
+    monkeypatch.setattr(markdown_store, "_read_regular_file", watched)
+    with pytest.raises(FileFormatError, match="33554432") as raised:
+        MarkdownStore(tmp_path)
+    assert str(path) in str(raised.value)
+    assert sizes[-1] == limit
+
+
+def test_a_file_of_exactly_32_mib_is_judged_by_its_lines(tmp_path: Path) -> None:
+    started(tmp_path)
+    path = comments_path(tmp_path)
+    path.write_bytes(b"x" * 33_554_431 + b"\n")
+    with pytest.raises(FileFormatError, match="line 1"):
+        MarkdownStore(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["notes.comments.jsonl", "task-1.comments.jsonl", "TASK-0001.comments.jsonl"],
+)
+def test_a_comments_file_that_names_no_card_id_stops_the_load(
+    tmp_path: Path, name: str
+) -> None:
+    started(tmp_path)
+    path = cards_dir(tmp_path) / name
+    path.write_text(line(1))
+    before = snapshot(tmp_path)
+    with pytest.raises(FileFormatError) as raised:
+        MarkdownStore(tmp_path)
+    assert str(path) in str(raised.value)
+    assert snapshot(tmp_path) == before
+
+
+def test_a_hidden_comments_file_is_still_ignored(tmp_path: Path) -> None:
+    started(tmp_path)
+    (cards_dir(tmp_path) / ".notes.comments.jsonl").write_text("remember the milk\n")
+    assert MarkdownStore(tmp_path).comment_thread("alpha", "task-0001").count == 0
+
+
+@pytest.mark.parametrize("change", ["deleted", "edited"])
+def test_no_comment_on_a_card_whose_file_was_deleted_or_changed(
+    tmp_path: Path, change: str
+) -> None:
+    from kaban.models import CardFileChanged
+
+    store = started(tmp_path)
+    card_file = cards_dir(tmp_path) / "task-0001.md"
+    if change == "deleted":
+        card_file.unlink()
+    else:
+        card_file.write_text(card_file.read_text().replace("A card", "By hand"))
+    before = snapshot(tmp_path)
+    with pytest.raises(CardFileChanged):
+        store.add_comment("alpha", "task-0001", comment(1))
+    assert snapshot(tmp_path) == before
+    assert not comments_path(tmp_path).exists()
+
+
+def test_a_persons_raw_separators_are_kept_and_the_servers_line_has_none(
+    tmp_path: Path,
+) -> None:
+    started(tmp_path)
+    by_hand = line(1).replace('"text": "x"', '"text": "a' + LINE_SEPARATOR + 'b"')
+    by_hand_bytes = by_hand.encode("utf-8")
+    assert LINE_SEPARATOR.encode("utf-8") in by_hand_bytes
+    comments_path(tmp_path).write_bytes(by_hand_bytes)
+    store = MarkdownStore(tmp_path)
+    store.add_comment(
+        "alpha", "task-0001", comment(2, text="c" + PARAGRAPH_SEPARATOR + "d")
+    )
+    data = comments_path(tmp_path).read_bytes()
+    assert data.startswith(by_hand_bytes)
+    written = data[len(by_hand_bytes) :].decode("utf-8")
+    assert LINE_SEPARATOR not in written and PARAGRAPH_SEPARATOR not in written
+    assert json.loads(written)["text"] == "c" + PARAGRAPH_SEPARATOR + "d"

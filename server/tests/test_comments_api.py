@@ -586,3 +586,17 @@ def test_with_identity_on_the_author_is_the_tokens_actor(tmp_path: Path) -> None
         assert "actor" not in request.get("required", [])
         assert post["post"]["security"] == [{"bearer": []}]
         assert bearer(ident.owner)["Authorization"].startswith("Bearer ")
+
+
+# Review round 1, item 6: through the API.
+
+
+def test_a_comment_on_a_card_whose_file_was_deleted_is_409(
+    api: Api, card: dict[str, Any]
+) -> None:
+    api.card_file(card).unlink()
+    before = snapshot(api.data_dir)
+    assert_error(api.add(card, actor="owner", text="x"), 409)
+    assert snapshot(api.data_dir) == before
+    assert not api.comments_file(card).exists()
+    assert api.events() == []

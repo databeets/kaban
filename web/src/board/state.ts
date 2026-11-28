@@ -106,24 +106,40 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return Object.fromEntries(Object.entries(record).filter(([candidate]) => candidate !== key));
 }
 
-/** Keeps the card with the higher revision; equal revisions take the incoming data. */
-function merged(existing: Card | undefined, incoming: Card): Card {
-  return existing !== undefined && existing.revision > incoming.revision ? existing : incoming;
+type CommentKeys = Pick<Card, "comment_count" | "open_questions">;
+
+/**
+ * The comment keys to keep when a held card meets another copy of it. `comment_count` only ever
+ * grows, while comment events carry no revision: the side with the higher count has the newer
+ * keys, whatever the revisions say; on a tie the side that arrived last (`incoming`). A side
+ * without the keys (an older server) counts below any count.
+ */
+function newerCommentKeys(held: Card | undefined, incoming: CommentKeys): CommentKeys {
+  const heldCount = held?.comment_count ?? -1;
+  const incomingCount = incoming.comment_count ?? -1;
+  const winner = held !== undefined && heldCount > incomingCount ? held : incoming;
+  const keys: CommentKeys = {};
+  if (winner.comment_count !== undefined) keys.comment_count = winner.comment_count;
+  if (winner.open_questions !== undefined) keys.open_questions = [...winner.open_questions];
+  return keys;
+}
+
+/** `card` with the comment keys `newerCommentKeys` picks, and no others of its own. */
+function withCommentKeys(card: Card, keys: CommentKeys): Card {
+  const result: Card = { ...card };
+  delete result.comment_count;
+  delete result.open_questions;
+  return { ...result, ...keys };
 }
 
 /**
- * A comment event carries no revision, so a list read started before it arrived can hold the
- * card's comment keys as they were: the card touched since keeps the ones the page holds.
+ * Keeps the card with the higher revision; equal revisions take the incoming data. The comment
+ * keys are judged on their own (see `newerCommentKeys`).
  */
-function keepNewerComments(state: BoardState, card: Card, since: number): Card {
-  const held = state.cards[card.id];
-  if (held === undefined || (state.touched[card.id] ?? 0) <= since) return card;
-  const { comment_count, open_questions } = held;
-  return {
-    ...card,
-    ...(comment_count === undefined ? {} : { comment_count }),
-    ...(open_questions === undefined ? {} : { open_questions }),
-  };
+function merged(existing: Card | undefined, incoming: Card): Card {
+  const card =
+    existing !== undefined && existing.revision > incoming.revision ? existing : incoming;
+  return withCommentKeys(card, newerCommentKeys(existing, incoming));
 }
 
 function touch(state: BoardState, id: string): BoardState {
@@ -156,7 +172,7 @@ function apply(state: BoardState, action: Action): BoardState {
     case "listLoaded": {
       const cards: Record<string, Card> = {};
       for (const card of action.cards) {
-        cards[card.id] = keepNewerComments(state, merged(state.cards[card.id], card), action.since);
+        cards[card.id] = merged(state.cards[card.id], card);
       }
       // A card added or changed after this read started is newer than the list: keep it.
       for (const [id, card] of Object.entries(state.cards)) {
@@ -232,7 +248,10 @@ function apply(state: BoardState, action: Action): BoardState {
       return touch(
         {
           ...state,
-          cards: { ...state.cards, [known.id]: action.card },
+          cards: {
+            ...state.cards,
+            [known.id]: withCommentKeys(action.card, newerCommentKeys(known, action.card)),
+          },
           markers:
             state.saving[known.id] === true
               ? state.markers
@@ -291,11 +310,7 @@ function apply(state: BoardState, action: Action): BoardState {
     case "commented": {
       const known = state.cards[action.event.card];
       if (known === undefined) return state;
-      const card: Card = {
-        ...known,
-        comment_count: action.event.comment_count,
-        open_questions: [...action.event.open_questions],
-      };
+      const card = withCommentKeys(known, newerCommentKeys(known, action.event));
       return touch({ ...state, cards: { ...state.cards, [card.id]: card } }, card.id);
     }
     case "tick":

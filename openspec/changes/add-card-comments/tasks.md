@@ -13,6 +13,7 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 - [x] 2.2 Load `cards/<card-id>.comments.jsonl` files at start through `parse_comment` (design decision 4): an empty file is valid; a missing card, a non-regular or unreadable file, invalid UTF-8, a missing final line feed, a bad line, ids not increasing, a bad answer or more than 500 lines fail the load with a message naming the file and line, and no file is written; verify unit tests for each case and that the next id after a hand-written file is the highest plus one
 - [x] 2.3 Add `add_comment` to the store protocol and `MarkdownStore` with the fingerprint check and whole-file replace or create (design decision 3), raising `CommentsFileChanged` for a changed, deleted, replaced or newly appeared file; verify unit tests for each of those cases, that nothing is written then, that the card's `.md` file is byte-for-byte unchanged by every add, and that a restart after a hand edit loads it and allows adds again
 - [x] 2.4 Make the start fail cleanly on a comments load error, as for an invalid card file (one line on standard error naming the file, non-zero exit, nothing listening); verify a test that starts the server on a data directory with a bad comments file and one with a comments file for a missing card
+- [x] 2.5 Review round 1: a comments file larger than 33,554,432 bytes stops the start, naming the file, without being read whole; a visible file among a board's cards whose name ends in `.comments.jsonl` but does not begin with a card id stops the start; a line a person wrote is kept byte for byte when the server adds one, and the server's own line holds no raw U+2028 or U+2029; verify unit tests for each
 
 ## 3. Server: API and events
 
@@ -25,6 +26,7 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 - [x] 3.7 Send `card.commented` on the stream with its event type, honouring the board filter; verify a real-socket test in `test_stream.py` receiving a move, a comment and an edit in that order with increasing ids, and a filtered connection that gets only its board's comment events
 - [x] 3.8 Document comments in `README.md`: a `curl` question, an answer, the comments list, the card's `open_questions`, the comments file and its hand-edit rule (refused while running, read at the next start, an invalid file stops the start); verify the documented commands work when copied as written
 - [x] 3.9 Run the server gate; verify all four commands exit 0
+- [x] 3.10 Review round 1: a comment on a card whose card file is missing or was changed by hand is refused with 409 and writes nothing; simultaneous answers to one question (one success per round) and simultaneous adds to one card (ids without a gap) against the real running server; verify the tests and the server gate
 
 ## 4. Client
 
@@ -36,12 +38,14 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 - [x] 4.6 Extend the end-to-end test that starts the real server: ask a question with `card comment --question --json`, answer it as `owner`, and see `watch --json` print the answer's event and `card comments --json` list both; verify the test passes
 - [x] 4.7 Document `card comments`, `card comment` and the new `watch` lines in the README's client section; verify each example runs as written against a running server
 - [x] 4.8 Run the client gate; verify all four commands exit 0
+- [x] 4.9 Review round 1: the fields of a `card comments` header line are separated by a tab; verify a unit test and the client gate
 
 ## 5. Web: board marker and live updates
 
 - [x] 5.1 Add `Comment`, `listComments` and `addComment` to `api/types.ts` and `api/client.ts`, and read `comment_count` and `open_questions` as optional on cards (absent means 0 and `[]`); refresh the snapshot with `npm run api:snapshot`; verify client unit tests with a stubbed `fetch` for both calls, an old card without the keys still accepted, and the contract test passing
 - [x] 5.2 Handle `card.commented` in `live/stream.ts` and `board/state.ts`: set the card's `open_questions` from the event, no `updated` mark, no read, ignore other boards and unknown cards; verify reducer tests for a question, an answer, another board's event, and a later list read replacing the value
 - [x] 5.3 Show the `Question` marker in both densities and `open question` in the card's description in `board/CardTile.tsx`; verify component tests for both scenarios of "Open question marker" and that `npm run check:contrast` passes with the marker's colours in both themes
+- [x] 5.4 Review round 1: in every path that replaces a held card (list read, card read, a move's or a save's answer, a comment event) the comment keys come from the side with the higher `comment_count`, on a tie the one that arrived last; verify reducer tests for each path in both orders, including the two sequences of the review
 
 ## 6. Web: comments in the panel
 
@@ -52,6 +56,7 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 - [x] 6.5 Check the section by keyboard alone and in a 600-pixel-wide window; verify a component test for "Keyboard-only answer" and that the standing "Panel in a narrow window" test still passes with three comments shown
 - [x] 6.6 Run the web gate (`npm run check`); verify every command exits 0, including `npm run check:dist` within the build
 - [x] 6.7 Add the focus rules of the answer field (into the field on opening, back to `Answer <id>` on `Cancel`, to `New comment` after a saved answer and after the gate confirmation it started) and the `already answered` notice that keeps the field, its text and its send controls when the question is answered elsewhere (design decision 8); verify component tests for every scenario of "Focus in the answer field" and "Question answered elsewhere while typing", then run the web gate again
+- [x] 6.8 Review round 1: an answer saved whose move back is then not sent says so in a notice containing `not sent back`, with the reason, and focus goes to `New comment`; the author and the `Answer to <id>` id in a comment's header are each in a `bdi`; verify component tests and the web gate
 
 ## Workflow follow-up
 
