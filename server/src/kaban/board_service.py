@@ -230,6 +230,7 @@ class BoardService:
                 revision=1,
                 created=stamp,
                 updated=stamp,
+                lane_entered=stamp,
                 lane_revision=1,
                 body=new.body,
                 type=new.type,
@@ -345,6 +346,7 @@ class BoardService:
                     lane_revision=card.revision + 1,
                     previous_lane=card.lane,
                     updated=stamp,
+                    lane_entered=stamp,
                 )
             )
             if ending is None:
