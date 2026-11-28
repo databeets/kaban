@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { MutableRefObject } from "react";
 import { failureText } from "../api/client";
 import { CARD_ID } from "../api/ids";
@@ -8,8 +8,7 @@ import { useFeedback } from "../ui/notices";
 import {
   check,
   initialPanelState,
-  isDirty,
-  panelDirty,
+  changedKeys,
   panelReducer,
   patchBody,
   sizeProblem,
@@ -49,6 +48,7 @@ export function usePanelCard({
   boardRevision,
   boardHasCard,
   locked,
+  moving,
   sync,
   movedRef,
 }: {
@@ -59,6 +59,8 @@ export function usePanelCard({
   boardHasCard: boolean;
   /** The live connection is not up: nothing is saved. */
   locked: boolean;
+  /** A move of this card is in flight: its events are the page's own. */
+  moving: boolean;
   sync: PanelSync;
   /** Set to the handler of a move made from the panel, which moves the card read forward. */
   movedRef: MutableRefObject<((card: Card) => void) | null>;
@@ -74,7 +76,12 @@ export function usePanelCard({
   });
 
   const { base, draft, phase, saving } = state;
-  const dirty = base !== null && draft !== null && isDirty(base, draft);
+  // Worked out once per render: it compares the whole text, which may be very long.
+  const changed = useMemo(
+    () => (base !== null && draft !== null ? changedKeys(base, draft) : []),
+    [base, draft],
+  );
+  const dirty = changed.length > 0;
 
   // Reading: on opening, and again after `Retry`.
   useEffect(() => {
@@ -99,7 +106,15 @@ export function usePanelCard({
   // typed, and only say so when something was.
   const baseRevision = base?.revision;
   useEffect(() => {
-    if (phase !== "ready" || saving || baseRevision === undefined || boardRevision === undefined) {
+    // The page's own move raises the board's revision before its answer moves the card read
+    // forward: that is no change elsewhere.
+    if (
+      phase !== "ready" ||
+      saving ||
+      moving ||
+      baseRevision === undefined ||
+      boardRevision === undefined
+    ) {
       return;
     }
     if (boardRevision <= baseRevision) return;
@@ -114,7 +129,7 @@ export function usePanelCard({
     return () => {
       cancelled = true;
     };
-  }, [phase, saving, baseRevision, boardRevision, dirty, board, id, client]);
+  }, [phase, saving, moving, baseRevision, boardRevision, dirty, board, id, client]);
 
   // A card the board's list held and no longer holds is gone.
   useEffect(() => {
@@ -182,7 +197,7 @@ export function usePanelCard({
 
   return {
     state,
-    dirty: panelDirty(state),
+    dirty: saving || dirty,
     canSave: phase === "ready" && dirty && !saving && !locked,
     edit: useCallback((change) => {
       dispatch({ type: "edit", change });

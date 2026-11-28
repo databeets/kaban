@@ -92,6 +92,8 @@ export function Board({
   const panelMoved = useRef<((card: Card) => void) | null>(null);
   /** One coalesced read per card, for `card.updated` events. */
   const cardReaders = useRef(new Map<string, () => void>());
+  /** The newest revision an edit event named while the page's own save of the card waited. */
+  const missedRevisions = useRef(new Map<string, number>());
 
   useEffect(() => {
     onCardsRef.current = onCards;
@@ -174,6 +176,16 @@ export function Board({
     readCardRef.current = readCard;
   });
 
+  // The readers of cards that left the board are dropped.
+  useEffect(() => {
+    for (const id of [...cardReaders.current.keys(), ...missedRevisions.current.keys()]) {
+      if (state.cards[id] === undefined) {
+        cardReaders.current.delete(id);
+        missedRevisions.current.delete(id);
+      }
+    }
+  }, [state.cards]);
+
   useEffect(
     () =>
       bus.subscribe((event) => {
@@ -186,9 +198,15 @@ export function Board({
         const known = state.cards[event.card];
         if (known === undefined) {
           dispatch({ type: "updatedUnknown", card: event.card, now: clockSource.mono() });
-        } else if (event.revision > known.revision && state.saving[event.card] !== true) {
-          // While the page's own save of this card waits, its answer brings the card.
-          readCardRef.current(event.card);
+        } else if (event.revision > known.revision) {
+          if (state.saving[event.card] === true) {
+            // While the page's own save of this card waits, its answer brings the card; what the
+            // answer does not cover is read when the save ends.
+            const seen = missedRevisions.current.get(event.card) ?? 0;
+            missedRevisions.current.set(event.card, Math.max(seen, event.revision));
+          } else {
+            readCardRef.current(event.card);
+          }
         }
       }),
     [bus, board.key, clockSource],
@@ -397,9 +415,13 @@ export function Board({
     },
     saved: (card) => {
       dispatch({ type: "cardSaved", card: listCardOf(card), now: clockSource.mono() });
+      const missed = missedRevisions.current.get(card.id);
+      missedRevisions.current.delete(card.id);
+      if (missed !== undefined && missed > card.revision) readCardRef.current(card.id);
     },
     saveEnded: (id) => {
       dispatch({ type: "saveEnded", id });
+      if (missedRevisions.current.delete(id)) readCardRef.current(id);
     },
     currentCard: (card) => {
       dispatch({ type: "cardRead", card: listCardOf(card), now: clockSource.mono() });

@@ -129,9 +129,31 @@ export function CardPanel({
 
   // `Save` is disabled while it waits and once it is done; the focus it had must not be left on a
   // control that takes no keys, so Escape and the rest keep working.
+  const moveDisabled = locked || !canMove || saving || phase !== "ready";
   useEffect(() => {
-    if (!panel.canSave && document.activeElement === saveButton.current) heading.current?.focus();
-  }, [panel.canSave]);
+    const active = document.activeElement;
+    if (
+      (!panel.canSave && active === saveButton.current) ||
+      (moveDisabled && active === moveButton.current)
+    ) {
+      heading.current?.focus();
+    }
+  }, [panel.canSave, moveDisabled]);
+
+  // Escape with the focus on a notice's control, outside the panel, still means the panel.
+  const escapeRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (!(event.target instanceof Element) || event.target.closest(".notices") === null) return;
+      event.preventDefault();
+      escapeRef.current();
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => {
+      document.removeEventListener("keydown", onEscape);
+    };
+  }, []);
 
   const ask = () => {
     const active = document.activeElement;
@@ -165,6 +187,13 @@ export function CardPanel({
     else onClose();
   };
 
+  useEffect(() => {
+    escapeRef.current = () => {
+      if (asking) keepEditing();
+      else requestClose();
+    };
+  });
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
@@ -193,11 +222,7 @@ export function CardPanel({
 
   let body: ReactNode;
   if (phase === "loading") {
-    body = (
-      <p className="pn-msg" role="status">
-        Loading…
-      </p>
-    );
+    body = <p className="pn-msg">Loading…</p>;
   } else if (phase === "notFound") {
     body = (
       <p className="pn-msg" role="alert">
@@ -226,11 +251,21 @@ export function CardPanel({
         onKeyDown={onFormKeyDown}
       >
         <div className="pn-body">
-          {notice !== null ? (
-            <div
-              className={`pn-notice ${URGENT.has(notice.kind) ? "bad" : ""}`}
-              role={URGENT.has(notice.kind) ? "alert" : "status"}
-            >
+          {/* One region that stays in the page, whose text changes. A save is announced by the
+              page's status region, so its "Saved." here is for the eye only. */}
+          <div
+            className="pn-live"
+            role="status"
+            aria-live={notice !== null && URGENT.has(notice.kind) ? "assertive" : "polite"}
+          >
+            {notice !== null && notice.kind !== "saved" ? (
+              <div className={`pn-notice ${URGENT.has(notice.kind) ? "bad" : ""}`}>
+                <NoticeText notice={notice} />
+              </div>
+            ) : null}
+          </div>
+          {notice?.kind === "saved" ? (
+            <div className="pn-notice" aria-hidden="true">
               <NoticeText notice={notice} />
             </div>
           ) : null}
@@ -311,9 +346,7 @@ export function CardPanel({
           <div className="pn-acts">
             {panel.dirty ? <span className="pn-dirty">Unsaved changes</span> : null}
             {locked ? (
-              <span className="pn-lock" role="status">
-                Saving and moving wait until the connection is back.
-              </span>
+              <span className="pn-lock">Saving and moving wait until the connection is back.</span>
             ) : null}
             <span className="sp" />
             <button
@@ -324,7 +357,7 @@ export function CardPanel({
               aria-label={`Move ${id}`}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              disabled={locked || !canMove || saving || phase !== "ready"}
+              disabled={moveDisabled}
               onClick={() => {
                 setMenuOpen((open) => !open);
               }}

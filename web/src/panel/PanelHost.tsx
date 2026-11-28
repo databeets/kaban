@@ -51,6 +51,7 @@ export function PanelHost({
     boardRevision: boardCard?.revision,
     boardHasCard: boardCard !== undefined,
     locked,
+    moving,
     sync,
     movedRef,
   });
@@ -68,7 +69,11 @@ export function PanelHost({
   useEffect(() => {
     if (wasMoving.current && !moving) {
       const active = document.activeElement;
-      if (active === null || active === document.body) {
+      if (
+        active === null ||
+        active === document.body ||
+        active.hasAttribute("data-panel-heading")
+      ) {
         document.querySelector<HTMLElement>("[data-panel-move]")?.focus();
       }
     }

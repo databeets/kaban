@@ -111,7 +111,7 @@ describe("a card file changed by hand", () => {
     });
     await user.click(save());
     await settle(8);
-    expect(within(dialog()).getByRole("alert").textContent).toContain(
+    expect(within(dialog()).getByRole("status").textContent).toContain(
       "the card file was changed outside Kaban",
     );
     expect(value("Goal")).toBe("g2");

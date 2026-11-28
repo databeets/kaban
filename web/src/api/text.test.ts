@@ -19,7 +19,7 @@ test.each(bad)("flags %s", (_name, value) => {
 });
 
 test("accepts accents, emoji and a zero-width joiner", () => {
-  expect(textProblem("Café déjà vu 👩‍💻")).toBeUndefined();
+  expect(textProblem("Café déjà vu 👩\u200d💻")).toBeUndefined();
 });
 
 test("accepts plain text with spaces", () => {
@@ -67,6 +67,6 @@ describe("the text of a card", () => {
   });
 
   test("accepts accents, emoji and a zero-width joiner", () => {
-    expect(bodyProblem("Café déjà vu 👩‍💻")).toBeUndefined();
+    expect(bodyProblem("Café déjà vu 👩\u200d💻")).toBeUndefined();
   });
 });

@@ -81,11 +81,21 @@ export function PanelFields({
 
   const name = (field: string) => `${ids}-${field}`;
   const errorFor = (key: keyof Problems) => problems[key];
-  const invalid = (key: keyof Problems) =>
-    problems[key] === undefined
-      ? {}
-      : { "aria-invalid": true as const, "aria-describedby": name(`${key}-error`) };
   const open = openConflicts(base, draft, state.conflicts);
+  /** The field's message and the current value beside it are part of its description. */
+  const describedBy = (key: keyof Problems, conflict?: FieldKey): string | undefined => {
+    const parts = [
+      problems[key] === undefined ? "" : name(`${key}-error`),
+      conflict !== undefined && open.includes(conflict) ? name(`${conflict}-current`) : "",
+    ].filter((part) => part !== "");
+    return parts.length === 0 ? undefined : parts.join(" ");
+  };
+  const invalid = (key: keyof Problems, conflict?: FieldKey) => ({
+    ...(problems[key] === undefined ? {} : { "aria-invalid": true as const }),
+    ...(describedBy(key, conflict) === undefined
+      ? {}
+      : { "aria-describedby": describedBy(key, conflict) }),
+  });
   const current = valuesFromCard(base);
 
   const text = (
@@ -105,14 +115,16 @@ export function PanelFields({
       onChange={(event) => {
         onChange(event.target.value);
       }}
-      {...(extra.problem === undefined ? {} : invalid(extra.problem))}
+      {...(extra.problem === undefined
+        ? {}
+        : invalid(extra.problem, extra.problem === "dutyName" ? undefined : extra.problem))}
     />
   );
 
   /** The current card's value and the control that takes it, under a field both sides changed. */
   const beside = (key: FieldKey): ReactNode =>
     open.includes(key) ? (
-      <div className="pn-current">
+      <div className="pn-current" id={name(`${key}-current`)}>
         <span className="pn-current-label">Current:</span>{" "}
         <span className="pn-current-value">{describe(current, key)}</span>
         <button
@@ -138,11 +150,14 @@ export function PanelFields({
       id={name(field)}
       value={value}
       disabled={saving}
+      aria-describedby={describedBy(field as FieldKey, field as FieldKey)}
       onChange={(event) => {
         onChange(event.target.value);
       }}
     >
       <option value="">none</option>
+      {/* A value the list does not have (an older or odd card) is shown as it is. */}
+      {value !== "" && !options.includes(value) ? <option value={value}>{value}</option> : null}
       {options.map((option) => (
         <option key={option} value={option}>
           {option}
@@ -351,7 +366,7 @@ export function PanelFields({
             onChange={(event) => {
               onEdit({ budget: event.target.value });
             }}
-            {...invalid("ai_budget_usd")}
+            {...invalid("ai_budget_usd", "ai_budget_usd")}
           />
         </div>
         {beside("ai_budget_usd")}
@@ -362,6 +377,8 @@ export function PanelFields({
           cards={candidates}
           picked={draft.dependsOn}
           chipNote={note}
+          readOnly={saving}
+          describedBy={describedBy("depends_on", "depends_on")}
           onPick={(picked) => {
             onEdit({ dependsOn: [...draft.dependsOn, picked] });
           }}
@@ -387,10 +404,15 @@ export function PanelFields({
           onChange={(event) => {
             onEdit({ body: event.target.value });
           }}
-          {...invalid("body")}
+          {...invalid("body", "body")}
         />
         {open.includes("body") ? (
-          <div className="pn-current body" role="group" aria-labelledby={name("current-text")}>
+          <div
+            className="pn-current body"
+            id={name("body-current")}
+            role="group"
+            aria-labelledby={name("current-text")}
+          >
             <span className="pn-current-label" id={name("current-text")}>
               Current text
             </span>

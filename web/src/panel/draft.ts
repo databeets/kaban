@@ -480,7 +480,9 @@ export function panelReducer(state: PanelState, action: PanelAction): PanelState
         : state;
     case "moved": {
       // A move changes no field the draft holds, so the card last read moves forward with it.
-      if (base === null || action.card.revision <= base.revision) return state;
+      if (base === null || action.card.id !== base.id || action.card.revision <= base.revision) {
+        return state;
+      }
       return {
         ...state,
         base: {

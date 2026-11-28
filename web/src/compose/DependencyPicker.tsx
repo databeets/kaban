@@ -12,6 +12,8 @@ export function DependencyPicker({
   onRemove,
   inputId,
   chipNote,
+  readOnly = false,
+  describedBy,
 }: {
   cards: readonly Card[];
   picked: readonly string[];
@@ -20,6 +22,10 @@ export function DependencyPicker({
   inputId: string;
   /** A short text shown after each picked id, such as the name of its lane. */
   chipNote?: (id: string) => string | undefined;
+  /** Nothing can be picked or removed (a save waits). */
+  readOnly?: boolean;
+  /** Ids of the elements that describe the field. */
+  describedBy?: string | undefined;
 }) {
   const listId = useId();
   const [query, setQuery] = useState("");
@@ -40,6 +46,7 @@ export function DependencyPicker({
   const optionId = (id: string) => `${listId}-${id}`;
 
   const choose = (id: string) => {
+    if (readOnly) return;
     onPick(id);
     setQuery("");
     setActive(0);
@@ -82,6 +89,7 @@ export function DependencyPicker({
               <button
                 type="button"
                 aria-label={`Remove ${id}`}
+                disabled={readOnly}
                 onClick={() => {
                   onRemove(id);
                 }}
@@ -100,6 +108,8 @@ export function DependencyPicker({
         aria-expanded={open}
         aria-controls={listId}
         aria-autocomplete="list"
+        readOnly={readOnly}
+        aria-describedby={describedBy}
         aria-activedescendant={activeOption === undefined ? undefined : optionId(activeOption.id)}
         placeholder="id or title"
         value={query}
@@ -116,7 +126,7 @@ export function DependencyPicker({
         }}
         onKeyDown={onKeyDown}
       />
-      {open ? (
+      {open && !readOnly ? (
         <ul className="options" id={listId} role="listbox" aria-label="Matching cards">
           {options.map((card, index) => (
             <li
