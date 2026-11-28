@@ -78,3 +78,18 @@ When the create is sent, the composer SHALL stay open with its fields cleared an
 - **GIVEN** the composer is open on `/boards/docs` and lane `Drafted` shows count 0
 - **WHEN** the user adds a card titled `Storage design review` and the API answers 201
 - **THEN** the API received a create with body `{"title": "Storage design review", "actor": "owner"}`, and lane `Drafted` shows that card exactly once and count 1
+
+## ADDED Requirements
+
+### Requirement: Composer in a start lane shown as a rail
+When the composer opens, and when a replacement of the board's workflow changes the start lane or how it is drawn while the composer is open, a start lane shown as a rail SHALL be open and SHALL show the composer with what was typed in it. Keyboard focus that was in the composer SHALL stay in the same field.
+
+#### Scenario: Start lane becomes a rail while typing
+- **GIVEN** the composer is open on `/boards/docs` with the title `Half typed`, and keyboard focus is in its `Title` field
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which the lane `drafted` has the display `rail`
+- **THEN** within two seconds of the API's response, the `Drafted` rail is open and shows the composer, whose `Title` contains `Half typed` and has keyboard focus
+
+#### Scenario: New start lane shown as a rail
+- **GIVEN** the composer is open on `/boards/docs` with the title `Half typed`, and keyboard focus is in its `Title` field
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which `start` is `"open-for-comment"` and the lane `open-for-comment` has the display `rail`
+- **THEN** within two seconds of the API's response, the `Open for comment` rail is open and shows the composer, whose `Title` contains `Half typed` and has keyboard focus

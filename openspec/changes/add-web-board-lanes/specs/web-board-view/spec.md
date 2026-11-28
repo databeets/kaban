@@ -126,3 +126,22 @@ When a board's lanes are wider than the window, the board area SHALL scroll side
 - **THEN** the page does not scroll sideways, the lane navigator is shown with twelve entries, and lane `Lane 12` is outside the visible area of the board
 - **AND** the closed rails `Lane 6` and `Lane 12` are each no wider than 64 pixels
 - **AND** after the user scrolls the board sideways to its end, the rail `Lane 12` is within the visible area
+
+### Requirement: Names isolated for text direction
+Wherever the app shows a name that comes from the server (a lane's or a board's name, or a card's title) inside a sentence or beside other text, such as in confirmations, notices, status announcements, lane navigator entries and the visible text of a rail's controls, it SHALL isolate the name for text direction, so that direction-control characters in it cannot reorder the text around it. Accessible names SHALL stay plain text.
+
+#### Scenario: Lane name isolated in the confirmation
+- **GIVEN** board `rtl` was created with the `document-review` example in which the lane `awaiting-decision` has as its name the code point U+202E (RIGHT-TO-LEFT OVERRIDE) followed by `Gate`, and card `<a>` on it was moved through the API to `open-for-comment` by `owner`, to `revising` by `owner` and to `awaiting-decision` by `dispatcher`
+- **WHEN** the user opens `/boards/rtl` and chooses `Decided` in `<a>`'s move control
+- **THEN** inside the confirmation's sentence, the element whose text is exactly that name is a `bdi` element or has a computed `unicode-bidi` of `isolate` or `isolate-override`
+- **AND** the text content of that sentence has that name before `Decided`
+
+#### Scenario: Lane name isolated on a rail
+- **GIVEN** board `rtl` was created with the `document-review` example in which the lane `decided` has as its name the code point U+202E (RIGHT-TO-LEFT OVERRIDE) followed by `Done`
+- **WHEN** the user opens `/boards/rtl`
+- **THEN** in the visible text of the closed rail's open control, the element whose text is exactly that name is a `bdi` element or has a computed `unicode-bidi` of `isolate` or `isolate-override`
+
+#### Scenario: Accessible names stay plain
+- **GIVEN** board `rtl` was created with the `document-review` example in which the lane `decided` has as its name the code point U+202E (RIGHT-TO-LEFT OVERRIDE) followed by `Done`, and holds no card
+- **WHEN** the user opens `/boards/rtl`
+- **THEN** the accessibility tree has a control whose accessible name is exactly `Open `, then U+202E, then `Done, 0`, with no other code point added, such as U+2066 to U+2069

@@ -36,7 +36,7 @@ When the read of the shown board's workflow gets no usable answer (the connectio
 - **THEN** the page shows text containing `Could not reach the Kaban server` and a control named `Retry`, and no lane
 
 ### Requirement: Refused workflow read
-When the read of the shown board's workflow is refused with any other non-success status, the app SHALL show the API's `error` text, or the status when there is none, a control named `Retry`, and no lanes, and SHALL NOT say that the Kaban server cannot be reached. It SHALL read the workflow again on `Retry` and when the stream next connects after having been lost, and show the board once a read succeeds.
+When the read of the shown board's workflow is refused with any other non-success status except 403 (next requirement), the app SHALL show the API's `error` text, or the status when there is none, a control named `Retry`, and no lanes, and SHALL NOT say that the Kaban server cannot be reached. It SHALL read the workflow again on `Retry` and when the stream next connects after having been lost, and show the board once a read succeeds.
 
 #### Scenario: Workflow read refused with 500
 - **GIVEN** the API answers the page's first `GET /api/v1/boards/docs/workflow` with 500 and `{"error": "store failed"}`, and later ones normally
@@ -48,6 +48,15 @@ When the read of the shown board's workflow is refused with any other non-succes
 - **GIVEN** the API answers every `GET /api/v1/boards/docs/workflow` from the page with 500 and `{"error": "store failed"}`, and the page shows `store failed` for `/boards/docs`
 - **WHEN** the API is allowed to answer normally and the page's stream connection is cut and allowed again
 - **THEN** within 15 seconds of the stream being allowed, the page shows lane `Drafted`
+
+### Requirement: Workflow read refused for its address
+When the read of the shown board's workflow is answered with 403, the app SHALL handle it as `web-app-shell`, "Address refused by the server", handles a refused address on any other read: it SHALL show the address advice and no lanes. Such an answer SHALL NOT count as a refused workflow read (previous requirement).
+
+#### Scenario: Workflow read refused with 403
+- **GIVEN** the page was loaded from port 4173 and the API answers every `GET /api/v1/boards/docs/workflow` from the page with 403 and `{"error": "origin not allowed"}`
+- **WHEN** the user opens `/boards/docs`
+- **THEN** the page shows text containing `http://127.0.0.1:4173` and `http://localhost:4173`, and no lane
+- **AND** the page does not show `Could not reach the Kaban server`
 
 ### Requirement: The app's kind of actor
 The app SHALL send `"actor": "owner"` on every write, and SHALL count on each board as the kind the board's workflow gives the name `owner`: `owner` when `actors.owner` lists it, `dispatcher` when `actors.dispatcher` lists it, and `agent` otherwise, matching letter case exactly. The moves it offers SHALL be those the workflow allows that kind.
@@ -138,6 +147,32 @@ A replacement of the shown board's workflow SHALL keep an open card panel open w
 - **GIVEN** the user is on `/boards/build` and has opened the `Backlog` rail
 - **WHEN** a client replaces the workflow of `build` with the `factory` example in which the lane `inbox` has the name `Incoming`
 - **THEN** within two seconds of the API's response, lane `Incoming` is shown and the `Backlog` rail is still open
+
+### Requirement: Focus when the workflow is replaced
+When keyboard focus is on a card, or on a control of a card, in a lane that a replacement of the shown board's workflow turns into a closed rail, the app SHALL move focus to that rail's open control. When the replacement removes that lane, the app SHALL move focus to the heading of the board's first lane, or to its open control when that lane is a closed rail. Focus SHALL never be left on the page's body.
+
+#### Scenario: Lane turned into a closed rail
+- **GIVEN** the user is on `/boards/docs` and card `<a>`, the only card in `drafted`, has keyboard focus
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which the lane `drafted` has the display `rail`
+- **THEN** within two seconds of the API's response, the `Drafted` rail is closed and the control named `Open Drafted, 1` has keyboard focus
+
+#### Scenario: Lane removed
+- **GIVEN** the user is on `/boards/docs` and card `<a>`, moved to `open-for-comment` and then to `revising` by `owner` through the API, has keyboard focus
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which the lane `revising` has the name `Rewriting`, and the API answers the page's later reads of `GET /api/v1/boards/docs/workflow` with the `document-review` example without the lane `revising` and without the transitions that name it
+- **THEN** within two seconds of the API's response to the replacement, the heading named `Drafted` in lane `Drafted` has keyboard focus, and `<a>` is not shown
+
+### Requirement: Focus that a replacement leaves alone
+A replacement of the shown board's workflow SHALL leave keyboard focus where it is when it is in a lane that is still shown as before (not removed and not turned into a closed rail), in the card panel, or in the composer.
+
+#### Scenario: Focus on a card in a lane that stays
+- **GIVEN** the user is on `/boards/docs` and card `<a>` in `drafted` has keyboard focus
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which the lane `revising` has the name `Rewriting`
+- **THEN** within two seconds of the API's response, lane `Rewriting` is shown and `<a>` still has keyboard focus
+
+#### Scenario: Focus in the card panel
+- **GIVEN** the card panel for card `<a>` on `docs`, in `drafted`, is open with keyboard focus in `Goal`
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which the lane `drafted` has the display `rail`
+- **THEN** within two seconds of the API's response, the dialog for `<a>` is still shown and `Goal` has keyboard focus
 
 ### Requirement: Cards in a lane the workflow does not have
 A card in a list answer whose `lane` is not a lane of the board's workflow as the page holds it SHALL be left out of the board and of every count, and the app SHALL then read the board's workflow again.

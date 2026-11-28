@@ -87,7 +87,7 @@ Rejected:
   - one board's, on a `workflow.replaced` event for it; after a move on it refused with 403 or 409; when a card list or event names a lane its held workflow lacks; on `Retry`; and for a board that `More` finds new.
 - **Kept in memory only,** for the page's life (proposal, assumption 28).
 
-`Board` receives `workflow` and `workflowFailure` props. It renders the loading text (`Loading the board…`) until it has both a workflow and its first card list. With no workflow and a failure, it renders the failure: `Could not reach the Kaban server…` or the refusal's `error`, the address advice for 403 and 421 as today, and a `Retry` button that asks the store to read again. The existing refused-cards path stays as it is.
+`Board` receives `workflow` and `workflowFailure` props. It renders the loading text (`Loading the board…`) until it has both a workflow and its first card list. With no workflow and a failure, it renders the failure: `Could not reach the Kaban server…` or the refusal's `error`, the address advice for 421 as today, and a `Retry` button that asks the store to read again. A 403 is not rendered as a refusal: it shows the address advice, as a 403 on any other read does (proposal, assumption 35). The existing refused-cards path stays as it is.
 
 The reducer gains `workflowLoaded {workflow}`. It stores the workflow in `BoardState`, so that derivations, the unblock comparison and the confirmation's validity all use the same workflow as the render. `Board` dispatches it whenever the prop changes.
 
@@ -122,7 +122,7 @@ Rejected:
 
 - **The shell.** `LaneView` is a column or a rail (decision 5).
 - **The body is chosen by kind:**
-  - `AgentBody` for `agent`: workable cards and the Blocked section with its fold state, which is today's `ImplementLane` made generic. The section is always rendered in a lane with the slug `implement`, and in any other agent lane only while `blocked[slug]` is non-empty; the header's blocked pill and the navigator's `, <n> blocked` follow the section (proposal, assumption 10);
+  - `AgentBody` for `agent`: workable cards and the Blocked section with its fold state, which is today's `ImplementLane` made generic. The section is always rendered in a lane with the slug `implement`, and in any other agent lane only while `blocked[slug]` is non-empty or a card with open dependencies that may move there is dragged over the lane, so that the `Lands in Blocked` hint has a section to point to (proposal, assumption 37); the header's blocked pill and the navigator's `, <n> blocked` follow the section (proposal, assumption 10);
   - `DoneBody` for `done`: recent cards and the `Show <n> older than a week` toggle, which is today's open-Archive body;
   - `PlainBody` for every other kind.
 - **The header** shows the workflow's name, the count (decision 6) and the wording's tag. Comfortable shows the sub line. The tone class comes from the wording, so the default board keeps its colours.
@@ -155,7 +155,10 @@ Rejected:
 - On `workflowLoaded`, slugs that are no longer rails are dropped from the set. A lane that becomes a rail is therefore closed, and rails that stay rails keep their state (proposal, assumption 21).
 - `goToLane` and `jumpTo` add the rail's slug before scrolling. `jumpTo` also sets the done lane's "show older" flag when the card is among its older cards.
 - "Show older" becomes `showOlder: ReadonlySet<slug>`, per done lane, empty on load.
-- `New card` adds the start lane to `openRails` when it is a rail (proposal, assumption 32).
+- `New card` adds the start lane to `openRails` when it is a rail (proposal, assumption 32). While the composer is open, a `workflowLoaded` that makes the start lane a rail, or moves the start to a rail, adds it too, so the composer stays shown (proposal, assumption 33).
+- **Focus** (proposal, assumption 34):
+  - activating the open control moves focus to the close control, and the close control back to the open control;
+  - after a move from the move menu or Shift with an arrow key whose target is a closed rail, the rail stays closed and focus goes to its open control, not to the moved card, which is not shown.
 
 CSS: the `.lane.archive` and `.lane.collapsed` rules are renamed to `.lane.rail-lane` and `.lane.rail-lane.collapsed`. The done tone moves to a `.tone-done` class, so a done column and a done rail look alike. No new colours, so `npm run check:contrast` is unaffected.
 
@@ -189,14 +192,16 @@ Rejected: keeping `ArchiveRail` and adding a second `BacklogRail`. That would be
   - **Rails:** see decision 5.
   - **The card panel** is rendered through its own portal root (panel design, decision 6) and reads its card's lane name and allowed moves from the board's view. It stays open and shows the new name and moves; its draft is untouched.
   - **An open move menu** re-renders with the new list. If the list is now empty, the menu closes and focus goes to the card.
-  - **An open gate confirmation** is closed by the reducer on any `workflowLoaded` that changes the workflow (compared by value). It sets `voided`, which already produces the "not sent" notice and the focus rule (proposal, assumption 20).
-  - **The composer.** Its draft state (fields, `More fields` open, the pending create) moves out of `Composer` into a small reducer owned by `Board` (`compose/draft.ts`). `Composer` becomes a view of it. Moving the composer to a new start lane remounts the view but keeps the draft. This also keeps the draft when the start lane's rail is opened.
+  - **An open gate confirmation** is closed by the reducer on a `workflowLoaded` that changes what the page draws or allows: the lanes (slug, name, kind, display and order), the start lane, or the targets allowed to the app's kind (compared by value; `skill` and `runner` are ignored). It sets `voided`, which already produces the "not sent" notice and the focus rule (proposal, assumptions 20 and 36). Any other replacement leaves it open.
+  - **The composer.** Its draft state (fields, `More fields` open, the pending create) moves out of `Composer` into a small reducer owned by `Board` (`compose/draft.ts`). `Composer` becomes a view of it. Moving the composer to a new start lane remounts the view but keeps the draft. This also keeps the draft when the start lane's rail is opened. The field that had focus before the remount gets it back.
+- **Focus after a redraw** (proposal, assumption 34). When focus was on a card, or a control of a card, in a lane that is gone or now a closed rail, it moves to that rail's open control, or else to the first lane's heading (its open control when that lane is a closed rail). Lane headings take focus programmatically (`tabindex="-1"`). Focus in lanes that stay, in the panel and in the composer is left alone.
 - **No `unblocked` mark from a replacement.** A replacement can change which lanes are agent or done lanes. The blocked sets are recomputed, but the comparison that marks `unblocked` runs only for card changes, so a replacement never announces cards as unblocked.
 
 ### 9. Accessibility
 
 - **Groups.** Each lane, column or rail, is a `role="group"` named by the workflow's lane name, holding a list. Each agent lane's Blocked section is a group named `Blocked` inside its lane. Within each lane, it is the only one.
-- **Rails.** Closed: the `button` named `Open <name>, <count>`. Open: `Close <name>`, whose visible text `Close` is contained in its name (spec `web-archive`).
+- **Rails.** Closed: the `button` named `Open <name>, <count>`. Open: `Close <name>`, whose visible text `Close` is contained in its name (spec `web-archive`). Opening and closing move focus between the two (decision 5).
+- **Text direction** (proposal, assumption 38). A server name (lane, board, card title) shown inside a sentence or beside other text is wrapped in a `bdi` element: in confirmations, notices, status announcements, navigator entries and a rail control's visible text. Accessible names (`aria-label`) stay plain strings, with no isolation characters added.
 - **Move control.** The menu (`role="menu"`, named `Move <id> to`) lists only allowed lanes, each a `menuitem` named by the lane's name. When none is allowed, the button is disabled and the card's description explains why.
 - **Navigator entries** are named `<name> <count>`, with the blocked count for agent lanes. The short name is visual only.
 - **Announcements** name lanes by the workflow's name. A redraw on `workflow.replaced` is not announced. The lanes appearing is the change, and an announcement on every replacement by a script would be noise. A closed confirmation produces its notice as before.

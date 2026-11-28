@@ -76,7 +76,7 @@ The confirm control SHALL be named by what the move means: out of the gate lane 
 - **THEN** the confirm control is named `Accept`, `Reject` and `Move` respectively
 
 ### Requirement: Move with the keyboard
-Each card SHALL be reachable with the Tab key and SHALL have a move control, operable by keyboard alone, that lists by name, in the workflow's order, the lanes the board's workflow allows as targets for the card (see `web-board-workflow`). Choosing a lane SHALL move the card as a drop on that lane does. After the move, keyboard focus SHALL be on the moved card.
+Each card SHALL be reachable with the Tab key and SHALL have a move control, operable by keyboard alone, that lists by name, in the workflow's order, the lanes the board's workflow allows as targets for the card (see `web-board-workflow`). Choosing a lane SHALL move the card as a drop on that lane does. After the move, keyboard focus SHALL be on the moved card, except after a move to a lane shown as a closed rail (see `web-lane-rails`, "Keyboard move onto a closed rail").
 
 #### Scenario: Keyboard-only move
 - **GIVEN** card `<a>` is in `Inbox` on `/boards/alpha`
@@ -186,10 +186,16 @@ When the board's workflow allows no target for a card, its move control SHALL be
 - **AND** when `<a>` has keyboard focus and the user presses Shift with the right arrow key, the API receives no move request
 
 ### Requirement: Confirmation when the workflow changes
-When the shown board's workflow is replaced while a gate confirmation is open, the confirmation SHALL close without sending a request, and a notice SHALL say that the move was not sent, as when the card changes.
+When the shown board's workflow is replaced while a gate confirmation is open, and the replacement changes what the page draws or allows (the lanes, their names, kinds or display, the start lane, or the moves the workflow allows the app), the confirmation SHALL close without sending a request, and a notice SHALL say that the move was not sent, as when the card changes. A replacement that changes none of these SHALL leave the confirmation open.
 
 #### Scenario: Workflow replaced while confirming
 - **GIVEN** the confirmation for moving `<a>` on `docs` from `Awaiting decision` to `Decided` is open
 - **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which the lane `decided` has the name `Closed`
 - **THEN** within two seconds of the API's response the confirmation is closed and a notice containing `<a>` and `not sent` is shown
 - **AND** the page sends no move request for `<a>`
+
+#### Scenario: Replacement that changes only a skill
+- **GIVEN** the confirmation for moving `<a>` on `docs` from `Awaiting decision` to `Decided` is open
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which the lane `revising` has the skill `revise-document-v2`
+- **THEN** two seconds after the API's response the confirmation is still shown with its control `Move`, and no notice containing `not sent` is shown
+- **AND** when the user activates `Move`, the API receives a move of `<a>` with body `{"lane": "decided", "actor": "owner"}`

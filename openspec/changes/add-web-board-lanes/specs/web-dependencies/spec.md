@@ -35,7 +35,7 @@ A card SHALL count as blocked while at least one id in its `depends_on` names a 
 - **THEN** `<c>` is not shown as blocked
 
 ### Requirement: Blocked section in agent lanes
-Every lane of kind `agent` SHALL show its workable cards first and its blocked cards, never among the workable ones, in a section named `Blocked` docked at its bottom, with the section's count. An agent lane with the slug `implement` SHALL always show that section, even when empty; any other agent lane SHALL show it only while it holds a blocked card.
+Every lane of kind `agent` SHALL show its blocked cards, never among its workable ones, in a section named `Blocked` docked at its bottom, with its count. The lane with the slug `implement` SHALL always show it, even when empty; any other agent lane, only while it holds a blocked card or while a card with open dependencies that may move there is dragged over it.
 
 Illustration only, not normative: [Implement with its Blocked section](../../../../../design/board-mockup/implement-blocked-light.png).
 
@@ -68,6 +68,12 @@ Illustration only, not normative: [Implement with its Blocked section](../../../
 - **GIVEN** on board `docs`, card `<a>` is in `drafted`, and card `<c>` with `depends_on` `["<a>"]` was moved to `open-for-comment` by `owner` and to `revising` by `dispatcher`
 - **WHEN** the user opens `/boards/docs`
 - **THEN** lane `Revising` contains a group named `Blocked` that lists `<c>`, and no other lane of `docs` contains a group named `Blocked`
+
+#### Scenario: Blocked section shown while a blocked card is dragged over
+- **GIVEN** on `/boards/alpha`, card `<a>` is in `approve`, card `<c>` in `inbox` depends on `<a>`, and no card in `propose` has an open dependency
+- **WHEN** the user drags `<c>` over lane `Propose` without releasing it
+- **THEN** lane `Propose` contains a group named `Blocked`, and the page shows text containing `Lands in Blocked`
+- **AND** when the user drags `<c>` away from `Propose` and releases it outside any lane, lane `Propose` contains no group named `Blocked`
 
 ### Requirement: Agent lane header count
 The header of every lane of kind `agent` that shows a Blocked section SHALL show the total number of its cards, workable and blocked, followed by the number of blocked cards; an agent lane without a Blocked section SHALL show its plain count. Wherever else that lane's count appears, it SHALL be the same total.
