@@ -1,0 +1,110 @@
+# card-events Specification
+
+## Purpose
+
+Announces every lane change of a card as one `card.moved` event on a live stream, so a dispatcher, an app or a script can react to moves without asking the board repeatedly.
+
+## Requirements
+
+### Requirement: Event shape
+A `card.moved` event SHALL be a JSON object with exactly these keys: `id` (string), `at` (timestamp in the `cards` spec's form), `source` (`"board"`), `kind` (`"card.moved"`), `board` (the board key), `card` (the card id), `lane` (the lane entered), `from` (the previous lane, or `null` on create), `revision` (the card's revision after the change), `key` (`<card>:<lane>:<revision>`) and `actor` (the actor named in the request).
+
+#### Scenario: Event for a move
+- **GIVEN** a subscriber is connected to the stream and card `<id>` on board `alpha` is in `inbox` at revision 1
+- **WHEN** a client moves `<id>` to `propose` with actor `agent:triage`
+- **THEN** the subscriber receives an event with exactly the eleven keys, `at` in the timestamp form, `kind` `"card.moved"`, `source` `"board"`, `board` `"alpha"`, `card` `"<id>"`, `lane` `"propose"`, `from` `"inbox"`, `revision` 2, `key` `"<id>:propose:2"` and `actor` `"agent:triage"`
+
+### Requirement: Create emits an event
+Creating a card SHALL count as the card entering `inbox` and SHALL emit one `card.moved` event with `lane` `"inbox"`, `from` `null` and `revision` 1. Creating a board SHALL emit no event.
+
+#### Scenario: Event for a create
+- **GIVEN** a subscriber is connected to the stream and board `alpha` exists
+- **WHEN** a client creates a card on `alpha` with actor `owner` and gets the id `<id>`
+- **THEN** the subscriber receives an event with `board` `"alpha"`, `card` `"<id>"`, `lane` `"inbox"`, `from` `null`, `revision` 1, `key` `"<id>:inbox:1"` and `actor` `"owner"`
+
+#### Scenario: Board create emits nothing
+- **GIVEN** a subscriber is connected to the stream
+- **WHEN** a client creates board `gamma` and then a card on board `alpha`
+- **THEN** the first event the subscriber receives is the card's event, for board `alpha`
+
+### Requirement: One event per lane change
+Each create and each move that changes a card's lane SHALL emit exactly one `card.moved` event. A request that is refused, or a move to the card's current lane, SHALL emit none.
+
+#### Scenario: One move, one event
+- **GIVEN** a subscriber is connected and has received the create event for a card
+- **WHEN** a client moves the card to `implement`
+- **THEN** the subscriber receives exactly one further event for that card, and its `lane` is `"implement"`
+
+#### Scenario: Refused move emits nothing
+- **GIVEN** a subscriber is connected and has received the create event for a card
+- **WHEN** a client moves the card to `done` and gets 400
+- **THEN** the subscriber receives no further event for that card within 2 seconds
+
+### Requirement: Live stream
+`GET /api/v1/events/stream` SHALL answer 200 with a server-sent events stream (`Content-Type: text/event-stream`) carrying the events of every board. Each event SHALL be sent as one message with event type `card.moved`, SSE id equal to the event's `id`, and the event JSON object as its data. The stream SHALL send an opening comment line (see "Stream opens at once") and MAY send further SSE comment lines, which carry no event.
+
+#### Scenario: Stream message format
+- **GIVEN** a client is connected to `GET /api/v1/events/stream`
+- **WHEN** a card is created
+- **THEN** the client receives a message whose event type is `card.moved`, whose data parses as the event JSON object, and whose SSE id equals that object's `id`
+
+### Requirement: Stream opens at once
+Immediately after the response headers of `GET /api/v1/events/stream`, before any event, the server SHALL write at least one SSE comment line (a line starting with `:`). This lets clients that see a stream as open only once body bytes arrive see it open at once. The text of the comment is not part of the contract.
+
+#### Scenario: Comment line before any event
+- **GIVEN** the server is running and no request other than this one is made
+- **WHEN** a subscriber connects to `GET /api/v1/events/stream`
+- **THEN** within one second of receiving the response headers it has received at least one line starting with `:` and no event
+
+### Requirement: Board filter
+`GET /api/v1/events/stream?board=<key>` SHALL carry only the events of that board. A key that names no board SHALL answer 404.
+
+#### Scenario: Filtered stream
+- **GIVEN** boards `alpha` and `beta` exist and a client is connected to `GET /api/v1/events/stream?board=alpha`
+- **WHEN** a card is created on `beta` and then a card is created on `alpha`
+- **THEN** the client receives the `alpha` event and no `beta` event
+
+#### Scenario: Filter on an unknown board
+- **WHEN** a client sends `GET /api/v1/events/stream?board=nosuch` and no board `nosuch` exists
+- **THEN** the response status is 404
+
+### Requirement: Delivery within one second
+An event SHALL reach every subscriber connected at the time of the change within one second of the server's response to the request that caused it. A subscriber counts as connected once it has received the response headers of `GET /api/v1/events/stream`.
+
+#### Scenario: Prompt delivery
+- **GIVEN** a subscriber is connected to the stream
+- **WHEN** a client moves a card and receives the 200 response
+- **THEN** the subscriber has received the event no later than one second after that response
+
+#### Scenario: Every subscriber receives the event
+- **GIVEN** two subscribers are connected to the stream
+- **WHEN** a client moves a card to `verify`
+- **THEN** each subscriber receives that event exactly once
+
+### Requirement: Slow subscriber cap
+When 1000 events are waiting in the server for one subscriber, not yet written to its connection, the server SHALL close that subscriber's connection within one second, without waiting for the subscriber to read. Other subscribers and the API SHALL be unaffected. Events already written to the connection, including those in network buffers, do not count towards the 1000.
+
+#### Scenario: Subscriber that stops reading is dropped
+- **GIVEN** subscriber A connects to `GET /api/v1/events/stream` and then stops reading, and subscriber B connects and keeps reading
+- **WHEN** a client creates cards on `alpha` one after another, up to 20,000 cards
+- **THEN** every create answers 201 and B receives an event for every card created
+- **AND** when A resumes reading, it receives fewer events than the number of cards created and then the end of the stream
+
+#### Scenario: Stalled connection is closed by the server
+- **GIVEN** subscriber A connects to `GET /api/v1/events/stream` and then stops reading, without closing its end
+- **WHEN** a client creates cards on `alpha` one after another, up to 20,000 cards, and then waits 5 seconds
+- **THEN** the operating system's socket table shows the server's end of A's connection no longer in the `ESTABLISHED` state, while A has still not read
+
+### Requirement: Event ids and order
+Every event SHALL have a distinct `id`. Ids SHALL sort as strings in the order the events were emitted, across all boards, and a subscriber SHALL receive events in that order.
+
+#### Scenario: Two moves in order
+- **GIVEN** a subscriber is connected and a card is in `inbox`
+- **WHEN** a client moves the card to `propose` and then, after that response, to `approve`
+- **THEN** the subscriber receives the `propose` event before the `approve` event
+- **AND** the two events have different ids and the `approve` event's id sorts after the `propose` event's id
+
+#### Scenario: Ids across boards
+- **GIVEN** a subscriber is connected to the unfiltered stream and boards `alpha` and `beta` exist
+- **WHEN** a client creates a card on `alpha`, then one on `beta`, then one on `alpha`
+- **THEN** the three events have distinct ids, each sorting after the one before
