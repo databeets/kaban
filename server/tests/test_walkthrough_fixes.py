@@ -67,11 +67,25 @@ def test_unknown_null_key_on_move(client: TestClient, tmp_path: Path) -> None:
 # 9.2 hidden entries
 
 
+def plain_card(**changes: Any) -> Card:
+    stamp = "2026-11-27T18:02:11Z"
+    fields: dict[str, Any] = {
+        "id": "task-0001",
+        "board": "alpha",
+        "title": "T",
+        "lane": "inbox",
+        "revision": 1,
+        "created": stamp,
+        "updated": stamp,
+        "lane_revision": 1,
+    }
+    return Card(**{**fields, **changes})
+
+
 def populated(tmp_path: Path) -> Path:
     store = MarkdownStore(tmp_path)
     store.save_board(Board("alpha", "Alpha", "2026-11-27T18:02:11Z"))
-    stamp = "2026-11-27T18:02:11Z"
-    store.save_card(Card("task-0001", "alpha", "One", "inbox", 1, stamp, stamp))
+    store.save_card(plain_card(title="One"))
     return tmp_path
 
 
@@ -260,15 +274,14 @@ def test_service_refuses_bad_board_keys(tmp_path: Path, key: str) -> None:
 
 
 def test_domain_objects_refuse_bad_values_on_construction() -> None:
-    stamp = "2026-11-27T18:02:11Z"
     with pytest.raises(InvalidValue):
         Board("alpha", "ok", "2026-13-40T00:00:00Z")
     with pytest.raises(InvalidValue):
-        Card("task-1", "alpha", "T", "inbox", 1, stamp, stamp)
+        plain_card(id="task-1")
     with pytest.raises(InvalidValue):
-        Card("task-0001", "alpha", "T", "inbox", 0, stamp, stamp)
+        plain_card(revision=0)
     with pytest.raises(InvalidValue):
-        Card("task-0001", "alpha", "T", "inbox", True, stamp, stamp)
+        plain_card(revision=True)
 
 
 def test_every_field_at_its_limits_survives_a_reload(tmp_path: Path) -> None:
@@ -408,9 +421,8 @@ def test_without_the_lock_the_same_scenario_breaks(tmp_path: Path) -> None:
 
 
 def test_a_huge_integer_budget_is_a_domain_refusal(tmp_path: Path) -> None:
-    stamp = "2026-11-27T18:02:11Z"
     with pytest.raises(InvalidValue):
-        Card("task-0001", "alpha", "T", "inbox", 1, stamp, stamp, ai_budget_usd=10**400)
+        plain_card(ai_budget_usd=10**400)
     service = make_service(tmp_path)
     asyncio.run(service.create_board("alpha", "Alpha"))
     before = snapshot(tmp_path)

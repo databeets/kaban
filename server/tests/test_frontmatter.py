@@ -22,6 +22,7 @@ def make_card(**changes: Any) -> Card:
         "title": "A title",
         "lane": "inbox",
         "revision": 1,
+        "lane_revision": 1,
         "created": STAMP,
         "updated": STAMP,
     }
@@ -84,7 +85,16 @@ def test_depends_on_is_a_block_list() -> None:
 
 def test_optional_fields_absent_when_unset() -> None:
     keys = set(frontmatter_of(card_to_text(make_card())))
-    assert keys == {"id", "board", "title", "lane", "revision", "created", "updated"}
+    assert keys == {
+        "id",
+        "board",
+        "title",
+        "lane",
+        "revision",
+        "lane_revision",
+        "created",
+        "updated",
+    }
 
 
 def test_values_are_flat_and_no_reserved_keys() -> None:

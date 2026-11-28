@@ -16,7 +16,7 @@ from kaban.board_service import (
 )
 from kaban.events import Event, EventHub, EventIdGenerator, Subscription
 from kaban.markdown_store import MarkdownStore
-from kaban.models import Board, Card, NewCard, card_number
+from kaban.models import Board, Card, CardFileChanged, NewCard, card_number
 
 
 class MemoryStore:
@@ -26,6 +26,8 @@ class MemoryStore:
         self.boards: dict[str, Board] = {}
         self.cards: dict[tuple[str, str], Card] = {}
         self.saves = 0
+        # Ids of cards whose file a person is pretended to have changed.
+        self.hand_edited: set[str] = set()
 
     def list_boards(self) -> list[Board]:
         return list(self.boards.values())
@@ -49,7 +51,12 @@ class MemoryStore:
         highest = max((card_number(c.id) for c in self.cards.values()), default=0)
         return f"task-{highest + 1:04d}"
 
+    def check_card_file(self, board: str, card_id: str) -> None:
+        if card_id in self.hand_edited:
+            raise CardFileChanged("changed on the disk")
+
     def save_card(self, card: Card) -> None:
+        self.check_card_file(card.board, card.id)
         self.saves += 1
         self.cards[(card.board, card.id)] = card
 
@@ -91,7 +98,7 @@ def events(subscription: Subscription) -> list[Event]:
     found: list[Event] = []
     while not subscription.queue.empty():
         item = subscription.queue.get_nowait()
-        assert item is not None
+        assert isinstance(item, Event)  # the moves; see test_edits.py for edits
         found.append(item)
     return found
 
@@ -182,7 +189,11 @@ def test_move_card() -> None:
         s.clock.advance(60)
         moved = await s.service.move_card("alpha", card.id, "propose", "agent")
         assert moved == replace(
-            card, lane="propose", revision=2, updated="2026-11-27T18:01:00Z"
+            card,
+            lane="propose",
+            revision=2,
+            lane_revision=2,
+            updated="2026-11-27T18:01:00Z",
         )
         assert s.store.cards[("alpha", card.id)] == moved
         [event] = events(listener)

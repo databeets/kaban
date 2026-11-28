@@ -1,6 +1,6 @@
 import asyncio
 
-from kaban.events import Event, EventHub, EventIdGenerator
+from kaban.events import AnyEvent, Event, EventHub, EventIdGenerator
 
 
 def make_event(board: str = "alpha", number: int = 1) -> Event:
@@ -105,8 +105,8 @@ def test_unsubscribed_queue_gets_nothing() -> None:
     asyncio.run(scenario())
 
 
-def _drain(queue: asyncio.Queue[Event]) -> list[Event]:
-    items: list[Event] = []
+def _drain(queue: asyncio.Queue[AnyEvent]) -> list[AnyEvent]:
+    items: list[AnyEvent] = []
     while not queue.empty():
         items.append(queue.get_nowait())
     return items
@@ -116,7 +116,7 @@ def test_slow_subscriber_is_dropped_at_the_cap_and_others_are_not() -> None:
     async def scenario() -> None:
         hub = EventHub(max_queued=3)
         slow, fast = hub.subscribe(), hub.subscribe()
-        received: list[Event] = []
+        received: list[AnyEvent] = []
         for number in range(1, 5):
             hub.publish(make_event(number=number))
             received += _drain(fast.queue)

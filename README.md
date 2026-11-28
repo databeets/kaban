@@ -11,7 +11,7 @@ Stack: Python managed with `uv` (for now).
 - The backend, and a web board in `web/` (the app is described under "Web app" below).
 - Cards stored as Markdown files with YAML frontmatter.
 - An HTTP API over those cards.
-- A stream of `card.moved` events, available live and by polling.
+- A stream of `card.moved` events (create and move) and `card.updated` events (edits), available live and by polling.
 - Seven lanes: Inbox, Propose, Approve, Implement, Verify, Needs input, Archive.
 
 ## Planned layout
@@ -58,9 +58,38 @@ Create the `factory` board:
 curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"factory","name":"Factory","actor":"owner"}'
 ```
 
-Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST with an `Origin` header needs a loopback origin (403); a POST must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400).
+Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST or PATCH with an `Origin` header needs a loopback origin (403); a POST or PATCH must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400).
 
 The generated API description is at `http://127.0.0.1:4100/api/openapi.json` and a page to try it at `http://127.0.0.1:4100/api/docs`.
+
+### Reading and editing a card
+
+Create a card on the `factory` board, then read it. The answer has every card field and the `body`:
+
+```
+curl -X POST localhost:4100/api/v1/boards/factory/cards -H 'Content-Type: application/json' -d '{"title":"Fix the login page","body":"First draft","actor":"owner"}'
+curl localhost:4100/api/v1/boards/factory/cards/task-0001
+```
+
+An edit is a `PATCH` on the card's address. It names the `revision` it is based on (the one just read), an `actor`, and the fields to change. Each named field is replaced whole (`body` and `depends_on` too), a field set to `null` is cleared, and fields not named keep their values:
+
+```
+curl -X PATCH localhost:4100/api/v1/boards/factory/cards/task-0001 -H 'Content-Type: application/json' -d '{"revision":1,"actor":"owner","body":"Decision: use files.","impact":2}'
+```
+
+The answer is the edited card with `revision` 2. Moving a card to another lane can name a `revision` the same way; without one, a move applies whatever the card's revision is.
+
+Repeating the same command now is refused, because the card has moved on to revision 2. The answer is `409` with the error and the card as it is now, so the client can show it, merge its change and send it again with the new revision:
+
+```
+{"error":"the card is at revision 2, not the revision sent","card":{"id":"task-0001","revision":2,"body":"Decision: use files.", ...}}
+```
+
+An edit that changes nothing answers 200 and writes nothing. An edit that changes something emits one `card.updated` event with the names of the changed fields (not their values). `lane_revision` on a card is the revision at which it entered its current lane; edits do not change it.
+
+If someone edits a card's file by hand while the server runs (or deletes it, or it stops being a readable regular file), a move or edit of that card answers `409` with an error and leaves the file alone. The server does not pick the change up while it runs. A restart loads it, but only if the file is still a valid card file: if the edit made it invalid, for example by adding a frontmatter key the server does not know (such as `colour: red`), the server refuses to start and names the file. Fix or remove that file, then start again. Reading a tolerant file is a later change.
+
+A card file made by hand for the id the server would use next is never overwritten: a create skips every id whose file exists in any board's `cards` folder, leaves that file unchanged, and does not use the skipped id later.
 
 ### Serving the web app
 

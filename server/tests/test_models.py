@@ -30,6 +30,7 @@ CARD_KEYS = {
     "ai_budget_usd",
     "external_ref",
     "revision",
+    "lane_revision",
     "created",
     "updated",
 }
@@ -42,6 +43,7 @@ def make_card() -> Card:
         title="A",
         lane="inbox",
         revision=1,
+        lane_revision=1,
         created="2026-11-27T18:02:11Z",
         updated="2026-11-27T18:02:11Z",
         body="text",
@@ -71,7 +73,7 @@ def test_card_json_with_body_and_unset_fields_null() -> None:
     assert data["body"] == "text"
     assert data["depends_on"] == []
     unset = CARD_KEYS - {"id", "board", "title", "lane", "depends_on"}
-    unset -= {"revision", "created", "updated"}
+    unset -= {"revision", "lane_revision", "created", "updated"}
     assert all(data[key] is None for key in unset)
 
 

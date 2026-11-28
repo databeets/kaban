@@ -23,6 +23,7 @@ def card(card_id: str, board_key: str = "alpha", lane: str = "inbox") -> Card:
         title=card_id,
         lane=lane,
         revision=1,
+        lane_revision=1,
         created=STAMP,
         updated=STAMP,
     )

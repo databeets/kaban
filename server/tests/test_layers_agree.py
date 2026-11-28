@@ -37,9 +37,21 @@ def request_ok(model: type[BaseModel], data: dict[str, Any]) -> bool:
     return True
 
 
+PLAIN: dict[str, Any] = {
+    "id": "task-0001",
+    "board": "alpha",
+    "title": "A",
+    "lane": "inbox",
+    "revision": 1,
+    "created": STAMP,
+    "updated": STAMP,
+    "lane_revision": 1,
+}
+
+
 def card_ok(**fields: Any) -> bool:
     try:
-        Card("task-0001", "alpha", "A", "inbox", 1, STAMP, STAMP, **fields)
+        Card(**{**PLAIN, **fields})
     except InvalidValue:
         return False
     return True
@@ -47,7 +59,7 @@ def card_ok(**fields: Any) -> bool:
 
 def title_ok(text: str) -> bool:
     try:
-        Card("task-0001", "alpha", text, "inbox", 1, STAMP, STAMP)
+        Card(**{**PLAIN, "title": text})
     except InvalidValue:
         return False
     return True

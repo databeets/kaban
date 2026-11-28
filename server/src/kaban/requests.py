@@ -1,12 +1,12 @@
 """Strict Pydantic models for request bodies. Strict mode refuses coercion."""
 
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, ClassVar, Self, cast
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from pydantic import StringConstraints as Str
 
 from kaban.lanes import Lane
-from kaban.models import BOARD_KEY_PATTERN, NewCard
+from kaban.models import BOARD_KEY_PATTERN, EDITABLE_FIELDS, CardChanges, NewCard
 from kaban.text import check_body, check_line, check_single_line
 
 Line = Annotated[str, AfterValidator(check_line)]
@@ -17,6 +17,8 @@ BoardKey = Annotated[str, Str(pattern=BOARD_KEY_PATTERN.pattern)]
 CardType = Annotated[Line, Str(pattern=r"^(change|note|duty:[^\s]+)$")]
 Score = Annotated[int, Field(ge=1, le=3)]
 Budget = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+# A positive JSON integer. Strict mode refuses `true`, `1.0` and `"1"` for an int.
+Revision = Annotated[int, Field(ge=1)]
 
 
 class StrictModel(BaseModel):
@@ -24,10 +26,14 @@ class StrictModel(BaseModel):
 
     model_config = ConfigDict(strict=True, extra="forbid")
 
+    # A model for which null means something else (an edit clears the field, a
+    # move refuses it) turns this off and handles null itself.
+    null_means_unset: ClassVar[bool] = True
+
     @model_validator(mode="before")
     @classmethod
     def _null_means_unset(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
+        if not cls.null_means_unset or not isinstance(data, dict):
             return data
         return {
             key: value
@@ -91,5 +97,63 @@ class CardCreate(StrictModel):
 
 
 class CardMove(StrictModel):
+    null_means_unset: ClassVar[bool] = False
+
     lane: Lane
     actor: Actor
+    revision: Revision | None = None
+
+    @model_validator(mode="after")
+    def _revision_is_not_null(self) -> Self:
+        # A guard that is silently skipped is worse than one that is refused.
+        if "revision" in self.model_fields_set and self.revision is None:
+            raise ValueError("revision must be a positive integer")
+        return self
+
+
+class CardEdit(StrictModel):
+    """Each named field is replaced whole; `null` clears it (title cannot be)."""
+
+    null_means_unset: ClassVar[bool] = False
+
+    revision: Revision
+    actor: Actor
+    title: SingleLine | None = None
+    body: Body | None = None
+    type: CardType | None = None
+    goal: Line | None = None
+    impact: Score | None = None
+    urgency: Score | None = None
+    source: Line | None = None
+    repo: Line | None = None
+    change: Line | None = None
+    depends_on: list[Line] | None = None
+    ai_budget_usd: Budget | None = None
+    external_ref: Line | None = None
+
+    @model_validator(mode="after")
+    def _named_fields_make_sense(self) -> Self:
+        named = self.model_fields_set & set(EDITABLE_FIELDS)
+        if not named:
+            raise ValueError("an edit must name at least one field to change")
+        if "title" in named and self.title is None:
+            raise ValueError("title must not be null")
+        if self.depends_on is not None and len(set(self.depends_on)) != len(
+            self.depends_on
+        ):
+            raise ValueError("depends_on must not repeat an id")
+        return self
+
+    def to_changes(self) -> CardChanges:
+        """The named fields only. A field that is present as null is cleared."""
+        changes: dict[str, Any] = {}
+        for name in EDITABLE_FIELDS:
+            if name not in self.model_fields_set:
+                continue
+            value = getattr(self, name)
+            if name == "body" and value is None:
+                value = ""  # a body has no "unset": clearing it empties it
+            elif name == "depends_on":
+                value = tuple(value or ())
+            changes[name] = value
+        return cast(CardChanges, changes)

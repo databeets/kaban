@@ -89,7 +89,7 @@ def test_create_card_has_every_field(client: TestClient, tmp_path: Path) -> None
     assert set(card) == {
         "id", "board", "title", "lane", "type", "goal", "impact", "urgency",
         "source", "repo", "change", "depends_on", "ai_budget_usd", "external_ref",
-        "revision", "created", "updated", "body",
+        "revision", "lane_revision", "created", "updated", "body",
     }  # fmt: skip
     assert card["id"] == "task-0001"
     assert (card["board"], card["lane"], card["revision"]) == ("alpha", "inbox", 1)
@@ -368,13 +368,14 @@ def test_openapi_lists_routes_without_422(client: TestClient) -> None:
     assert set(schema["paths"]) == {
         "/api/v1/boards",
         "/api/v1/boards/{board}/cards",
+        "/api/v1/boards/{board}/cards/{card_id}",
         "/api/v1/boards/{board}/cards/{card_id}/move",
         "/api/v1/events/stream",
     }
     methods = {
         (path, method) for path, item in schema["paths"].items() for method in item
     }
-    assert len(methods) == 6
+    assert len(methods) == 8
     for item in schema["paths"].values():
         for operation in item.values():
             assert {"400", "404", "409"} <= set(operation["responses"])
