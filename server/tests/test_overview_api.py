@@ -575,3 +575,77 @@ def test_old_times_written_while_stopped_are_read_at_start(tmp_path: Path) -> No
     assert ids(body, "waiting-on-me") == [aged]
     assert group(body, "waiting-on-me")["entries"][0]["lane_entered"] == stamp(days=3)
     assert snapshot(data_dir) == before
+
+
+# A badge read builds no entry
+
+
+def test_a_counts_only_read_builds_no_card_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = new_service(tmp_path)
+    run(service.create_board("alpha", "Alpha", actor=OWNER_CLAIM))
+    for _ in range(30):
+        card = run(service.create_card("alpha", NewCard(title="A"), OWNER_CLAIM))
+        run(service.move_card("alpha", card.id, "approve", OWNER_CLAIM))
+    built: list[str] = []
+    entry = service.card_entry
+
+    def counting(card: Any, *, with_body: bool = False) -> dict[str, Any]:
+        built.append(card.id)
+        return entry(card, with_body=with_body)
+
+    monkeypatch.setattr(service, "card_entry", counting)
+    badge = service.overview("waiting-on-me", 0)
+    assert badge["groups"] == [{"group": "waiting-on-me", "count": 30, "entries": []}]
+    assert built == []
+    assert group(service.overview(None, 0), "waiting-on-me")["count"] == 30
+    assert built == []
+    service.overview("waiting-on-me", 5)
+    assert len(built) == 5
+    built.clear()
+    full = service.overview()
+    # Every entry the answer returns is built once per group it is in.
+    assert len(built) == sum(len(g["entries"]) for g in full["groups"]) == 30
+
+
+# An open question waits for the owner
+
+
+def test_an_agents_question_in_the_inbox_waits_until_answered(
+    tmp_path: Path,
+) -> None:
+    client, hub, data_dir = build_client(tmp_path)
+    with client:
+        runs = Runs(client, hub, data_dir)
+        runs.board()
+        card = runs.card()
+        done = runs.card()
+        runs.moved(done, "archive")
+
+        def ask(card_id: str, actor: str) -> None:
+            response = client.post(
+                f"/api/v1/boards/alpha/cards/{card_id}/comments",
+                json={"actor": actor, "kind": "question", "text": "Which?"},
+            )
+            assert response.status_code == 201
+
+        ask(card, "owner")
+        assert membership(client.get("/api/v1/overview").json(), card) == []
+        ask(card, "agent:writer")
+        ask(done, "agent:writer")
+        body = client.get("/api/v1/overview").json()
+        assert membership(body, card) == ["waiting-on-me"]
+        assert membership(body, done) == ["recently-done"]
+        entry = group(body, "waiting-on-me")["entries"][0]
+        assert entry["lane_name"] == "Inbox"
+        assert entry["card"]["open_questions"] == ["c1", "c2"]
+        counts = client.get("/api/v1/overview?group=waiting-on-me&limit=0").json()
+        assert counts["groups"][0]["count"] == 1
+        answered = client.post(
+            f"/api/v1/boards/alpha/cards/{card}/comments",
+            json={**OWNER, "kind": "answer", "answers": "c2", "text": "This."},
+        )
+        assert answered.status_code == 201
+        # Only the owner's own question is open now.
+        assert membership(client.get("/api/v1/overview").json(), card) == []
