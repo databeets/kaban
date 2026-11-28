@@ -211,6 +211,24 @@ curl localhost:4100/api/v1/boards/build/workflow
 
 A board that adopted the `factory` example before outcomes existed keeps the workflow it has, without outcomes, until the owner replaces it again (one `PUT` with an `outcomes` block).
 
+#### Aging limits
+
+A workflow may name, per lane, how long a card may stay there before the overview (see "The overview") counts it as stuck, `stuck_after`, and, for a lane of kind `agent`, how long a run may stay open there, `run_stuck_after`, measured from the run's `claimed`:
+
+```
+"aging": {"approve": {"stuck_after": "2d"}, "implement": {"stuck_after": "3d", "run_stuck_after": "4h"}}
+```
+
+A duration is a whole number from 1, without leading zeros, followed by `m` (minutes), `h` (hours) or `d` (days), at most 365 days (`525600m`, `8760h`, `365d`), and is returned exactly as given. The lane must be a lane of the workflow; `stuck_after` is not allowed on a lane of kind `done`, and `run_stuck_after` only on a lane of kind `agent`. Anything else is refused with 400 naming the place, such as `workflow.aging.approve.stuck_after`. `GET .../workflow` always has `aging`, `{}` when there are none, and every listed lane with both keys, `null` where unset; a lane with neither is left out. In a request, `aging`, a lane's entry and each limit may be left out or `null`. Limits are changed by replacing the workflow, and nothing but the overview uses them: no card is moved, no run is ended and no event is emitted because of them.
+
+In `workflow.yaml` the limits are kept under `aging`, and a duration must be quoted, because it starts with a digit (the plain scalar rule above). The server writes it quoted; an unquoted `stuck_after: 2d` in a hand-written file stops the start with a message naming `workflow.yaml` and `aging.approve.stuck_after`:
+
+```yaml
+aging:
+  approve:
+    stuck_after: "2d"
+```
+
 ### Actor identity
 
 With identity off, the default, every write names its `actor` and the server believes it. With identity on, every write must carry an access token, and the write is made as that token's actor, whatever the body says. A board's workflow then judges the proven name, so the dispatcher's token cannot make a move the workflow keeps for the owner, and only an owner's token can replace a workflow.
@@ -350,6 +368,48 @@ A report is refused with 409 and `reason` `run-ended` for a run that has ended, 
 A card's runs live in `boards/<key>/cards/<id>.runs.jsonl`, beside its card file (and its comments file, `<id>.comments.jsonl`, when it has comments; neither file is ever written for the other's change), created with its first claim: one JSON object per line, oldest first, each the run as the API returns it. The server replaces the whole file in one step on each change and never touches the card's own file for a run. Like a card file, a runs file changed by hand (or deleted, or made for a card with no runs) while the server runs is never overwritten: claims and reports on that card answer 409 with `reason` `file-changed`, and so does a move that would end its open run (its body then holds exactly `error` and `reason`), until a restart. The server keeps answering from what it last read or wrote, reads the file again at the next start, and refuses to start, naming the file, when it is invalid, belongs to no card, holds two runs for one `lane_revision`, or holds an open run whose lane or lane revision is not the card's. Runs open when the server stops are still open after a start.
 
 One data directory is served by one server process, and the server makes sure of it: at start, before it reads any board, it locks the file `.kaban.lock` in the data directory (created empty if missing, never written to or deleted, and not part of any board) and holds the lock until it exits. A second server on a directory in use stops at once, with one line on standard error naming the data directory, and listens on nothing; the lock goes away with the first process, also when it is killed.
+
+### The overview
+
+`GET /api/v1/overview` answers, in one read across all boards, what waits on the owner, which cards agents work on, what waits on the outside, what is stuck and what was recently done. It is a query, not a board: it writes, stores and emits nothing, and needs no token with identity on.
+
+```
+curl localhost:4100/api/v1/overview
+{"at":"2026-11-28T10:00:00Z","last_event":"1764324000000-000003","groups":[
+ {"group":"waiting-on-me","count":1,"entries":[{"card":{"id":"task-0004","board":"build","lane":"approve", ...},
+   "board_name":"Build","lane_name":"Approve","lane_entered":"2026-11-26T09:12:00Z","reasons":["lane-aged"]}]},
+ {"group":"agents-working","count":0,"entries":[]}, ...]}
+```
+
+`at` is the server's time of the answer, in whole seconds; every rule compares with it, and a time after it counts as no time passed. `groups` holds the five groups in this order, each with its `count` and its `entries`:
+
+| Group | Holds every card | Ordered by |
+| --- | --- | --- |
+| `waiting-on-me` | in a lane of kind `gate` | `lane_entered`, oldest first |
+| `agents-working` | whose `run` is `claimed` or `running`, in any lane | the run's `claimed`, oldest first |
+| `waiting-outside` | in a lane of kind `waiting` | `lane_entered`, oldest first |
+| `stuck` | with at least one stuck reason | `lane_entered`, oldest first |
+| `recently-done` | in a lane of kind `done` it entered within the last 7 days | `lane_entered`, newest first |
+
+Ties are ordered by board key, then card number. A card is in every group whose rule it meets, so a card that waits on the owner for too long is in both `waiting-on-me` and `stuck`, and each `count` counts its own group: do not add them up. A card in a `queue` lane, or in an `agent` lane with no open run, is in no group unless it is stuck. The stuck reasons, listed in `reasons` of every entry in this order (`[]` when there are none):
+
+- `run-failed`: the card's `run` (the run of its current visit to its lane) ended `failed`; it clears when the card leaves the lane;
+- `run-aged`: its run is still open, and the lane's `run_stuck_after` has passed since the run's `claimed`;
+- `outcome-not-moved`: its run ended `done` or `needs-input` at least 60 seconds ago and the card is still in the lane, so no dispatcher made the workflow's move;
+- `lane-aged`: the lane's `stuck_after` has passed since the card entered the lane.
+
+Each entry holds exactly `card` (the card as the card list returns it, never the body: `run`, `open_questions` and the rest are there), `board_name`, `lane_name`, `lane_entered` (when the card entered its lane) and `reasons`. `?limit=<n>`, 0 to 500 (default 100), caps the entries of each group while `count` stays the true number, so `?limit=0` answers counts only; `?group=<id>` answers that one group. A bad value, or either parameter given twice, is 400.
+
+The macOS app's Dock badge and its list of cards come from one read:
+
+```
+curl 'localhost:4100/api/v1/overview?group=waiting-on-me'
+curl 'localhost:4100/api/v1/overview?group=waiting-on-me&limit=0'
+```
+
+`last_event` is the id of the latest event the server emitted before the answer, or `null` when it has emitted none since it started (creating a board emits none); the answer reflects every event up to it and none after. A client that shows the overview connects to `GET /api/v1/events/stream` first, then reads the overview, and reads it again after any event whose id sorts after `last_event` (every event when it is `null`), after every reconnect, and at least once a minute: a card becomes stuck, or leaves `recently-done`, by time alone, and no event says so.
+
+The server records when each card entered its lane: its `created`, then the time of each move that changes its lane. Edits, comments, runs and workflow replacements leave it alone. It is not a key of the card object. A card file holds it as `lane_entered`, right after `updated`, only when it differs from `updated` (that is, after an edit since the card's last move); a file without it reads as having entered its lane at its `updated`, and an invalid value stops the start, naming the file. To age a card for a try, stop the server, add `lane_entered: '2026-11-20T09:00:00Z'` after a card file's `updated` line, and start it again.
 
 ### Serving the web app
 
@@ -535,6 +595,32 @@ kaban whoami                             # identity off, or identity on and the 
 A dispatcher takes the `lane_revision` from the `card.moved` event it acts on (its `revision`) or from the card, and passes it both to `run claim` and to the outcome's `card move --lane-revision`, which is refused (exit 5, with the card) once the card has left that visit; an edit does not make it stale. `--lane-revision` on `run claim` is required, a positive whole number. The outcome of `run report` is `done`, `needs-input` or `failed`, written in any letter case with `_` or a space for `-`. `--note` or `--note-file` (a path, or `-` for standard input; empty contents are refused) gives the note, `--cost-usd` the cost as a decimal number (sent with the digits as written; `1e3` is refused), and `--question` the id of the question comment, for `needs-input`. A claim refused because the visit already has a run exits 5 and names that run: in text the line ends with `(run r1 is failed, claimed by dispatcher)`, and with `--json` the error object has a third key, `run`. Other refusals keep the usual exit codes: 409 is 5, 404 (an unknown card or run) is 4, and 400 or 403 is 1. `run show` keeps the line feeds and tabs of the note and escapes other control characters. `whoami` needs no board or actor; it takes the token as a write does, so a bad token setting is exit 2 and a refused token exit 1 with the hint above.
 
 `watch` prints a run change as one line too: time, board, card, `run`, the run's id, its state, the run's lane and the actor. A move that ends a run prints the run's line (`failed`) before the move's. With `--json` the event is printed as received (`kind` `run.changed`). `card wait` ignores run events.
+
+#### The overview from the command line
+
+`kaban overview` prints the overview across every board (see "The overview"). It needs no board and no actor, and ignores `--board` and `KABAN_BOARD`:
+
+```
+kaban overview                    # all five groups
+kaban overview waiting-on-me      # one group: waiting-on-me, agents-working,
+                                  # waiting-outside, stuck or recently-done
+kaban overview --counts           # the header lines only (sends limit=0)
+kaban overview stuck --json       # the API's answer, on one line
+```
+
+The group is read as a lane name is, so `Waiting_On_Me` and `"Recently done"` work; anything else, or two groups, is exit code 2 before any request. The text has one header line per group, its id and count, and under it one line per entry, starting with two spaces: the board key, the card id, the lane, then for `agents-working` the run's state, its runner (`-` when unset) and its `claimed`, for `stuck` the reasons joined by `,`, and for the other groups the time the card entered its lane; then `question` when the card has an open question, and the title. When the server sent fewer entries than the count (it sends at most 100 per group), a last line says `and <n> more`.
+
+```
+waiting-on-me  2
+  build  task-0004  approve  2026-11-26T09:12:00Z  Fix the login page
+  docs  task-0009  awaiting-decision  2026-11-28T08:00:00Z  question  Pick a store
+agents-working  1
+  build  task-0011  propose  running  planner  2026-11-28T09:30:00Z  Plan it
+waiting-outside  0
+stuck  1
+  build  task-0004  approve  lane-aged  Fix the login page
+recently-done  0
+```
 
 Quality gate, run from `cli/`:
 

@@ -43,7 +43,13 @@ CALLS = [
     ("post", "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report"),
     ("get", "/api/v1/boards/{board}/open-runs"),
     ("get", "/api/v1/whoami"),
+    # add-overview
+    ("get", "/api/v1/overview"),
 ]
+OVERVIEW = ("get", "/api/v1/overview")
+OVERVIEW_GROUPS = [
+    "waiting-on-me", "agents-working", "waiting-outside", "stuck", "recently-done",
+]  # fmt: skip
 CREATE_CARD = ("post", "/api/v1/boards/{board}/cards")
 EDIT_CARD = ("patch", "/api/v1/boards/{board}/cards/{card_id}")
 MOVE_CARD = ("post", "/api/v1/boards/{board}/cards/{card_id}/move")
@@ -133,6 +139,7 @@ def problems(document: dict[str, Any]) -> list[str]:
     for lane in move.get("lane", {}).get("enum", []):
         if normalise_lane(lane) != lane:
             found.append(f"normalising the lane {lane!r} changes it")
+    found += overview_problems(document)
     return found + required_problems(document) + comment_problems(document)
 
 
@@ -185,6 +192,51 @@ def run_problems(document: dict[str, Any]) -> list[str]:
     if card_run != CARD_RUN_KEYS:
         found.append(f"card run keys differ: {sorted(card_run ^ CARD_RUN_KEYS)}")
     return found
+
+
+def overview_problems(document: dict[str, Any]) -> list[str]:
+    """The overview: the two parameters the client sends, the groups it names,
+    and the keys of the answer, a group and an entry that it reads."""
+    found: list[str] = []
+    method, path = OVERVIEW
+    parameters = {
+        item["name"]: item for item in document["paths"][path][method]["parameters"]
+    }
+    if set(parameters) != {"group", "limit"}:
+        found.append(f"overview parameters are {sorted(parameters)}")
+        return found
+    if parameters["group"]["schema"].get("enum") != OVERVIEW_GROUPS:
+        found.append("overview groups differ")
+    limit = parameters["limit"]["schema"]
+    if limit.get("type") != "integer" or limit.get("minimum") != 0:
+        found.append("overview limit is not an integer from 0")
+    schemas = document.get("components", {}).get("schemas", {})
+    for name, keys in (
+        ("OverviewOut", {"at", "last_event", "groups"}),
+        ("GroupOut", {"group", "count", "entries"}),
+        ("EntryOut", {"card", "board_name", "lane_name", "lane_entered", "reasons"}),
+    ):
+        required = set(schemas.get(name, {}).get("required", []))
+        if required != keys:
+            found.append(f"{name} keys differ: {sorted(required ^ keys)}")
+    if response_schema(document, OVERVIEW, "200").get("title") != "OverviewOut":
+        found.append("the overview answer is not described")
+    return found
+
+
+def test_an_overview_without_a_parameter_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    operation = document["paths"][OVERVIEW[1]]["get"]
+    operation["parameters"] = [
+        item for item in operation["parameters"] if item["name"] != "limit"
+    ]
+    assert problems(document) == ["overview parameters are ['group']"]
+
+
+def test_a_changed_overview_entry_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    document["components"]["schemas"]["EntryOut"]["required"].remove("reasons")
+    assert problems(document) == ["EntryOut keys differ: ['reasons']"]
 
 
 def snapshot() -> dict[str, Any]:

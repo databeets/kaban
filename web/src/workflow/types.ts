@@ -83,5 +83,8 @@ export const workflowFields: Record<keyof Workflow, "string" | "array" | "object
   transitions: "array",
   actors: "object",
 };
-/** Keys of the server's workflow schemas that this page reads and ignores: `WorkflowOutcomes`. */
-export const workflowUnused: readonly string[] = ["outcomes"];
+/**
+ * Keys of the server's workflow schemas that this page reads and ignores: `WorkflowOutcomes`, and
+ * `aging` (the lanes' aging limits, used only by the overview).
+ */
+export const workflowUnused: readonly string[] = ["outcomes", "aging"];

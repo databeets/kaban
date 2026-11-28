@@ -138,6 +138,36 @@
                     "title": "ActorsIn",
                     "description": "Names that count as owner or dispatcher; every other name is an agent."
                   },
+                  "LaneAgingIn": {
+                    "properties": {
+                      "stuck_after": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Stuck After"
+                      },
+                      "run_stuck_after": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Run Stuck After"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "title": "LaneAging",
+                    "description": "For one lane: how long a card may stay in it (`stuck_after`), and for an\n`agent` lane how long a run may stay open (`run_stuck_after`), before the\noverview counts it stuck. A duration is `<n>m`, `<n>h` or `<n>d`."
+                  },
                   "LaneIn": {
                     "properties": {
                       "slug": {
@@ -150,14 +180,23 @@
                       },
                       "kind": {
                         "type": "string",
-                        "enum": ["queue", "agent", "gate", "waiting", "done"],
+                        "enum": [
+                          "queue",
+                          "agent",
+                          "gate",
+                          "waiting",
+                          "done"
+                        ],
                         "title": "Kind"
                       },
                       "display": {
                         "anyOf": [
                           {
                             "type": "string",
-                            "enum": ["column", "rail"]
+                            "enum": [
+                              "column",
+                              "rail"
+                            ]
                           },
                           {
                             "type": "null"
@@ -190,7 +229,11 @@
                     },
                     "additionalProperties": false,
                     "type": "object",
-                    "required": ["slug", "name", "kind"],
+                    "required": [
+                      "slug",
+                      "name",
+                      "kind"
+                    ],
                     "title": "LaneIn"
                   },
                   "LaneOutcomesIn": {
@@ -247,7 +290,11 @@
                       "by": {
                         "items": {
                           "type": "string",
-                          "enum": ["owner", "dispatcher", "agent"]
+                          "enum": [
+                            "owner",
+                            "dispatcher",
+                            "agent"
+                          ]
                         },
                         "type": "array",
                         "title": "By"
@@ -255,7 +302,11 @@
                     },
                     "additionalProperties": false,
                     "type": "object",
-                    "required": ["from", "to", "by"],
+                    "required": [
+                      "from",
+                      "to",
+                      "by"
+                    ],
                     "title": "TransitionIn"
                   }
                 },
@@ -323,17 +374,38 @@
                           }
                         ],
                         "title": "Outcomes"
+                      },
+                      "aging": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "$ref": "#/$defs/LaneAgingIn"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Aging"
                       }
                     },
                     "additionalProperties": false,
                     "type": "object",
-                    "required": ["start", "lanes", "transitions"],
+                    "required": [
+                      "start",
+                      "lanes",
+                      "transitions"
+                    ],
                     "title": "WorkflowIn"
                   }
                 },
                 "additionalProperties": false,
                 "type": "object",
-                "required": ["key", "name"],
+                "required": [
+                  "key",
+                  "name"
+                ],
                 "title": "BoardCreate"
               }
             }
@@ -710,7 +782,9 @@
                     "title": "External Ref"
                   }
                 },
-                "required": ["title"],
+                "required": [
+                  "title"
+                ],
                 "title": "CardCreate",
                 "type": "object"
               }
@@ -1240,7 +1314,9 @@
                     "title": "External Ref"
                   }
                 },
-                "required": ["revision"],
+                "required": [
+                  "revision"
+                ],
                 "title": "CardEdit",
                 "type": "object"
               }
@@ -1510,6 +1586,36 @@
                     "title": "ActorsIn",
                     "type": "object"
                   },
+                  "LaneAgingIn": {
+                    "additionalProperties": false,
+                    "description": "For one lane: how long a card may stay in it (`stuck_after`), and for an\n`agent` lane how long a run may stay open (`run_stuck_after`), before the\noverview counts it stuck. A duration is `<n>m`, `<n>h` or `<n>d`.",
+                    "properties": {
+                      "stuck_after": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Stuck After"
+                      },
+                      "run_stuck_after": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Run Stuck After"
+                      }
+                    },
+                    "title": "LaneAging",
+                    "type": "object"
+                  },
                   "LaneIn": {
                     "additionalProperties": false,
                     "properties": {
@@ -1522,14 +1628,23 @@
                         "type": "string"
                       },
                       "kind": {
-                        "enum": ["queue", "agent", "gate", "waiting", "done"],
+                        "enum": [
+                          "queue",
+                          "agent",
+                          "gate",
+                          "waiting",
+                          "done"
+                        ],
                         "title": "Kind",
                         "type": "string"
                       },
                       "display": {
                         "anyOf": [
                           {
-                            "enum": ["column", "rail"],
+                            "enum": [
+                              "column",
+                              "rail"
+                            ],
                             "type": "string"
                           },
                           {
@@ -1561,7 +1676,11 @@
                         "title": "Runner"
                       }
                     },
-                    "required": ["slug", "name", "kind"],
+                    "required": [
+                      "slug",
+                      "name",
+                      "kind"
+                    ],
                     "title": "LaneIn",
                     "type": "object"
                   },
@@ -1619,14 +1738,22 @@
                       },
                       "by": {
                         "items": {
-                          "enum": ["owner", "dispatcher", "agent"],
+                          "enum": [
+                            "owner",
+                            "dispatcher",
+                            "agent"
+                          ],
                           "type": "string"
                         },
                         "title": "By",
                         "type": "array"
                       }
                     },
-                    "required": ["from", "to", "by"],
+                    "required": [
+                      "from",
+                      "to",
+                      "by"
+                    ],
                     "title": "TransitionIn",
                     "type": "object"
                   }
@@ -1688,14 +1815,34 @@
                           }
                         ],
                         "title": "Outcomes"
+                      },
+                      "aging": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "$ref": "#/$defs/LaneAgingIn"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Aging"
                       }
                     },
-                    "required": ["start", "lanes", "transitions"],
+                    "required": [
+                      "start",
+                      "lanes",
+                      "transitions"
+                    ],
                     "title": "WorkflowIn",
                     "type": "object"
                   }
                 },
-                "required": ["workflow"],
+                "required": [
+                  "workflow"
+                ],
                 "title": "WorkflowReplace",
                 "type": "object"
               }
@@ -1884,7 +2031,9 @@
                     "title": "Lane Revision"
                   }
                 },
-                "required": ["lane"],
+                "required": [
+                  "lane"
+                ],
                 "title": "CardMove",
                 "type": "object"
               }
@@ -2156,7 +2305,11 @@
                   "kind": {
                     "anyOf": [
                       {
-                        "enum": ["comment", "question", "answer"],
+                        "enum": [
+                          "comment",
+                          "question",
+                          "answer"
+                        ],
                         "type": "string"
                       },
                       {
@@ -2177,7 +2330,9 @@
                     "title": "Answers"
                   }
                 },
-                "required": ["text"],
+                "required": [
+                  "text"
+                ],
                 "title": "CommentAdd",
                 "type": "object"
               }
@@ -2352,7 +2507,9 @@
                     "title": "Reporter"
                   }
                 },
-                "required": ["lane_revision"],
+                "required": [
+                  "lane_revision"
+                ],
                 "title": "RunClaim",
                 "type": "object"
               }
@@ -2743,7 +2900,12 @@
                     "title": "Actor"
                   },
                   "state": {
-                    "enum": ["running", "done", "needs-input", "failed"],
+                    "enum": [
+                      "running",
+                      "done",
+                      "needs-input",
+                      "failed"
+                    ],
                     "title": "State",
                     "type": "string"
                   },
@@ -2781,7 +2943,9 @@
                     "title": "Question"
                   }
                 },
-                "required": ["state"],
+                "required": [
+                  "state"
+                ],
                 "title": "RunReport",
                 "type": "object"
               }
@@ -3008,6 +3172,125 @@
         ]
       }
     },
+    "/api/v1/overview": {
+      "get": {
+        "summary": "Overview",
+        "description": "What waits on the owner, which agents work, what waits on the outside,\nwhat is stuck and what was recently done, across every board.\n\n`async` keeps it on the event loop, between two writes (see\n`BoardService.overview`).",
+        "operationId": "overview_api_v1_overview_get",
+        "responses": {
+          "200": {
+            "description": "The overview: the five groups, or the one asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`group` is not one of the five ids, `limit` is not a whole number from 0 to 500, or either is given more than once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "description": "Answer only this group.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "waiting-on-me",
+                "agents-working",
+                "waiting-outside",
+                "stuck",
+                "recently-done"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most entries of each group to answer, after ordering; `count` stays the number of cards in the group. 0 answers counts only.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/events/stream": {
       "get": {
         "summary": "Stream",
@@ -3133,7 +3416,10 @@
           }
         },
         "type": "object",
-        "required": ["owner", "dispatcher"],
+        "required": [
+          "owner",
+          "dispatcher"
+        ],
         "title": "ActorsOut"
       },
       "CommentOut": {
@@ -3144,7 +3430,11 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["comment", "question", "answer"],
+            "enum": [
+              "comment",
+              "question",
+              "answer"
+            ],
             "title": "Kind"
           },
           "answers": {
@@ -3172,7 +3462,14 @@
           }
         },
         "type": "object",
-        "required": ["id", "kind", "answers", "author", "created", "text"],
+        "required": [
+          "id",
+          "kind",
+          "answers",
+          "author",
+          "created",
+          "text"
+        ],
         "title": "CommentOut",
         "description": "A comment as the API answers it, every key present."
       },
@@ -3187,9 +3484,55 @@
           }
         },
         "type": "object",
-        "required": ["comments"],
+        "required": [
+          "comments"
+        ],
         "title": "CommentsOut",
         "description": "A card's comments, oldest first."
+      },
+      "EntryOut": {
+        "properties": {
+          "card": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Card"
+          },
+          "board_name": {
+            "type": "string",
+            "title": "Board Name"
+          },
+          "lane_name": {
+            "type": "string",
+            "title": "Lane Name"
+          },
+          "lane_entered": {
+            "type": "string",
+            "title": "Lane Entered"
+          },
+          "reasons": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "run-failed",
+                "run-aged",
+                "outcome-not-moved",
+                "lane-aged"
+              ]
+            },
+            "type": "array",
+            "title": "Reasons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card",
+          "board_name",
+          "lane_name",
+          "lane_entered",
+          "reasons"
+        ],
+        "title": "EntryOut",
+        "description": "One card in a group of the overview."
       },
       "ErrorBody": {
         "properties": {
@@ -3199,8 +3542,76 @@
           }
         },
         "type": "object",
-        "required": ["error"],
+        "required": [
+          "error"
+        ],
         "title": "ErrorBody"
+      },
+      "GroupOut": {
+        "properties": {
+          "group": {
+            "type": "string",
+            "enum": [
+              "waiting-on-me",
+              "agents-working",
+              "waiting-outside",
+              "stuck",
+              "recently-done"
+            ],
+            "title": "Group"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/EntryOut"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group",
+          "count",
+          "entries"
+        ],
+        "title": "GroupOut"
+      },
+      "LaneAgingOut": {
+        "properties": {
+          "stuck_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stuck After"
+          },
+          "run_stuck_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Stuck After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stuck_after",
+          "run_stuck_after"
+        ],
+        "title": "LaneAgingOut",
+        "description": "Both aging limits of one lane; `null` where the workflow names none."
       },
       "LaneOut": {
         "properties": {
@@ -3214,12 +3625,21 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["queue", "agent", "gate", "waiting", "done"],
+            "enum": [
+              "queue",
+              "agent",
+              "gate",
+              "waiting",
+              "done"
+            ],
             "title": "Kind"
           },
           "display": {
             "type": "string",
-            "enum": ["column", "rail"],
+            "enum": [
+              "column",
+              "rail"
+            ],
             "title": "Display"
           },
           "skill": {
@@ -3246,7 +3666,14 @@
           }
         },
         "type": "object",
-        "required": ["slug", "name", "kind", "display", "skill", "runner"],
+        "required": [
+          "slug",
+          "name",
+          "kind",
+          "display",
+          "skill",
+          "runner"
+        ],
         "title": "LaneOut"
       },
       "LaneOutcomesOut": {
@@ -3286,7 +3713,11 @@
           }
         },
         "type": "object",
-        "required": ["done", "needs-input", "failed"],
+        "required": [
+          "done",
+          "needs-input",
+          "failed"
+        ],
         "title": "LaneOutcomesOut",
         "description": "Every outcome of one `agent` lane; `null` where the workflow names none."
       },
@@ -3305,9 +3736,46 @@
           }
         },
         "type": "object",
-        "required": ["error", "lanes"],
+        "required": [
+          "error",
+          "lanes"
+        ],
         "title": "LanesInUseBody",
         "description": "The body of a 409 for a workflow replacement that would strand cards."
+      },
+      "OverviewOut": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "last_event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GroupOut"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "last_event",
+          "groups"
+        ],
+        "title": "OverviewOut",
+        "description": "The overview across all boards."
       },
       "RunConflictBody": {
         "properties": {
@@ -3340,7 +3808,10 @@
           }
         },
         "type": "object",
-        "required": ["error", "reason"],
+        "required": [
+          "error",
+          "reason"
+        ],
         "title": "RunConflictBody",
         "description": "A claim or report refused by the state of the card, its runs or its file."
       },
@@ -3368,7 +3839,13 @@
           },
           "state": {
             "type": "string",
-            "enum": ["claimed", "running", "done", "needs-input", "failed"],
+            "enum": [
+              "claimed",
+              "running",
+              "done",
+              "needs-input",
+              "failed"
+            ],
             "title": "State"
           },
           "skill": {
@@ -3438,7 +3915,10 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["reported", "card-moved"]
+                "enum": [
+                  "reported",
+                  "card-moved"
+                ]
               },
               {
                 "type": "null"
@@ -3523,7 +4003,13 @@
           },
           "state": {
             "type": "string",
-            "enum": ["claimed", "running", "done", "needs-input", "failed"],
+            "enum": [
+              "claimed",
+              "running",
+              "done",
+              "needs-input",
+              "failed"
+            ],
             "title": "State"
           },
           "runner": {
@@ -3569,7 +4055,15 @@
           }
         },
         "type": "object",
-        "required": ["id", "state", "runner", "claimed_by", "claimed", "started", "ended"],
+        "required": [
+          "id",
+          "state",
+          "runner",
+          "claimed_by",
+          "claimed",
+          "started",
+          "ended"
+        ],
         "title": "RunSummaryOut",
         "description": "A card's `run`: the run of its current visit to its lane, open or ended."
       },
@@ -3584,7 +4078,9 @@
           }
         },
         "type": "object",
-        "required": ["runs"],
+        "required": [
+          "runs"
+        ],
         "title": "RunsOut"
       },
       "StaleBody": {
@@ -3619,7 +4115,9 @@
           }
         },
         "type": "object",
-        "required": ["error"],
+        "required": [
+          "error"
+        ],
         "title": "StaleBody",
         "description": "The body of a 409 on a route that takes a revision.\n\n`card`, the card as it is now, is present for a stale revision and absent when\nthe card's file was changed on the disk. `reason` is `file-changed` for a\nmove refused because the runs file of the card, whose open run it would\nend, was changed on the disk."
       },
@@ -3636,14 +4134,22 @@
           "by": {
             "items": {
               "type": "string",
-              "enum": ["owner", "dispatcher", "agent"]
+              "enum": [
+                "owner",
+                "dispatcher",
+                "agent"
+              ]
             },
             "type": "array",
             "title": "By"
           }
         },
         "type": "object",
-        "required": ["from", "to", "by"],
+        "required": [
+          "from",
+          "to",
+          "by"
+        ],
         "title": "TransitionOut"
       },
       "WhoAmIOut": {
@@ -3665,7 +4171,10 @@
           }
         },
         "type": "object",
-        "required": ["identity", "actor"],
+        "required": [
+          "identity",
+          "actor"
+        ],
         "title": "WhoAmIOut"
       },
       "WorkflowOut": {
@@ -3697,10 +4206,24 @@
             },
             "type": "object",
             "title": "Outcomes"
+          },
+          "aging": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LaneAgingOut"
+            },
+            "type": "object",
+            "title": "Aging"
           }
         },
         "type": "object",
-        "required": ["start", "lanes", "transitions", "actors", "outcomes"],
+        "required": [
+          "start",
+          "lanes",
+          "transitions",
+          "actors",
+          "outcomes",
+          "aging"
+        ],
         "title": "WorkflowOut",
         "description": "A board's workflow as `GET` and a successful `PUT` answer it."
       }

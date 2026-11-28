@@ -489,6 +489,41 @@ def run_open(args: argparse.Namespace, env: Environment) -> None:
         output.print_line(output.open_run_line(run))
 
 
+# The overview (add-overview)
+
+OVERVIEW_GROUPS = (
+    "waiting-on-me",
+    "agents-working",
+    "waiting-outside",
+    "stuck",
+    "recently-done",
+)
+
+
+def _overview_group(text: str | None) -> str | None:
+    """A group id, read as a lane name is (`Waiting_On_Me` is `waiting-on-me`)."""
+    if text is None:
+        return None
+    group = normalise_lane(text)
+    if group not in OVERVIEW_GROUPS:
+        raise UsageError(
+            f"{text!r} is not a group of the overview; use one of "
+            f"{', '.join(OVERVIEW_GROUPS)}"
+        )
+    return group
+
+
+def overview(args: argparse.Namespace, env: Environment) -> None:
+    """Every board's overview: no board and no actor are needed or used."""
+    group = _overview_group(args.overview_group)
+    limit = 0 if args.counts else None
+    answer = _client(args, env).overview(group, limit)
+    if args.json:
+        output.print_json(answer)
+    else:
+        output.print_text(output.overview_text(answer, args.counts))
+
+
 def whoami(args: argparse.Namespace, env: Environment) -> None:
     """Ask which actor the token acts as. The token is taken and checked as a
     write takes it, and sent on this one read."""

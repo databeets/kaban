@@ -204,3 +204,40 @@ def check_comments(body: JsonObject) -> JsonObject:
             raise UnexpectedAnswer("the answer has no list of comments")
         check_comment(comment)
     return body
+
+
+# The overview (add-overview)
+
+
+def check_overview(body: JsonObject) -> JsonObject:
+    """An overview: `at` and `last_event`, and `groups` a list of objects each
+    with a string `group`, an integer `count` and a list `entries` of objects
+    each with a `card` object. The keys a text line prints are checked when it
+    is printed."""
+    groups = body.get("groups")
+    valid = (
+        "at" in body
+        and "last_event" in body
+        and isinstance(groups, list)
+        and all(_is_group(item) for item in groups)
+    )
+    if not valid:
+        raise UnexpectedAnswer("the answer is not an overview")
+    return body
+
+
+def _is_group(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    count = item.get("count")
+    entries = item.get("entries")
+    return (
+        isinstance(item.get("group"), str)
+        and isinstance(count, int)
+        and not isinstance(count, bool)
+        and isinstance(entries, list)
+        and all(
+            isinstance(entry, dict) and isinstance(entry.get("card"), dict)
+            for entry in entries
+        )
+    )
