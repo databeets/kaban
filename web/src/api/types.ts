@@ -118,6 +118,8 @@ export const boardCreateFields: Record<keyof BoardCreate, readonly JsonType[]> =
   actor: ["string"],
 };
 export const boardCreateRequired: readonly (keyof BoardCreate)[] = ["key", "name", "actor"];
+/** Keys of the server's board create schema that this app never sends (default workflow). */
+export const boardCreateUnused: readonly string[] = ["workflow"];
 
 /** The request body schema also lists `body`, `change`, `ai_budget_usd` and `external_ref`. */
 export const cardCreateFields: Record<keyof CardCreate, readonly JsonType[]> = {
@@ -145,3 +147,5 @@ export const cardMoveFields: Record<keyof CardMove, readonly JsonType[]> = {
   actor: ["string"],
 };
 export const cardMoveRequired: readonly (keyof CardMove)[] = ["lane", "actor"];
+/** Keys of the server's move schema that this app never sends (a move without a revision). */
+export const cardMoveUnused: readonly string[] = ["revision"];

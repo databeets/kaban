@@ -556,3 +556,70 @@ def test_the_old_name_starts_no_server(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         subprocess.run([str(old)], env=env, timeout=10, check=False)
     assert not listening(port)
+
+
+# Messages name the tokens file by the path KABAN_TOKENS_FILE gave, exactly.
+
+GIVEN_FORMS = [
+    "./keys//tokens.json",
+    "keys/../keys/tokens.json",
+    "./keys/two  spaces.json",
+]
+
+
+@pytest.mark.parametrize("given", GIVEN_FORMS)
+def test_a_refused_start_names_the_path_as_given(tmp_path: Path, given: str) -> None:
+    keys_folder(tmp_path)
+    path = tmp_path / given
+    path.write_text('{"version": 2, "tokens": []}')
+    path.chmod(0o600)
+    env = base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=given)
+    result = start_fails(env, cwd=tmp_path)
+    assert result.status == 2 and given in result.stderr
+    assert str(tmp_path) not in result.stderr  # not a resolved or absolute form
+
+
+@pytest.mark.parametrize("given", GIVEN_FORMS)
+def test_a_missing_file_at_start_names_the_path_as_given(
+    tmp_path: Path, given: str
+) -> None:
+    keys_folder(tmp_path)
+    env = base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=given)
+    result = start_fails(env, cwd=tmp_path)
+    assert result.status == 2 and given in result.stderr
+
+
+@pytest.mark.parametrize("given", GIVEN_FORMS)
+def test_token_commands_name_the_path_as_given(tmp_path: Path, given: str) -> None:
+    keys_folder(tmp_path)
+    path = tmp_path / given
+    path.write_text("{}")
+    path.chmod(0o604)
+    env = base_env(KABAN_TOKENS_FILE=given)
+    for arguments in (["add", "owner"], ["list"], ["remove", "ffffffff"]):
+        result = run_server_command(["token", *arguments], env, cwd=tmp_path)
+        assert result.status == 2 and given in result.stderr, result.stderr
+        assert str(tmp_path) not in result.stderr
+
+
+def test_a_missing_folder_is_named_as_given(tmp_path: Path) -> None:
+    given = "./missing//tokens.json"
+    env = base_env(KABAN_TOKENS_FILE=given)
+    result = run_server_command(["token", "add", "owner"], env, cwd=tmp_path)
+    assert result.status == 2 and given in result.stderr
+    assert not (tmp_path / "missing").exists()
+
+
+def test_a_relative_setting_works_for_commands_and_server(tmp_path: Path) -> None:
+    keys_folder(tmp_path)
+    given = "./keys//tokens.json"
+    env = base_env(KABAN_TOKENS_FILE=given)
+    added = run_server_command(["token", "add", "owner"], env, cwd=tmp_path)
+    assert added.status == 0
+    owner = added.stdout.removesuffix("\n")
+    server_env = base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=given)
+    with running_server(tmp_path, server_env, cwd=tmp_path) as server:
+        make_alpha(server.url, owner)
+        (tmp_path / "keys" / "tokens.json").chmod(0o644)
+        assert create(server.url, "A", owner).status_code == 503
+    assert given in server.output()

@@ -53,6 +53,7 @@ from kaban.safety import (
     UNSUPPORTED_BODY_STATUS,
     RequestGuard,
 )
+from kaban.tokens import TokensPath
 from kaban.web import WebApp
 from kaban.workflow import Workflow, parse_workflow, workflow_json
 
@@ -295,7 +296,7 @@ def create_app(
     hub: EventHub,
     keepalive_seconds: float = KEEPALIVE_SECONDS,
     web_dir: Path | None = None,
-    tokens_file: Path | None = None,
+    tokens_file: TokensPath | None = None,
 ) -> FastAPI:
     """The app. With `tokens_file` set, identity is on for every write."""
     app = KabanApp(

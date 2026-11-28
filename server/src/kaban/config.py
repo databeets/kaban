@@ -22,8 +22,9 @@ class Settings:
     storage: str
     port: int
     web_dir: Path | None = None
-    # Set: identity is on, with this tokens file (absolute). Unset: identity is off.
-    tokens_file: Path | None = None
+    # Set: identity is on, with this tokens file, as the setting gave it (a relative
+    # path is from the working directory). Unset: identity is off.
+    tokens_file: str | None = None
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -54,8 +55,9 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     )
 
 
-def tokens_file_setting(env: Mapping[str, str]) -> Path | None:
-    """`KABAN_TOKENS_FILE`, made absolute against the working directory.
+def tokens_file_setting(env: Mapping[str, str]) -> str | None:
+    """`KABAN_TOKENS_FILE` exactly as given; a relative path is taken from the
+    working directory when the file is opened. Messages name it as given.
 
     None when it is not set. Set but empty is a configuration error.
     """
@@ -64,7 +66,7 @@ def tokens_file_setting(env: Mapping[str, str]) -> Path | None:
         return None
     if not text:
         raise ConfigError(f"{TOKENS_FILE_SETTING} is set but empty")
-    return Path(text).absolute()
+    return text
 
 
 def _parse_port(text: str) -> int:

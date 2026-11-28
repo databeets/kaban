@@ -7,13 +7,18 @@ only the actor of a matching token, or the kind of refusal.
 import logging
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
 
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import Scope
 
-from kaban.tokens import TokensFileError, find_actor, is_token, read_tokens_file
+from kaban.tokens import (
+    TokensFileError,
+    TokensPath,
+    find_actor,
+    is_token,
+    read_tokens_file,
+)
 
 UNAUTHORIZED_STATUS = 401
 UNAVAILABLE_STATUS = 503
@@ -65,7 +70,7 @@ def bearer_token(headers: Headers) -> str | Refusal:
     return token
 
 
-def check_access(headers: Headers, tokens_file: Path) -> Verdict:
+def check_access(headers: Headers, tokens_file: TokensPath) -> Verdict:
     """Check a write's token against the tokens file, read again now.
 
     The file is read first: while it cannot be used, every write is refused

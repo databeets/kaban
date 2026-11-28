@@ -5,6 +5,7 @@ import {
   boardCreateFields,
   boardFields,
   boardCreateRequired,
+  boardCreateUnused,
   cardCreateFields,
   cardCreatedFields,
   cardFields,
@@ -12,6 +13,7 @@ import {
   cardCreateUnused,
   cardMoveFields,
   cardMoveRequired,
+  cardMoveUnused,
 } from "./types";
 
 interface Schema {
@@ -60,8 +62,17 @@ function checkBody(
   }
   // The server accepts nothing else but the keys this app knowingly leaves unused.
   expect(Object.keys(properties).sort()).toEqual([...Object.keys(fields), ...unused].sort());
-  expect([...(schema.required ?? [])].sort()).toEqual([...required].sort());
+  // `actor` is required by a server with identity off and optional with identity on (the
+  // token's actor stands in); this app always sends it, so either form fits.
+  const declared = (schema.required ?? []).filter((key) => key !== "actor");
+  expect(declared.sort()).toEqual(required.filter((key) => key !== "actor").sort());
+  expect(Object.keys(fields)).toContain("actor");
   expect(schema.additionalProperties).toBe(false);
+}
+
+/** The schema as a server with identity on describes it: `actor` is not required. */
+function withOptionalActor(schema: Schema): Schema {
+  return { ...schema, required: (schema.required ?? []).filter((key) => key !== "actor") };
 }
 
 test("the five JSON endpoints and the stream are in the snapshot", () => {
@@ -76,7 +87,30 @@ test("the five JSON endpoints and the stream are in the snapshot", () => {
 });
 
 test("the board create body matches", () => {
-  checkBody(bodySchema("/api/v1/boards", "post"), boardCreateFields, boardCreateRequired);
+  checkBody(
+    bodySchema("/api/v1/boards", "post"),
+    boardCreateFields,
+    boardCreateRequired,
+    boardCreateUnused,
+  );
+});
+
+test("the write bodies also match a server with identity on, where actor is optional", () => {
+  const create = bodySchema("/api/v1/boards", "post");
+  expect(create.required).toContain("actor"); // the saved document is of identity off
+  checkBody(withOptionalActor(create), boardCreateFields, boardCreateRequired, boardCreateUnused);
+  checkBody(
+    withOptionalActor(bodySchema("/api/v1/boards/{board}/cards", "post")),
+    cardCreateFields,
+    cardCreateRequired,
+    cardCreateUnused,
+  );
+  checkBody(
+    withOptionalActor(bodySchema("/api/v1/boards/{board}/cards/{card_id}/move", "post")),
+    cardMoveFields,
+    cardMoveRequired,
+    cardMoveUnused,
+  );
 });
 
 test("the card create body matches", () => {
@@ -88,18 +122,10 @@ test("the card create body matches", () => {
   );
 });
 
-test("the move body matches, with the lane enum", () => {
+test("the move body matches; the lane is any string, since each board has its own lanes", () => {
   const schema = bodySchema("/api/v1/boards/{board}/cards/{card_id}/move", "post");
-  checkBody(schema, cardMoveFields, cardMoveRequired);
-  expect((schema.properties?.["lane"] as unknown as { enum: string[] }).enum).toEqual([
-    "inbox",
-    "propose",
-    "approve",
-    "implement",
-    "verify",
-    "needs-input",
-    "archive",
-  ]);
+  checkBody(schema, cardMoveFields, cardMoveRequired, cardMoveUnused);
+  expect(schema.properties?.["lane"]).toEqual({ title: "Lane", type: "string" });
 });
 
 test("response schemas are objects; the server declares no response properties to compare", () => {

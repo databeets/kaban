@@ -19,8 +19,12 @@ CONFIG_ERROR_STATUS = 2
 
 
 def _fail(message: str) -> NoReturn:
-    """Print one line to stderr and exit with the configuration-error status."""
-    print(f"kaban-server: {redact(' '.join(message.split()))}", file=sys.stderr)
+    """Print one line to stderr and exit with the configuration-error status.
+
+    Line breaks become spaces; every other character stays, so a path is shown as
+    its setting gave it.
+    """
+    print(f"kaban-server: {redact(' '.join(message.splitlines()))}", file=sys.stderr)
     sys.exit(CONFIG_ERROR_STATUS)
 
 
@@ -95,7 +99,8 @@ def _check_tokens_file(settings: Settings) -> tuple[int, list[str]] | None:
     path = settings.tokens_file
     if path is None:
         return None
-    place = path.parent.resolve() / path.name
+    given = Path(path)
+    place = given.parent.resolve() / given.name
     for folder, setting in (
         (settings.data_dir, "KABAN_DATA_DIR"),
         (settings.web_dir, "KABAN_WEB_DIR"),

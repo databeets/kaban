@@ -19,6 +19,10 @@ from typing import Any
 
 from kaban.models import InvalidValue, check_actor, check_timestamp
 
+# The tokens file as `KABAN_TOKENS_FILE` gave it. It is opened as given (a relative
+# path from the working directory) and named in every message exactly as given.
+type TokensPath = str | os.PathLike[str]
+
 TOKEN_PREFIX = "kaban_"
 TOKEN_PATTERN = re.compile(r"kaban_[0-9a-f]{64}")
 ID_PATTERN = re.compile(r"[0-9a-f]{8}")
@@ -92,17 +96,17 @@ def find_actor(entries: Sequence[Entry], token: str) -> str | None:
 # Reading
 
 
-def read_tokens_file(path: Path) -> list[Entry]:
+def read_tokens_file(path: TokensPath) -> list[Entry]:
     """Read and check the whole tokens file, or raise `TokensFileError`."""
     data = _parse(path, _read_private_file(path))
     return _entries(path, data)
 
 
-def _fault(path: Path, reason: str) -> TokensFileError:
-    return TokensFileError(f"tokens file {path}: {reason}")
+def _fault(path: TokensPath, reason: str) -> TokensFileError:
+    return TokensFileError(f"tokens file {os.fspath(path)}: {reason}")
 
 
-def _read_private_file(path: Path) -> bytes:
+def _read_private_file(path: TokensPath) -> bytes:
     """The file's bytes, if it is a regular file only its owner may use."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -153,7 +157,7 @@ def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
-def _parse(path: Path, raw: bytes) -> object:
+def _parse(path: TokensPath, raw: bytes) -> object:
     try:
         return json.loads(raw.decode("utf-8"), object_pairs_hook=_no_repeats)
     except UnicodeDecodeError:
@@ -164,7 +168,7 @@ def _parse(path: Path, raw: bytes) -> object:
         raise _fault(path, "is not valid JSON") from None
 
 
-def _entries(path: Path, data: object) -> list[Entry]:
+def _entries(path: TokensPath, data: object) -> list[Entry]:
     if not isinstance(data, dict) or set(data) != {"version", "tokens"}:
         raise _fault(path, "must be an object with exactly version and tokens")
     version = data["version"]
@@ -183,7 +187,7 @@ def _entries(path: Path, data: object) -> list[Entry]:
     return entries
 
 
-def _entry(path: Path, index: int, item: object) -> Entry:
+def _entry(path: TokensPath, index: int, item: object) -> Entry:
     place = f"tokens[{index}]"
     if not isinstance(item, dict) or set(item) != {"id", "actor", "created", "sha256"}:
         raise _fault(
@@ -218,14 +222,14 @@ def _entry(path: Path, index: int, item: object) -> Entry:
 # Writing
 
 
-def write_tokens_file(path: Path, entries: Sequence[Entry]) -> None:
+def write_tokens_file(path: TokensPath, entries: Sequence[Entry]) -> None:
     """Replace the tokens file as a whole with these entries, with mode 600.
 
     The folder must exist; it is not created. A crash leaves the old file or the
     new one, and at worst a stray `.tokens-*.tmp` file, which the next write
     removes.
     """
-    folder = path.parent
+    folder = Path(path).parent
     if not folder.is_dir():
         raise _fault(path, "its folder does not exist")
     _remove_stray_temporaries(folder)

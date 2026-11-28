@@ -8,13 +8,13 @@ They run before the app, so a refused request reaches no route.
 import asyncio
 import re
 from collections import deque
-from pathlib import Path
 
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from kaban.access import check_access, refusal_response, set_actor
+from kaban.tokens import TokensPath
 
 MAX_BODY_BYTES = 1_048_576
 # After refusing a request whose body is still arriving, the rest of the body is
@@ -59,7 +59,7 @@ class RequestGuard:
         self,
         app: ASGIApp,
         max_body_bytes: int = MAX_BODY_BYTES,
-        tokens_file: Path | None = None,
+        tokens_file: TokensPath | None = None,
     ) -> None:
         self._app = app
         self._max_body_bytes = max_body_bytes

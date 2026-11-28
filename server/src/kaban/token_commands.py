@@ -60,14 +60,14 @@ def _say(line: str) -> None:
     print(f"{PROGRAM}: {line}", file=sys.stderr)
 
 
-def _tokens_path(env: Mapping[str, str]) -> Path:
+def _tokens_path(env: Mapping[str, str]) -> str:
     try:
         path = tokens_file_setting(env)
     except ConfigError as error:
         raise CommandError(str(error)) from None
     if path is None:
         raise CommandError(f"{TOKENS_FILE_SETTING} is not set")
-    if not path.parent.is_dir():
+    if not Path(path).parent.is_dir():
         raise CommandError(
             f"{TOKENS_FILE_SETTING}: the folder of {path} does not exist; "
             "create it first (mode 700)"
@@ -75,7 +75,7 @@ def _tokens_path(env: Mapping[str, str]) -> Path:
     return path
 
 
-def _read(path: Path, missing_ok: bool) -> list[Entry]:
+def _read(path: str, missing_ok: bool) -> list[Entry]:
     """The file's entries; none when it does not exist and that is allowed."""
     if missing_ok and not os.path.lexists(path):
         return []
@@ -85,14 +85,14 @@ def _read(path: Path, missing_ok: bool) -> list[Entry]:
         raise CommandError(str(error)) from None
 
 
-def _write(path: Path, entries: list[Entry]) -> None:
+def _write(path: str, entries: list[Entry]) -> None:
     try:
         write_tokens_file(path, entries)
     except TokensFileError as error:
         raise CommandError(str(error)) from None
 
 
-def _add(path: Path, actor: str) -> None:
+def _add(path: str, actor: str) -> None:
     try:
         check_actor(actor)
     except InvalidValue as error:
@@ -112,12 +112,12 @@ def _add(path: Path, actor: str) -> None:
     _say(f"added token {entry.id} for {actor}; it is shown only now")
 
 
-def _list(path: Path) -> None:
+def _list(path: str) -> None:
     for entry in _read(path, missing_ok=True):
         print(f"{entry.id}\t{entry.actor}\t{entry.created}")
 
 
-def _remove(path: Path, entry_id: str) -> None:
+def _remove(path: str, entry_id: str) -> None:
     entries = _read(path, missing_ok=True)
     kept = [entry for entry in entries if entry.id != entry_id]
     if len(kept) == len(entries):
