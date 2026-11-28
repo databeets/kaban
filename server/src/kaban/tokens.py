@@ -5,6 +5,7 @@ only the SHA-256 of each token, never the token. No message raised here holds a
 value read from the file or a token: only the file's path and the rule broken.
 """
 
+import fcntl
 import hashlib
 import hmac
 import json
@@ -12,7 +13,8 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,9 @@ FILE_VERSION = 1
 MAX_FILE_BYTES = 1_048_576
 TEMP_PREFIX = ".tokens-"
 TEMP_SUFFIX = ".tmp"
+LOCK_SUFFIX = ".lock"
+# As for the actor names of a workflow's `actors` lists.
+MAX_ACTOR_LENGTH = 100
 
 
 class TokensFileError(Exception):
@@ -53,6 +58,13 @@ class Entry:
             "created": self.created,
             "sha256": self.sha256,
         }
+
+
+def check_token_actor(actor: str) -> None:
+    """The rules for `actor` in a request, and at most 100 code points."""
+    check_actor(actor)
+    if len(actor) > MAX_ACTOR_LENGTH:
+        raise InvalidValue(f"actor must be at most {MAX_ACTOR_LENGTH} characters long")
 
 
 def is_token(text: str) -> bool:
@@ -107,9 +119,15 @@ def _fault(path: TokensPath, reason: str) -> TokensFileError:
 
 
 def _read_private_file(path: TokensPath) -> bytes:
-    """The file's bytes, if it is a regular file only its owner may use."""
+    """The file's bytes, if it is a regular file only its owner may use.
+
+    `O_NONBLOCK` keeps the open from waiting: a FIFO at the path would otherwise
+    block it (and the server's event loop) until something writes to it. It is
+    then refused as not a regular file. On a regular file the flag changes
+    nothing.
+    """
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         raise _fault(path, "does not exist") from None
     except OSError as error:
@@ -122,6 +140,10 @@ def _read_private_file(path: TokensPath) -> bytes:
             raise _fault(
                 path, "must not allow any access by group or others (use mode 600)"
             )
+        if status.st_nlink != 1:
+            # Another name for the same file could lie anywhere, a served folder
+            # included.
+            raise _fault(path, "has more than one hard link, which is not accepted")
         if status.st_size > MAX_FILE_BYTES:
             raise _fault(path, f"is larger than {MAX_FILE_BYTES} bytes")
         chunks: list[bytes] = []
@@ -198,10 +220,12 @@ def _entry(path: TokensPath, index: int, item: object) -> Entry:
     if ID_PATTERN.fullmatch(item["id"]) is None:
         raise _fault(path, f"{place}.id must be 8 lowercase hexadecimal characters")
     try:
-        check_actor(item["actor"])
+        check_token_actor(item["actor"])
     except InvalidValue:
         raise _fault(
-            path, f"{place}.actor must be a non-blank single line without controls"
+            path,
+            f"{place}.actor must be a non-blank single line without controls, "
+            f"at most {MAX_ACTOR_LENGTH} characters",
         ) from None
     try:
         check_timestamp("created", item["created"])
@@ -219,20 +243,66 @@ def _entry(path: TokensPath, index: int, item: object) -> Entry:
     )
 
 
+def lies_inside(path: TokensPath, folder: str | os.PathLike[str]) -> bool:
+    """True when the tokens file's folder, or any folder above it, is `folder`.
+
+    Judged by file identity (device and inode), not by spelling, so a different
+    letter case, `..` or a symbolic link in the path does not get past it. A
+    folder that does not exist holds nothing.
+    """
+    try:
+        target = os.stat(folder)
+    except OSError:
+        return False
+    for ancestor in (here := Path(path).parent.resolve(), *here.parents):
+        try:
+            status = os.stat(ancestor)
+        except OSError:
+            continue
+        if (status.st_dev, status.st_ino) == (target.st_dev, target.st_ino):
+            return True
+    return False
+
+
 # Writing
+
+
+@contextmanager
+def tokens_file_lock(path: TokensPath) -> Iterator[None]:
+    """Hold the lock that serialises changes to the tokens file.
+
+    It is `<file>.lock` beside the file (mode 600), held with `flock`, so two
+    token commands run at the same moment change the file one after the other.
+    The server never takes it: it only reads, and the file is replaced whole.
+    """
+    given = Path(path)
+    lock = given.parent / f"{given.name}{LOCK_SUFFIX}"
+    try:
+        descriptor = os.open(
+            lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600
+        )
+    except OSError as error:
+        raise _fault(
+            path, f"its lock file cannot be opened ({error.strerror})"
+        ) from None
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)  # closing releases the lock
 
 
 def write_tokens_file(path: TokensPath, entries: Sequence[Entry]) -> None:
     """Replace the tokens file as a whole with these entries, with mode 600.
 
     The folder must exist; it is not created. A crash leaves the old file or the
-    new one, and at worst a stray `.tokens-*.tmp` file, which the next write
-    removes.
+    new one, and at worst a stray `.tokens-*.tmp` file, which
+    `remove_stray_temporaries` removes under the lock. A caller that reads, then
+    writes, holds `tokens_file_lock` around both.
     """
     folder = Path(path).parent
     if not folder.is_dir():
         raise _fault(path, "its folder does not exist")
-    _remove_stray_temporaries(folder)
     document = {"version": FILE_VERSION, "tokens": [e.to_json() for e in entries]}
     text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     temporary = folder / f"{TEMP_PREFIX}{secrets.token_hex(8)}{TEMP_SUFFIX}"
@@ -271,8 +341,12 @@ def _sync_folder(folder: Path) -> None:
         os.close(descriptor)
 
 
-def _remove_stray_temporaries(folder: Path) -> None:
-    """Remove temporary files an interrupted write left behind; they are ours."""
-    for stray in folder.glob(f"{TEMP_PREFIX}*{TEMP_SUFFIX}"):
+def remove_stray_temporaries(path: TokensPath) -> None:
+    """Remove temporary files an interrupted write left beside the tokens file.
+
+    Call it only while holding `tokens_file_lock`: a temporary file of a write
+    in progress is then not there to be removed.
+    """
+    for stray in Path(path).parent.glob(f"{TEMP_PREFIX}*{TEMP_SUFFIX}"):
         if stray.is_file() and not stray.is_symlink():
             stray.unlink(missing_ok=True)

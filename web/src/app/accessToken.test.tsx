@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url": "http://127.0.0.1:3000/"}
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -231,9 +232,9 @@ describe("the dialog", () => {
     opener.remove();
   });
 
-  test("with storage refused, it says the token will not be remembered", () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new DOMException("refused", "SecurityError");
+  test("with storage that reads but refuses writes, it says the token will not be remembered", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
     });
     renderDialog();
     expect(
@@ -358,6 +359,35 @@ describe("remembered in this browser", () => {
     expect(inLane("Propose")).toEqual([A]);
     expect(tokenDialog()).toBeNull();
     expect(screen.getByRole("button", { name: "Access token" })).toBeTruthy();
+  });
+
+  test("storage that reads but refuses writes: never said to be saved in this browser", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    const { server, user } = await openBoard([O]);
+    await moveA();
+    expect(
+      screen.getByText("This browser will not remember the token after a reload."),
+    ).toBeTruthy();
+    await user.click(screen.getByLabelText("Token"));
+    await user.paste(O);
+    await user.click(screen.getByRole("button", { name: "Save token" }));
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Access token" }));
+    const dialog = tokenDialog() as HTMLElement;
+    expect(dialog.textContent).not.toContain("saved in this browser");
+    expect(dialog.textContent).toContain("saved for this page");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await moveA();
+    expect(server.writes().at(-1)?.authorization).toBe(`Bearer ${O}`);
+  });
+
+  test("at 127.0.0.1 the dialog holds no link to another address", async () => {
+    const { user } = await openBoard([O]);
+    await moveA();
+    expect(within(tokenDialog() as HTMLElement).queryAllByRole("link")).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
   });
 
   test("with storage refused, the token lasts for the page only", async () => {

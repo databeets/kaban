@@ -1501,6 +1501,10 @@ dialog.token-dialog {
 .token-dialog input[aria-invalid="true"] {
   border-color: var(--bad);
 }
+.token-dialog a {
+  color: var(--focus);
+  overflow-wrap: anywhere;
+}
 .token-acts {
   display: flex;
   gap: 6px;

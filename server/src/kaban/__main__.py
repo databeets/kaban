@@ -8,7 +8,6 @@ import logging
 import logging.config
 import os
 import sys
-from pathlib import Path
 from typing import NoReturn
 
 from kaban.config import TOKENS_FILE_SETTING, ConfigError, Settings, load_settings
@@ -94,18 +93,16 @@ def _check_tokens_file(settings: Settings) -> tuple[int, list[str]] | None:
     Returns the number of tokens and their distinct actors, or None when
     identity is off. Any fault stops the start. Nothing is written.
     """
-    from kaban.tokens import TokensFileError, read_tokens_file
+    from kaban.tokens import TokensFileError, lies_inside, read_tokens_file
 
     path = settings.tokens_file
     if path is None:
         return None
-    given = Path(path)
-    place = given.parent.resolve() / given.name
     for folder, setting in (
         (settings.data_dir, "KABAN_DATA_DIR"),
         (settings.web_dir, "KABAN_WEB_DIR"),
     ):
-        if folder is not None and place.is_relative_to(Path(folder).resolve()):
+        if folder is not None and lies_inside(path, folder):
             _fail(f"{TOKENS_FILE_SETTING} {path} lies inside {setting} {folder}")
     try:
         entries = read_tokens_file(path)

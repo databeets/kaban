@@ -12,7 +12,7 @@ from kaban.events import (
     UpdatedEvent,
     WorkflowReplaced,
 )
-from kaban.identity import ActorClaim, as_claim
+from kaban.identity import ActorClaim
 from kaban.models import (
     EDITABLE_FIELDS,
     Board,
@@ -88,10 +88,11 @@ class InvalidError(ServiceError):
 class BoardService:
     """One writer: check, build the new value, save, then publish, all under a lock.
 
-    Every write names its actor with an `ActorClaim` (a plain name counts as a
-    claim without proof). The claim is resolved after the write's own 400
-    checks and before the workflow's rules, and the resolved name is the one
-    the workflow judges and the event carries.
+    Every write names its actor with an `ActorClaim`; `ActorClaim.unproven` is
+    the only way to name one without proof (identity off, and tests). The claim
+    is resolved after the write's own 400 checks and before the workflow's
+    rules, and the resolved name is the one the workflow judges and the event
+    carries.
     """
 
     def __init__(
@@ -138,16 +139,12 @@ class BoardService:
         key: str,
         name: str,
         workflow: Workflow | None = None,
-        actor: ActorClaim | str | None = None,
+        *,
+        actor: ActorClaim,
     ) -> Board:
-        """Create a board, with its own workflow or (without one) the default.
-
-        The HTTP layer always passes the request's claim. A creation records no
-        actor, so a direct caller may leave it out.
-        """
+        """Create a board, with its own workflow or (without one) the default."""
         async with self._lock:
-            if actor is not None:
-                self._resolve(actor)
+            self._resolve(actor)
             if self._store.get_board(key) is not None:
                 raise ConflictError("a board with that key already exists")
             board = self._build(
@@ -156,9 +153,7 @@ class BoardService:
             await self._save_board(board, workflow)
             return board
 
-    async def create_card(
-        self, board: str, new: NewCard, actor: ActorClaim | str
-    ) -> Card:
+    async def create_card(self, board: str, new: NewCard, actor: ActorClaim) -> Card:
         async with self._lock:
             self.get_board(board)
             self._check_dependencies(board, new.depends_on)
@@ -205,7 +200,7 @@ class BoardService:
         card_id: str,
         changes: CardChanges,
         revision: int,
-        actor: ActorClaim | str,
+        actor: ActorClaim,
     ) -> Card:
         """Replace the named fields of a card, if `revision` is still current.
 
@@ -255,7 +250,7 @@ class BoardService:
         board: str,
         card_id: str,
         lane: str,
-        actor: ActorClaim | str,
+        actor: ActorClaim,
         revision: int | None = None,
     ) -> Card:
         """Move a card, if the board's workflow allows it to this actor.
@@ -294,7 +289,7 @@ class BoardService:
             return moved
 
     async def replace_workflow(
-        self, board: str, workflow: Workflow, actor: ActorClaim | str
+        self, board: str, workflow: Workflow, actor: ActorClaim
     ) -> Workflow:
         """Make `workflow` the board's workflow; only an owner may.
 
@@ -342,10 +337,16 @@ class BoardService:
             )
             return workflow
 
-    def _resolve(self, actor: ActorClaim | str) -> str:
+    def _resolve(self, actor: ActorClaim) -> str:
         """The name a write is made as: 400 when missing or invalid with identity
-        off, `ActorMismatchError` (403) when it is not the token's actor."""
-        return self._build(as_claim(actor).resolve)
+        off, `ActorMismatchError` (403) when it is not the token's actor.
+
+        Only a claim is taken, never a plain name, so no entry point can name an
+        actor without saying whether it was proven.
+        """
+        if not isinstance(actor, ActorClaim):
+            raise TypeError("a write needs an ActorClaim, not a plain name")
+        return self._build(actor.resolve)
 
     def _check_lane(self, board: str, lane: str) -> None:
         """A 400 for a lane the board's workflow does not have."""

@@ -21,7 +21,9 @@ TOKEN_FORM = "kaban_ and 64 lowercase hexadecimal characters"
 # A token file holds 70 characters and a line break; anything much longer is not
 # one, and is not read whole.
 MAX_TOKEN_FILE_BYTES = 4096
-LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+# `[::1]` is not one: the server listens on 127.0.0.1 only, so the same port on
+# `::1` is free for any local program to listen on and catch a token.
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
 
 
 def _setting(env: Mapping[str, str], name: str) -> str | None:
@@ -161,7 +163,8 @@ def _read_token_file(path: str) -> str:
 def check_token_transport(address: str, token: Token | None) -> None:
     """Refuse to send a token in clear text to another machine.
 
-    Plain `http://` is allowed only to `127.0.0.1`, `localhost` and `[::1]`.
+    Plain `http://` is allowed only to `127.0.0.1` and `localhost`; for
+    `localhost` the client connects to 127.0.0.1 alone (see `Client`).
     """
     if token is None:
         return
@@ -169,5 +172,5 @@ def check_token_transport(address: str, token: Token | None) -> None:
     if parts.scheme == "http" and parts.hostname not in LOOPBACK_HOSTS:
         raise UsageError(
             f"will not send the access token from {token.source} over plain http "
-            "to a host other than 127.0.0.1, localhost or [::1]; use https"
+            "to a host other than 127.0.0.1 or localhost; use https"
         )

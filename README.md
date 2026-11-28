@@ -145,7 +145,9 @@ A workflow file changed by hand while the server runs (or added, or removed) is 
 
 With identity off, the default, every write names its `actor` and the server believes it. With identity on, every write must carry an access token, and the write is made as that token's actor, whatever the body says. A board's workflow then judges the proven name, so the dispatcher's token cannot make a move the workflow keeps for the owner, and only an owner's token can replace a workflow.
 
-Reads stay open: board and card lists, cards, workflows, the event stream and the web app need no token, with identity on or off. The server listens on `127.0.0.1` only and keeps its `Host` and `Origin` checks, so web pages and other machines cannot reach it. Tokens decide who may change the board, not who may see it.
+Reads stay open: board and card lists, cards, workflows, the event stream and the web app need no token, with identity on or off. The server listens on `127.0.0.1` only, so other machines cannot reach it, and its `Host` and `Origin` checks keep other sites' pages from writing through your browser. A web page you open can still make your browser send it requests the Origin check lets through, such as reads, so tokens keep nothing private: they decide who may change the board, not who may see it.
+
+With identity on, any valid token may create a board, and so name itself an owner of that new board: rights come from each board's own workflow, which says which names are owners and dispatchers. A token is not limited to the boards that exist when it is made.
 
 What identity does not stop: a program that runs as your own user, with your file access, can still read your token from your shell's file or environment or from the browser's profile, add its own token for `owner` with `kaban-server token add`, edit card files in the data directory directly, or restart the server without `KABAN_TOKENS_FILE`. Identity separates actors only when they run without your file access, such as an agent in a sandbox or a container that is handed only its own token.
 
@@ -159,13 +161,13 @@ export KABAN_TOKENS_FILE=~/.config/kaban/tokens.json
 Manage tokens with the server's own command, run from the repository root with the same `KABAN_TOKENS_FILE`, whether or not the server is running:
 
 ```
-uv run --project server kaban-server token add owner > ~/.config/kaban/owner-cli-token
+(umask 077; uv run --project server kaban-server token add owner > ~/.config/kaban/owner-cli-token)
 uv run --project server kaban-server token add dispatcher
 uv run --project server kaban-server token list
 uv run --project server kaban-server token remove 0a1b2c3d
 ```
 
-- `token add <actor>` creates the tokens file if needed (mode 600), prints the new token alone on standard output, and its `id` on standard error. The token is shown only then, so save it at once: `>` writes exactly the token and a line break to a file. An actor may have several tokens, each with its own `id`.
+- `token add <actor>` creates the tokens file if needed (mode 600), prints the new token alone on standard output, and its `id` on standard error. The token is shown only then, so save it at once: `>` writes exactly the token and a line break to a file, and `umask 077` in the same subshell makes that file private from the moment it exists. Concurrent `token add` and `token remove` commands take turns, through a lock file beside the tokens file (`tokens.json.lock`). An actor name is at most 100 characters. An actor may have several tokens, each with its own `id`.
 - `token list` prints one line per token: `id`, `actor` and `created`, separated by tabs. It never prints a token or a hash.
 - `token remove <id>` removes one token; exit code 1 when no token has that `id`.
 - Exit code 2 for a usage error, an unset `KABAN_TOKENS_FILE`, a folder that does not exist, or a tokens file that cannot be used. `kaban-server` with any argument other than `token ...` is a usage error and starts nothing.
@@ -185,7 +187,7 @@ With identity on:
 Switching identity on, before anything runs unattended:
 
 1. Create the private folder and set `KABAN_TOKENS_FILE` in your shell, as above.
-2. `kaban-server token add owner > ~/.config/kaban/owner-cli-token`, then `chmod 600 ~/.config/kaban/owner-cli-token` and set `KABAN_TOKEN_FILE` to that file in your shell profile (see "Command-line client").
+2. `(umask 077; kaban-server token add owner > ~/.config/kaban/owner-cli-token)`, and set `KABAN_TOKEN_FILE` to that file in your shell profile (see "Command-line client").
 3. `kaban-server token add owner` again for the web board, and keep the printed token at hand for the first change you make there.
 4. `kaban-server token add <name>` for each agent or dispatcher name, and hand each token to that actor only.
 5. Start the server with `KABAN_TOKENS_FILE` set. It names the actors it found in one line on standard error. A start with a bad tokens file, or one inside the data directory or the web app folder, prints one line naming the setting or the file and exits 2.
@@ -247,10 +249,11 @@ For a server with actor identity on (see "Actor identity"), give the client your
 
 ```
 export KABAN_TOKEN_FILE=~/.config/kaban/owner-cli-token
-# or: export KABAN_TOKEN=kaban_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  (made up)
 ```
 
-The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`); reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1`, `localhost` or `[::1]` is a usage error (exit 2) before any request. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
+Prefer `KABAN_TOKEN_FILE`. Do not type a real token into an `export KABAN_TOKEN=...` line: the shell keeps it in its history file. `KABAN_TOKEN` is meant for a harness that sets the environment itself.
+
+The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`); reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
 
 Commands, with the board and actor taken from the settings above (examples are for a server on port 4100):
 
@@ -357,7 +360,7 @@ Both forward `/api` to the Kaban server at `http://127.0.0.1:${KABAN_PORT:-4100}
 
 Open the app at `http://127.0.0.1:<port>` or `http://localhost:<port>`, never over `https`, a LAN address or another host name: the Kaban server refuses any other `Host` or `Origin` (421 and 403), and the app then tells you which address to use.
 
-Against a server with actor identity on, the board asks for an access token the first time a change is refused for the lack of one: the change is undone, a notice explains why, and the `Access token` dialog opens. Paste a token made with `kaban-server token add owner` (it must belong to `owner`, the name the board sends), choose `Save token`, then make the change again; the board does not repeat it by itself. The token is kept in this browser's local storage under `kaban.accessToken`, for this address only, so `127.0.0.1` and `localhost` each need it once; if the browser refuses site storage, it lasts until the page is reloaded, and the dialog says so. It is sent on changes only, never on reads, and never shown again: the top bar's `Access token` control opens the dialog to replace it (`Save token`) or remove it (`Forget token`). Against a server with identity off, none of this appears.
+Against a server with actor identity on, the board asks for an access token the first time a change is refused for the lack of one: the change is undone, a notice explains why, and the `Access token` dialog opens. Paste a token made with `kaban-server token add owner` (it must belong to `owner`, the name the board sends), choose `Save token`, then make the change again; the board does not repeat it by itself. Open the board at `http://127.0.0.1:<port>` when you use a token: over plain HTTP the page takes, keeps and sends a token only at that address (or over HTTPS). At `localhost` or any other host the dialog offers no field, only a link to the same page at `127.0.0.1`, and changes go without a token. The token is kept in this browser's local storage under `kaban.accessToken`; if the browser refuses to store it, it lasts until the page is reloaded, and the dialog says so before you save. It is sent on changes only, never on reads, and never shown again: the top bar's `Access token` control opens the dialog to replace it (`Save token`) or remove it (`Forget token`). Against a server with identity off, none of this appears.
 
 The preview server sends the same `Content-Security-Policy` and `X-Content-Type-Options: nosniff` as the Kaban server will when it serves the app (the policy allows no inline scripts or styles, no `eval` and no form submission). The development server does not, because its live-reload code is injected inline, so check policy problems on the preview server. The server itself serves the built app only after the change `add-web-app-serving`; until then use the two commands above.
 

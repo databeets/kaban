@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url": "http://127.0.0.1:3000/"}
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { madeUpToken } from "../test/tokens";
 import {
@@ -94,4 +95,21 @@ test("a refused save does not let an older stored token come back", () => {
   saveToken(newer);
   expect(getToken()).toBe(newer);
   expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+});
+
+test("storage that reads but refuses writes does not work, and keeps no token", () => {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  expect(storageWorks()).toBe(false);
+  const token = madeUpToken();
+  saveToken(token);
+  expect(getToken()).toBe(token);
+  expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+  expect(window.localStorage.length).toBe(0);
+});
+
+test("the probe leaves nothing in storage", () => {
+  expect(storageWorks()).toBe(true);
+  expect(window.localStorage.length).toBe(0);
 });

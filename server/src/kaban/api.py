@@ -329,7 +329,7 @@ def create_app(
         """The write's actor claim: the token's actor, found by the safety layer,
         and the body's `actor`."""
         if not identity_on:
-            return ActorClaim(proven=None, declared=declared)
+            return ActorClaim.unproven(declared)
         proven = proven_actor(request.scope)
         if proven is None:  # a write that escaped the token check: fail closed
             raise RuntimeError("a write reached a route without a checked token")
@@ -364,7 +364,7 @@ def create_app(
         body = await read_body(request, board_create)
         workflow = _workflow(body.workflow) if body.has_workflow else None
         board = await service.create_board(
-            body.key, body.name, workflow, claim(request, body.actor)
+            body.key, body.name, workflow, actor=claim(request, body.actor)
         )
         return board_json(board)
 

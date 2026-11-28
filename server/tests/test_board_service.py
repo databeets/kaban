@@ -15,6 +15,7 @@ from kaban.board_service import (
     NotFoundError,
 )
 from kaban.events import Event, EventHub, EventIdGenerator, Subscription
+from kaban.identity import ActorClaim
 from kaban.markdown_store import MarkdownStore
 from kaban.models import (
     Board,
@@ -131,7 +132,9 @@ def events(subscription: Subscription) -> list[Event]:
 def test_create_board() -> None:
     async def scenario(s: Setup) -> None:
         listener = s.listen()
-        board = await s.service.create_board("alpha", "Alpha")
+        board = await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         assert s.store.boards["alpha"] == board
         assert board.created == "2026-11-27T18:00:00Z"
         assert events(listener) == []
@@ -141,10 +144,14 @@ def test_create_board() -> None:
 
 def test_duplicate_board_is_refused() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         saves = s.store.saves
         with pytest.raises(ConflictError):
-            await s.service.create_board("alpha", "Other")
+            await s.service.create_board(
+                "alpha", "Other", actor=ActorClaim.unproven("owner")
+            )
         assert s.store.saves == saves
         assert s.store.boards["alpha"].name == "Alpha"
 
@@ -153,9 +160,13 @@ def test_duplicate_board_is_refused() -> None:
 
 def test_create_card() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         listener = s.listen()
-        card = await s.service.create_card("alpha", NewCard(title="T", body="b"), "me")
+        card = await s.service.create_card(
+            "alpha", NewCard(title="T", body="b"), ActorClaim.unproven("me")
+        )
         assert (card.id, card.lane, card.revision) == ("task-0001", "inbox", 1)
         assert card.created == card.updated == "2026-11-27T18:00:00Z"
         assert s.store.cards[("alpha", "task-0001")] == card
@@ -169,24 +180,36 @@ def test_create_card() -> None:
 
 def test_create_card_refusals_save_nothing_and_emit_nothing() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
-        await s.service.create_board("beta", "Beta")
-        other = await s.service.create_card("beta", NewCard(title="B"), "me")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
+        await s.service.create_board("beta", "Beta", actor=ActorClaim.unproven("owner"))
+        other = await s.service.create_card(
+            "beta", NewCard(title="B"), ActorClaim.unproven("me")
+        )
         listener = s.listen()
         saves = s.store.saves
         with pytest.raises(NotFoundError):
-            await s.service.create_card("nosuch", NewCard(title="T"), "me")
-        with pytest.raises(InvalidError):
             await s.service.create_card(
-                "alpha", NewCard(title="T", depends_on=("task-0099",)), "me"
+                "nosuch", NewCard(title="T"), ActorClaim.unproven("me")
             )
         with pytest.raises(InvalidError):
             await s.service.create_card(
-                "alpha", NewCard(title="T", depends_on=(other.id,)), "me"
+                "alpha",
+                NewCard(title="T", depends_on=("task-0099",)),
+                ActorClaim.unproven("me"),
+            )
+        with pytest.raises(InvalidError):
+            await s.service.create_card(
+                "alpha",
+                NewCard(title="T", depends_on=(other.id,)),
+                ActorClaim.unproven("me"),
             )
         assert s.store.saves == saves
         assert events(listener) == []
-        card = await s.service.create_card("alpha", NewCard(title="T"), "me")
+        card = await s.service.create_card(
+            "alpha", NewCard(title="T"), ActorClaim.unproven("me")
+        )
         assert card.id == "task-0002"
 
     run(scenario)
@@ -194,10 +217,16 @@ def test_create_card_refusals_save_nothing_and_emit_nothing() -> None:
 
 def test_dependency_on_same_board_is_stored() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
-        first = await s.service.create_card("alpha", NewCard(title="A"), "me")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
+        first = await s.service.create_card(
+            "alpha", NewCard(title="A"), ActorClaim.unproven("me")
+        )
         second = await s.service.create_card(
-            "alpha", NewCard(title="B", depends_on=(first.id,)), "me"
+            "alpha",
+            NewCard(title="B", depends_on=(first.id,)),
+            ActorClaim.unproven("me"),
         )
         assert second.depends_on == (first.id,)
 
@@ -206,13 +235,17 @@ def test_dependency_on_same_board_is_stored() -> None:
 
 def test_move_card() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         card = await s.service.create_card(
-            "alpha", NewCard(title="T", body="b", impact=2), "me"
+            "alpha", NewCard(title="T", body="b", impact=2), ActorClaim.unproven("me")
         )
         listener = s.listen()
         s.clock.advance(60)
-        moved = await s.service.move_card("alpha", card.id, "propose", "agent")
+        moved = await s.service.move_card(
+            "alpha", card.id, "propose", ActorClaim.unproven("agent")
+        )
         assert moved == replace(
             card,
             lane="propose",
@@ -232,12 +265,21 @@ def test_move_card() -> None:
 
 def test_same_lane_move_changes_nothing() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
-        card = await s.service.create_card("alpha", NewCard(title="T"), "me")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
+        card = await s.service.create_card(
+            "alpha", NewCard(title="T"), ActorClaim.unproven("me")
+        )
         listener = s.listen()
         saves = s.store.saves
         s.clock.advance(60)
-        assert await s.service.move_card("alpha", card.id, "inbox", "me") == card
+        assert (
+            await s.service.move_card(
+                "alpha", card.id, "inbox", ActorClaim.unproven("me")
+            )
+            == card
+        )
         assert s.store.saves == saves
         assert events(listener) == []
 
@@ -246,17 +288,27 @@ def test_same_lane_move_changes_nothing() -> None:
 
 def test_move_refusals_leave_everything_untouched() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
-        await s.service.create_board("beta", "Beta")
-        card = await s.service.create_card("beta", NewCard(title="T"), "me")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
+        await s.service.create_board("beta", "Beta", actor=ActorClaim.unproven("owner"))
+        card = await s.service.create_card(
+            "beta", NewCard(title="T"), ActorClaim.unproven("me")
+        )
         listener = s.listen()
         saves = s.store.saves
         with pytest.raises(NotFoundError):
-            await s.service.move_card("nosuch", card.id, "propose", "me")
+            await s.service.move_card(
+                "nosuch", card.id, "propose", ActorClaim.unproven("me")
+            )
         with pytest.raises(NotFoundError):
-            await s.service.move_card("alpha", card.id, "propose", "me")
+            await s.service.move_card(
+                "alpha", card.id, "propose", ActorClaim.unproven("me")
+            )
         with pytest.raises(NotFoundError):
-            await s.service.move_card("beta", "task-0999", "propose", "me")
+            await s.service.move_card(
+                "beta", "task-0999", "propose", ActorClaim.unproven("me")
+            )
         assert s.store.saves == saves
         assert s.store.cards[("beta", card.id)] == card
         assert events(listener) == []
@@ -266,12 +318,20 @@ def test_move_refusals_leave_everything_untouched() -> None:
 
 def test_card_with_dependency_in_inbox_can_move() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
-        first = await s.service.create_card("alpha", NewCard(title="A"), "me")
-        second = await s.service.create_card(
-            "alpha", NewCard(title="B", depends_on=(first.id,)), "me"
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
         )
-        moved = await s.service.move_card("alpha", second.id, "implement", "me")
+        first = await s.service.create_card(
+            "alpha", NewCard(title="A"), ActorClaim.unproven("me")
+        )
+        second = await s.service.create_card(
+            "alpha",
+            NewCard(title="B", depends_on=(first.id,)),
+            ActorClaim.unproven("me"),
+        )
+        moved = await s.service.move_card(
+            "alpha", second.id, "implement", ActorClaim.unproven("me")
+        )
         assert moved.lane == "implement"
 
     run(scenario)
@@ -279,11 +339,15 @@ def test_card_with_dependency_in_inbox_can_move() -> None:
 
 def test_concurrent_creates_get_consecutive_ids_and_ordered_events() -> None:
     async def scenario(s: Setup) -> None:
-        await s.service.create_board("alpha", "Alpha")
+        await s.service.create_board(
+            "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+        )
         listener = s.listen()
         cards = await asyncio.gather(
             *(
-                s.service.create_card("alpha", NewCard(title=f"C{n}"), "me")
+                s.service.create_card(
+                    "alpha", NewCard(title=f"C{n}"), ActorClaim.unproven("me")
+                )
                 for n in range(20)
             )
         )
@@ -302,9 +366,13 @@ def test_event_ids_keep_their_order_across_a_restart(tmp_path: Path) -> None:
             hub = EventHub()
             service = BoardService(MarkdownStore(data_dir), hub, EventIdGenerator())
             if not service.list_boards():
-                await service.create_board("alpha", "Alpha")
+                await service.create_board(
+                    "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+                )
             listener = hub.subscribe()
-            await service.create_card("alpha", NewCard(title="T"), "me")
+            await service.create_card(
+                "alpha", NewCard(title="T"), ActorClaim.unproven("me")
+            )
             event = listener.queue.get_nowait()
             assert event is not None
             return event.id

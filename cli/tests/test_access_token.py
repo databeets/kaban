@@ -6,6 +6,7 @@ Tokens are made up at run time. The real server is in
 
 import json
 import secrets
+import socket
 import threading
 import time
 from collections.abc import Callable
@@ -183,7 +184,13 @@ def test_plain_http_to_a_named_host(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 @pytest.mark.parametrize(
-    "address", ["http://192.168.0.9:4100", "http://127.0.0.2:4100", "http://[::2]:1"]
+    "address",
+    [
+        "http://192.168.0.9:4100",
+        "http://127.0.0.2:4100",
+        "http://[::2]:1",
+        "http://[::1]:4100",
+    ],
 )
 def test_plain_http_to_other_addresses_is_refused(address: str) -> None:
     token = settings.Token(made_up_token(), "KABAN_TOKEN")
@@ -198,7 +205,6 @@ def test_plain_http_to_other_addresses_is_refused(address: str) -> None:
         "http://127.0.0.1:4100",
         "http://localhost:4100",
         "http://LOCALHOST:4100",
-        "http://[::1]:4100",
     ],
 )
 def test_https_and_loopback_are_allowed(address: str) -> None:
@@ -501,3 +507,69 @@ def test_help_names_the_settings(capsys: pytest.CaptureFixture[str]) -> None:
     result = run(capsys, "--help")
     assert result.code == 0
     assert "KABAN_TOKEN " in result.out and "KABAN_TOKEN_FILE" in result.out
+
+
+# Review fix: no token over plain http to `::1`
+
+
+class SixListener:
+    """A listener on `[::1]` at a given port, as another local program could run."""
+
+    def __init__(self, port: int) -> None:
+        self.sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("::1", port))
+        self.sock.listen(8)
+        self.sock.settimeout(0.5)
+
+    def connected(self) -> bool:
+        try:
+            conn, _ = self.sock.accept()
+        except TimeoutError:
+            return False
+        conn.close()
+        return True
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+def test_plain_http_to_ipv6_loopback_is_refused_without_a_connection(
+    capsys: pytest.CaptureFixture[str], closed_port: int
+) -> None:
+    listener = SixListener(closed_port)
+    try:
+        result = run(
+            capsys,
+            "card", "add", "A", "--board", "alpha",
+            "--url", f"http://[::1]:{closed_port}",
+            env={"KABAN_TOKEN": made_up_token()},
+        )  # fmt: skip
+        assert result.code == 2 and result.out == "" and result.err
+        assert not listener.connected()
+    finally:
+        listener.close()
+
+
+def test_localhost_with_a_token_goes_to_127_0_0_1_only(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(Reply(201, card()))
+    listener = SixListener(server.port)
+    token = made_up_token()
+    try:
+        for _ in range(3):
+            result = run(
+                capsys,
+                "card", "add", "A", "--board", "alpha",
+                "--url", f"http://localhost:{server.port}",
+                env={"KABAN_TOKEN": token},
+            )  # fmt: skip
+            assert result.code == 0, result.err
+        assert not listener.connected()
+    finally:
+        listener.close()
+    assert len(server.seen) == 3
+    for seen in server.seen:
+        assert seen.headers["host"] == f"localhost:{server.port}"
+        assert seen.headers["authorization"] == f"Bearer {token}"

@@ -396,7 +396,9 @@ def test_created_for_the_owner_only(tmp_path: Path) -> None:
     assert mode_of(path) == 0o600
     add_token(path, "dispatcher")
     assert mode_of(path) == 0o600
-    assert sorted(p.name for p in path.parent.iterdir()) == ["tokens.json"]
+    names = sorted(p.name for p in path.parent.iterdir())
+    assert names == ["tokens.json", "tokens.json.lock"]
+    assert mode_of(path.parent / "tokens.json.lock") == 0o600
 
 
 def test_empty_actor(tmp_path: Path) -> None:
@@ -623,3 +625,174 @@ def test_a_relative_setting_works_for_commands_and_server(tmp_path: Path) -> Non
         (tmp_path / "keys" / "tokens.json").chmod(0o644)
         assert create(server.url, "A", owner).status_code == 503
     assert given in server.output()
+
+
+# Review fixes: a FIFO never blocks, containment by file identity, hard links
+
+
+def test_a_fifo_at_the_tokens_path_stops_the_start_at_once(tmp_path: Path) -> None:
+    path = keys_folder(tmp_path) / "tokens.json"
+    os.mkfifo(path, 0o600)
+    started = time.monotonic()
+    result = start_fails(
+        base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=path)
+    )
+    assert result.status == 2 and str(path) in result.stderr
+    assert time.monotonic() - started < 10
+
+
+def test_a_fifo_while_running_refuses_writes_and_reads_go_on(tmp_path: Path) -> None:
+    path = keys_folder(tmp_path) / "tokens.json"
+    owner = add_token(path, "owner")
+    env = base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=path)
+    with running_server(tmp_path, env) as server:
+        make_alpha(server.url, owner)
+        path.rename(path.with_name("away.json"))
+        os.mkfifo(path, 0o600)
+        for _ in range(2):
+            refused = httpx.post(
+                f"{server.url}{CARDS}",
+                json={"title": "A"},
+                headers={"Authorization": f"Bearer {owner}"},
+                timeout=5,
+            )
+            assert refused.status_code == 503
+            assert (
+                httpx.get(f"{server.url}/api/v1/boards", timeout=5).status_code == 200
+            )
+
+
+def test_a_tokens_file_in_the_data_directory_spelled_in_other_case(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "Data"
+    data.mkdir()
+    other = tmp_path / "dATA"
+    if not other.exists():
+        pytest.skip("this file system tells letter case apart")
+    path = valid_file(other / "tokens.json")
+    result = start_fails(base_env(KABAN_DATA_DIR=data, KABAN_TOKENS_FILE=path))
+    assert result.status == 2 and "KABAN_DATA_DIR" in result.stderr
+
+
+def test_a_tokens_file_hard_linked_into_the_web_folder(tmp_path: Path) -> None:
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<!doctype html>")
+    path = valid_file(keys_folder(tmp_path) / "tokens.json", [entry_for(new_token())])
+    os.link(path, web / "tokens.json")
+    result = start_fails(
+        base_env(
+            KABAN_DATA_DIR=tmp_path / "data", KABAN_WEB_DIR=web, KABAN_TOKENS_FILE=path
+        )
+    )
+    assert result.status == 2 and "hard link" in result.stderr
+
+
+def test_a_hard_link_made_while_running_refuses_writes(tmp_path: Path) -> None:
+    path = keys_folder(tmp_path) / "tokens.json"
+    owner = add_token(path, "owner")
+    env = base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=path)
+    with running_server(tmp_path, env) as server:
+        make_alpha(server.url, owner)
+        os.link(path, tmp_path / "copy.json")
+        assert create(server.url, "A", owner).status_code == 503
+        (tmp_path / "copy.json").unlink()
+        assert create(server.url, "B", owner).status_code == 201
+
+
+# Review fixes: concurrent adds, actor names
+
+
+def test_a_dozen_concurrent_adds_all_store_their_token(tmp_path: Path) -> None:
+    path = keys_folder(tmp_path) / "tokens.json"
+    env = base_env(KABAN_TOKENS_FILE=path)
+    processes = [
+        subprocess.Popen(
+            [*SERVER_COMMAND, "token", "add", f"agent:{n}"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for n in range(12)
+    ]
+    printed = []
+    for process in processes:
+        out, _ = process.communicate(timeout=30)
+        assert process.returncode == 0
+        printed.append(out.removesuffix("\n"))
+    stored = {e["sha256"] for e in json.loads(path.read_text())["tokens"]}
+    assert len(stored) == 12
+    for token in printed:
+        assert hashlib.sha256(token.encode()).hexdigest() in stored
+    leftovers = [p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")]
+    assert leftovers == []
+    env = base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=path)
+    with running_server(tmp_path, env) as server:
+        make_alpha(server.url, printed[0])
+        assert all(create(server.url, "A", t).status_code == 201 for t in printed)
+
+
+def test_a_token_actor_of_101_code_points_is_refused(tmp_path: Path) -> None:
+    path = keys_folder(tmp_path) / "tokens.json"
+    result = token_command(path, "add", "x" * 101)
+    assert result.status == 2 and result.stdout == "" and not path.exists()
+    assert token_command(path, "add", "x" * 100).status == 0
+
+
+def test_actor_names_are_printed_escaped(tmp_path: Path) -> None:
+    path = keys_folder(tmp_path) / "tokens.json"
+    rlo, esc_like = chr(0x202E), chr(0x2066)
+    name = f"agent{rlo}evil{esc_like}"
+    added = token_command(path, "add", name)
+    assert added.status == 0
+    listed = token_command(path, "list")
+    removed_id = json.loads(path.read_text())["tokens"][0]["id"]
+    removed = token_command(path, "remove", removed_id)
+    for text in (added.stderr, listed.stdout, removed.stderr):
+        assert rlo not in text and esc_like not in text
+        assert "agent\\u202eevil\\u2066" in text
+
+
+def test_request_text_reaches_the_log_escaped_and_not_decoded(tmp_path: Path) -> None:
+    path = keys_folder(tmp_path) / "tokens.json"
+    owner = add_token(path, "owner")
+    env = base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=path)
+    query = "?q=x%0Aforged-line%1B%5B31m"
+    every = "".join(f"%{ord(c):02x}" for c in owner)  # all 70 characters escaped
+    with running_server(tmp_path, env) as server:
+        make_alpha(server.url, owner)
+        for target in (
+            f"/api/v1/boards{query}",
+            "/api/v1/boards/x%0Aforged-line%1B%5B31m/cards",
+            f"/api/v1/boards{query}&t={every}",
+            f"/api/v1/boards/{every}/cards{query}",
+        ):
+            httpx.get(f"{server.url}{target}")
+            httpx.post(f"{server.url}{target}", json={"title": "A"})
+    output = server.output()
+    assert chr(0x1B) not in output
+    assert not any(line.startswith("forged-line") for line in output.splitlines())
+    assert "%0Aforged-line%1B%5B31m" in output  # written as sent, not decoded
+    assert owner.removeprefix("kaban_") not in output and every not in output
+    assert HEX_RUN.search(output) is None
+
+
+@pytest.mark.parametrize("kind", ["fifo", "device", "folder", "link"])
+def test_a_tokens_path_that_is_no_regular_file(tmp_path: Path, kind: str) -> None:
+    folder = keys_folder(tmp_path)
+    path = folder / "tokens.json"
+    if kind == "fifo":
+        os.mkfifo(path, 0o600)
+    elif kind == "device":
+        path = Path("/dev/null")
+    elif kind == "folder":
+        path.mkdir(mode=0o700)
+    else:
+        path.symlink_to(valid_file(folder / "real.json"))
+    started = time.monotonic()
+    result = start_fails(
+        base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=path)
+    )
+    assert result.status != 0 and time.monotonic() - started < 5

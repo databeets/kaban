@@ -32,6 +32,15 @@ class ActorClaim:
     proven: str | None
     declared: str | None
 
+    @classmethod
+    def unproven(cls, name: str | None) -> ActorClaim:
+        """A name nobody proved: what a server with identity off believes.
+
+        Only the identity-off path and tests may build one. An entry point that
+        knows who is acting (a token, say) builds `ActorClaim(proven=..., ...)`.
+        """
+        return cls(proven=None, declared=name)
+
     def resolve(self) -> str:
         """The name the write is made as.
 
@@ -46,10 +55,3 @@ class ActorClaim:
         if self.declared is not None and self.declared != self.proven:
             raise ActorMismatchError(self.declared, self.proven)
         return self.proven
-
-
-def as_claim(actor: ActorClaim | str) -> ActorClaim:
-    """A plain name is a claim without proof, as from a server without identity."""
-    if isinstance(actor, ActorClaim):
-        return actor
-    return ActorClaim(proven=None, declared=actor)

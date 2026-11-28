@@ -270,8 +270,13 @@ def test_stray_temporary_files_are_removed(tmp_path: Path) -> None:
     other = tmp_path / "keep.tmp"
     other.write_text("not ours")
     write_tokens_file(tmp_path / "t.json", [])
+    assert stray.exists()  # a plain write leaves it: it may be another's write
+    with tokens.tokens_file_lock(tmp_path / "t.json"):
+        tokens.remove_stray_temporaries(tmp_path / "t.json")
     assert not stray.exists() and other.exists()
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["keep.tmp", "t.json"]
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert names == ["keep.tmp", "t.json", "t.json.lock"]
+    assert stat.S_IMODE((tmp_path / "t.json.lock").stat().st_mode) == 0o600
 
 
 def test_the_file_holds_no_token(tmp_path: Path) -> None:
@@ -320,3 +325,34 @@ def test_every_entry_is_compared(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hmac, "compare_digest", counting)
     assert find_actor(entries, token) == "owner"
     assert len(calls) == 3
+
+
+def test_a_fifo_is_refused_without_waiting(tmp_path: Path) -> None:
+    path = tmp_path / "t.json"
+    os.mkfifo(path, 0o600)
+    assert "not a regular file" in refusal(path)
+
+
+def test_a_second_hard_link_is_refused(tmp_path: Path) -> None:
+    path = write_json(tmp_path / "t.json", valid_document(entry()))
+    os.link(path, tmp_path / "other.json")
+    assert "hard link" in refusal(path)
+
+
+def test_lies_inside_judges_by_identity(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    (data / "sub").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(data)
+    assert tokens.lies_inside(data / "sub" / "t.json", data)
+    assert tokens.lies_inside(tmp_path / "alias" / "t.json", data)
+    assert tokens.lies_inside(data / "sub" / ".." / "t.json", data)
+    assert not tokens.lies_inside(tmp_path / "t.json", data)
+    assert not tokens.lies_inside(data / "t.json", tmp_path / "missing")
+
+
+def test_an_actor_name_of_more_than_100_code_points_is_refused(tmp_path: Path) -> None:
+    long_name = "a" * 101
+    path = write_json(tmp_path / "t.json", valid_document(entry(actor=long_name)))
+    assert long_name not in refusal(path)
+    write_json(tmp_path / "ok.json", valid_document(entry(actor="a" * 100)))
+    assert read_tokens_file(tmp_path / "ok.json")[0].actor == "a" * 100

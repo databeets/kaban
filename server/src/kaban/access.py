@@ -97,12 +97,13 @@ def refusal_response(scope: Scope, verdict: Verdict) -> JSONResponse | None:
             {"error": UNAVAILABLE_MESSAGE}, status_code=UNAVAILABLE_STATUS
         )
     if verdict.refusal is not None:
-        # The path without the query; the log filter hides any token in it.
+        # The path as sent, without the query and not percent-decoded; the log
+        # filter hides any token in it and escapes control characters.
         logger.info(
             "kaban: write refused: no valid access token (%s) %s %s",
             verdict.refusal.value,
             scope["method"],
-            scope["path"],
+            sent_path(scope),
         )
         return JSONResponse(
             {"error": UNAUTHORIZED_MESSAGE},
@@ -110,6 +111,15 @@ def refusal_response(scope: Scope, verdict: Verdict) -> JSONResponse | None:
             headers={"WWW-Authenticate": CHALLENGE},
         )
     return None
+
+
+def sent_path(scope: Scope) -> str:
+    """The request's path as the client sent it, percent-encoding kept."""
+    raw = scope.get("raw_path")
+    if isinstance(raw, bytes) and raw:
+        return raw.decode("latin-1").split("?", 1)[0]
+    path: str = scope["path"]
+    return path
 
 
 def set_actor(scope: Scope, actor: str) -> None:

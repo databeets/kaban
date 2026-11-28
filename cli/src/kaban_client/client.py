@@ -183,7 +183,16 @@ class Client:
         parts = urlsplit(self.address)
         if parts.scheme == "https":
             return HTTPSConnection(parts.hostname or "", parts.port, timeout=timeout)
-        return HTTPConnection(parts.hostname or "", parts.port, timeout=timeout)
+        return HTTPConnection(self._connect_host(), parts.port, timeout=timeout)
+
+    def _connect_host(self) -> str:
+        """Where a plain-http request goes. With a token, `localhost` means
+        127.0.0.1 and nothing else: the name may resolve to `::1` first, where
+        the server does not listen and any local program could."""
+        host = urlsplit(self.address).hostname or ""
+        if self._token is not None and host == "localhost":
+            return "127.0.0.1"
+        return host
 
     def _raise_if_expired(self, exchange: _Exchange) -> None:
         """Headers or body cut off by the clock can look like a complete, odd
@@ -227,6 +236,9 @@ class Client:
             }
             if self._token is not None and method in WRITE_METHODS:
                 headers["Authorization"] = f"Bearer {self._token}"
+            if connection.host != urlsplit(self.address).hostname:
+                # Connected to 127.0.0.1 for `localhost`: the Host stays as written.
+                headers["Host"] = urlsplit(self.address).netloc
             payload = None
             if body is not None:
                 payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
