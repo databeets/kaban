@@ -118,8 +118,8 @@ Rejected: writing `null` unquoted, which the file form refuses and the client's 
 `definition_from_bytes(raw)`:
 
 1. More than 262,144 bytes: refused. Not UTF-8: refused.
-2. If the first character other than white space is `{`, try JSON with `object_pairs_hook` refusing a repeated key and `parse_constant` refusing `NaN` and the infinities. Valid JSON whose top is an object is the definition, with every JSON value allowed. A repeated key or a constant is refused at once (it is JSON, just bad JSON). Any other JSON error falls through to step 3, so a flow-style YAML mapping such as `{start: todo, lanes: [...]}` still works.
-3. Otherwise, the YAML reader of decision 3.
+2. If the first character other than white space is `{`, try JSON with `object_pairs_hook` refusing a repeated key and `parse_constant` refusing `NaN` and the infinities. Valid JSON whose top is an object is the definition, with every JSON value allowed. A repeated key or a constant is refused at once (it is JSON, just bad JSON). Any other JSON error is refused too, with exit 2 and a message that gives the position: a file whose first character other than white space (and other than a byte order mark at its very start) is `{` is JSON and never YAML, so a flow-style YAML mapping at the top, such as `{start: todo, lanes: [...]}`, is refused as invalid JSON (changed after the checks were written: falling through to YAML let a file such as one holding `NaN` be sent). A JSON file nested more than 64 levels deep, or holding a number the client cannot hold exactly as written, is refused the same way, in the client's own words.
+3. Otherwise (the first such character is not `{`), the YAML reader of decision 3.
 
 Rejected: telling the two apart by file extension, which standard input does not have.
 
@@ -176,3 +176,11 @@ uv run pytest
 ## Migration Plan
 
 Additive. Existing commands and outputs are unchanged, except that a 409 with `lanes` now carries them. After the build, reinstall the client (`uv tool install --editable --reinstall ./cli`), because `pyproject.toml` gains a dependency. Rollback is reverting the change; no data is touched.
+
+
+## After the independent code review
+
+- A workflow path that is not a regular file (a named pipe, a device, a directory) is refused with exit 2 without waiting for it to be written to; the file is opened so that it cannot block.
+- `workflow show` refuses, with exit 6 and the hint to use `--json`, a definition with a key of more than 1,000 characters once written in the file form: the YAML library does not read longer simple keys back.
+- An error message quotes at most a short piece of the offending text, never a whole scalar.
+- The install step of the run-through (`uv tool install`) is not run during the build: it changes the owner's machine and is left for his acceptance.
