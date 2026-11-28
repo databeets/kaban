@@ -283,6 +283,7 @@ def test_move_card() -> None:
             lane_revision=2,
             previous_lane="inbox",
             updated="2026-11-27T18:01:00Z",
+            lane_entered="2026-11-27T18:01:00Z",
         )
         assert s.store.cards[("alpha", card.id)] == moved
         [event] = events(listener)
