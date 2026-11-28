@@ -7,6 +7,8 @@ import type {
   Card,
   CardCreate,
   CardCreated,
+  CardDetail,
+  CardEdit,
   CardMove,
   JsonType,
 } from "./types";
@@ -19,6 +21,8 @@ export type ApiResult<T> =
   | { ok: true; value: T }
   | { ok: false; kind: "refused"; status: number; error: string }
   | { ok: false; kind: "address"; status: number; error: string }
+  /** An edit based on an old revision (`card` is the card as it is now), or on a card file changed by hand (`card` is null). */
+  | { ok: false; kind: "conflict"; error: string; card: CardDetail | null }
   | { ok: false; kind: "unreachable" };
 
 export type Failure = Exclude<ApiResult<never>, { ok: true }>;
@@ -73,6 +77,10 @@ function isCardCreated(value: unknown): value is CardCreated {
   return matchesShape(value, cardCreatedFields) && isCard(value);
 }
 
+function isCardDetail(value: unknown): value is CardDetail {
+  return isCardCreated(value);
+}
+
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null
     ? (value as Record<string, unknown>)[key]
@@ -86,7 +94,19 @@ export interface Client {
   createBoard: (key: string, name: string) => Promise<ApiResult<Board>>;
   listCards: (board: string) => Promise<ApiResult<Card[]>>;
   createCard: (board: string, fields: Omit<CardCreate, "actor">) => Promise<ApiResult<CardCreated>>;
-  moveCard: (board: string, id: string, lane: LaneSlug) => Promise<ApiResult<Card>>;
+  /** `revision` is sent only when given: the move is then refused when the card has changed. */
+  moveCard: (
+    board: string,
+    id: string,
+    lane: LaneSlug,
+    revision?: number,
+  ) => Promise<ApiResult<Card>>;
+  getCard: (board: string, id: string) => Promise<ApiResult<CardDetail>>;
+  editCard: (
+    board: string,
+    id: string,
+    fields: Omit<CardEdit, "actor">,
+  ) => Promise<ApiResult<CardDetail>>;
 }
 
 export function createClient(
@@ -94,10 +114,12 @@ export function createClient(
   timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Client {
   async function request<T>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     path: string,
     body: object | undefined,
     parse: (json: unknown) => T | undefined,
+    /** Makes a 409 a `conflict` carrying the current card when the answer holds one. */
+    conflictCard?: (json: unknown) => CardDetail | null,
   ): Promise<ApiResult<T>> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -133,6 +155,14 @@ export function createClient(
         }
         // A gateway that cannot reach the server answers 502 or 504: that is no answer from it.
         if (response.status === 502 || response.status === 504) return UNREACHABLE;
+        if (response.status === 409 && conflictCard !== undefined) {
+          return {
+            ok: false,
+            kind: "conflict",
+            error: error !== "" ? error : "The server answered 409",
+            card: conflictCard(json),
+          };
+        }
         // Any other status is the server's answer, a refusal, even without a JSON body.
         return {
           ok: false,
@@ -175,10 +205,28 @@ export function createClient(
         isCardCreated(json) ? json : undefined,
       );
     },
-    moveCard: (board, id, lane) => {
+    moveCard: (board, id, lane, revision) => {
       const body: CardMove = { lane, actor: ACTOR };
+      if (revision !== undefined) body.revision = revision;
       return request("POST", `/api/v1/boards/${enc(board)}/cards/${enc(id)}/move`, body, (json) =>
         isCard(json) ? json : undefined,
+      );
+    },
+    getCard: (board, id) =>
+      request("GET", `/api/v1/boards/${enc(board)}/cards/${enc(id)}`, undefined, (json) =>
+        isCardDetail(json) ? json : undefined,
+      ),
+    editCard: (board, id, fields) => {
+      const body: CardEdit = { ...fields, actor: ACTOR };
+      return request(
+        "PATCH",
+        `/api/v1/boards/${enc(board)}/cards/${enc(id)}`,
+        body,
+        (json) => (isCardDetail(json) ? json : undefined),
+        (json) => {
+          const current = field(json, "card");
+          return isCardDetail(current) ? current : null;
+        },
       );
     },
   };

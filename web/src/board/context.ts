@@ -18,8 +18,14 @@ export interface BoardApi {
   flashId: string | null;
   /** A card waiting for the owner's confirmation, shown as the dragged-away original. */
   confirmingId: string | null;
-  /** Starts a move, asking first when it leaves a gate. `keyboard` returns focus to the card. */
-  requestMove: (id: string, to: LaneSlug, keyboard: boolean) => void;
+  /**
+   * Starts a move, asking first when it leaves a gate. `keyboard` returns focus to the card.
+   * `revision` is the one the move is based on, sent so that a changed card refuses the move; the
+   * card panel gives it, the board does not.
+   */
+  requestMove: (id: string, to: LaneSlug, keyboard: boolean, revision?: number) => void;
+  /** Opens the card's panel. */
+  openCard: (id: string) => void;
   /** Brings a card into view and focuses it, opening the Archive rail when needed. */
   jumpTo: (id: string) => void;
 }

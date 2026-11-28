@@ -1,5 +1,5 @@
 import type { CardCreate } from "../api/types";
-import { textProblem } from "../api/text";
+import { dutyNameProblem, textProblem, titleProblem } from "../api/text";
 
 export type FieldName = "title" | "dutyName" | "goal" | "repo" | "source";
 
@@ -43,14 +43,11 @@ export function buildCreateRequest(values: ComposerValues): Built {
   const repo = values.repo.trim();
   const source = values.source.trim();
 
-  if (title === "") errors.title = "A title is required.";
-  const titleProblem = textProblem(values.title);
-  if (titleProblem !== undefined) errors.title = titleProblem;
+  const titleMessage = titleProblem(values.title);
+  if (titleMessage !== undefined) errors.title = titleMessage;
   if (values.type === "duty") {
-    if (dutyName === "") errors.dutyName = "A duty needs a name.";
-    else if (/\s/u.test(dutyName)) errors.dutyName = "A duty name cannot contain spaces.";
-    const problem = textProblem(values.dutyName);
-    if (problem !== undefined) errors.dutyName = problem;
+    const dutyMessage = dutyNameProblem(values.dutyName);
+    if (dutyMessage !== undefined) errors.dutyName = dutyMessage;
   }
   for (const [name, raw] of [
     ["goal", values.goal],
@@ -72,4 +69,11 @@ export function buildCreateRequest(values: ComposerValues): Built {
   if (source !== "") body.source = source;
   if (values.dependsOn.length > 0) body.depends_on = [...values.dependsOn];
   return { ok: true, body };
+}
+
+/** The distinct non-empty values, sorted: the suggestions a field offers. */
+export function distinct(values: readonly (string | null)[]): string[] {
+  return [
+    ...new Set(values.filter((value): value is string => value !== null && value !== "")),
+  ].sort();
 }

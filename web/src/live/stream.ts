@@ -1,4 +1,4 @@
-import type { CardMovedEvent } from "../api/types";
+import type { CardEvent } from "../api/types";
 import { isLaneSlug } from "../lanes";
 
 export const STREAM_URL = "/api/v1/events/stream";
@@ -25,14 +25,17 @@ export function connectionLabel(info: ConnectionInfo, now: number): ConnectionLa
 export interface EventSourceLike {
   onopen: ((event: Event) => void) | null;
   onerror: ((event: Event) => void) | null;
-  addEventListener(type: "card.moved", listener: (event: MessageEvent<string>) => void): void;
+  addEventListener(
+    type: "card.moved" | "card.updated",
+    listener: (event: MessageEvent<string>) => void,
+  ): void;
   close: () => void;
 }
 
 export interface StreamHandlers {
   /** Every open, including the first: re-read the board list and every board's cards. */
   onOpen: () => void;
-  onEvent: (event: CardMovedEvent) => void;
+  onEvent: (event: CardEvent) => void;
   onState: (info: ConnectionInfo) => void;
   /** After an error: does the shown board still exist? */
   checkBoard: () => Promise<"present" | "gone" | "unknown">;
@@ -57,8 +60,8 @@ export interface Stream {
   info: () => ConnectionInfo;
 }
 
-/** Parses an event defensively; anything that is not a well-formed `card.moved` is null. */
-export function parseEvent(data: string): CardMovedEvent | null {
+/** Parses an event defensively; anything that is not a well-formed `card.moved` or `card.updated` is null. */
+export function parseEvent(data: string): CardEvent | null {
   let value: unknown;
   try {
     value = JSON.parse(data);
@@ -67,14 +70,30 @@ export function parseEvent(data: string): CardMovedEvent | null {
   }
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
-  const { kind, board, card, lane, from, revision, at } = record;
-  if (kind !== "card.moved") return null;
+  const { kind, board, card, lane, from, revision, at, fields } = record;
+  if (kind !== "card.moved" && kind !== "card.updated") return null;
   if (typeof board !== "string" || typeof card !== "string") return null;
   if (!/^[a-z]{4}-[0-9]{4,}$/.test(card)) return null;
   if (!isLaneSlug(lane)) return null;
-  if (from !== null && !isLaneSlug(from)) return null;
   if (typeof revision !== "number" || !Number.isInteger(revision)) return null;
   if (typeof at !== "string") return null;
+  if (kind === "card.updated") {
+    if (!Array.isArray(fields) || !fields.every((name) => typeof name === "string")) return null;
+    return {
+      id: typeof record["id"] === "string" ? record["id"] : "",
+      at,
+      source: typeof record["source"] === "string" ? record["source"] : "",
+      kind,
+      board,
+      card,
+      lane,
+      revision,
+      fields,
+      key: typeof record["key"] === "string" ? record["key"] : "",
+      actor: typeof record["actor"] === "string" ? record["actor"] : "",
+    };
+  }
+  if (from !== null && !isLaneSlug(from)) return null;
   return {
     id: typeof record["id"] === "string" ? record["id"] : "",
     at,
@@ -124,11 +143,13 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
       setConnection({ state: "live", lostAt: null });
       handlers.onOpen();
     };
-    current.addEventListener("card.moved", (message) => {
-      if (source !== current) return;
-      const event = parseEvent(message.data);
-      if (event !== null) handlers.onEvent(event);
-    });
+    for (const type of ["card.moved", "card.updated"] as const) {
+      current.addEventListener(type, (message) => {
+        if (source !== current) return;
+        const event = parseEvent(message.data);
+        if (event !== null) handlers.onEvent(event);
+      });
+    }
     current.onerror = () => {
       if (source !== current) return;
       closeSource();

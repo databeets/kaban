@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Card } from "../api/types";
 import { LANES, laneName } from "../lanes";
 import type { LaneSlug } from "../lanes";
@@ -93,10 +93,25 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
       event.preventDefault();
       const target = neighbour(event.key === "ArrowRight" ? 1 : -1);
       if (target !== undefined && !locked && !moving) api.requestMove(card.id, target, true);
-    } else if (event.key === "Enter" && !locked && !moving) {
+    } else if (event.key === "Enter") {
       event.preventDefault();
-      setMenuOpen(true);
+      api.openCard(card.id);
     }
+  };
+
+  // A click on the card, away from its own controls and not the end of a text selection, opens it.
+  const onClick = (event: MouseEvent<HTMLLIElement>) => {
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest("button, a, [role=menu]") !== null) return;
+    const selection = window.getSelection();
+    if (
+      selection !== null &&
+      !selection.isCollapsed &&
+      event.currentTarget.contains(selection.anchorNode)
+    ) {
+      return;
+    }
+    api.openCard(card.id);
   };
 
   const meta: ReactNode[] = [];
@@ -152,8 +167,9 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
           )
           .join(", ")}.`
       : "",
+    "Enter opens the card.",
     !locked && !moving
-      ? "Shift with the left or right arrow moves it to the neighbouring lane. Enter opens the move menu."
+      ? "Shift with the left or right arrow moves it to the neighbouring lane, or use its move control."
       : "",
   ]
     .filter((part) => part !== "")
@@ -168,6 +184,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
       data-moving={moving ? "true" : undefined}
       data-marker={marker?.kind}
       onKeyDown={onKeyDown}
+      onClick={onClick}
       {...api.dnd.cardProps(card.id, !locked && !moving)}
     >
       <div className="c-top">

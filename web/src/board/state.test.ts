@@ -336,3 +336,97 @@ describe("an unreadable dependency", () => {
     expect(said(gone)).toContain("task-0002 unblocked");
   });
 });
+
+describe("edits made elsewhere and saves of the page's own", () => {
+  const A = "task-0001";
+  const read = (revision: number, title: string, overrides = {}): Action => ({
+    type: "cardRead",
+    card: makeCard({ id: A, revision, title, ...overrides }),
+    now: NOW,
+  });
+
+  test("a card read with a higher revision replaces the card's fields and marks it updated", () => {
+    const state = run([
+      loaded(makeCard({ id: A, title: "Old", revision: 1 })),
+      read(2, "New", { goal: "g1", lane: "propose" }),
+    ]);
+    expect(state.cards[A]).toMatchObject({
+      title: "New",
+      goal: "g1",
+      lane: "propose",
+      revision: 2,
+    });
+    expect(state.markers[A]).toEqual({ kind: "updated", until: NOW + MARKER_MS });
+  });
+
+  test("a read never takes the board backwards, and an equal revision changes nothing", () => {
+    const loadedState = run([loaded(makeCard({ id: A, title: "Newest", revision: 3 }))]);
+    expect(run([read(2, "Older")], loadedState)).toBe(loadedState);
+    expect(run([read(3, "Same")], loadedState)).toBe(loadedState);
+  });
+
+  test("a read of a card the page does not hold is left alone", () => {
+    const state = run([loaded(makeCard({ id: "task-0002" })), read(2, "New")]);
+    expect(state.cards[A]).toBeUndefined();
+  });
+
+  test("while the page's own save waits, a read is not marked", () => {
+    const state = run([
+      loaded(makeCard({ id: A, revision: 1 })),
+      { type: "saveStarted", id: A },
+      read(2, "Mine"),
+    ]);
+    expect(state.cards[A]?.title).toBe("Mine");
+    expect(state.markers[A]).toBeUndefined();
+  });
+
+  test("a save's answer is applied at once, unmarked, and ends the save", () => {
+    const state = run([
+      loaded(makeCard({ id: A, title: "Old", revision: 1 })),
+      { type: "saveStarted", id: A },
+      { type: "cardSaved", card: makeCard({ id: A, title: "New", revision: 2 }), now: NOW },
+    ]);
+    expect(state.cards[A]?.title).toBe("New");
+    expect(state.markers[A]).toBeUndefined();
+    expect(state.saving).toEqual({});
+  });
+
+  test("a save's answer does not take the board backwards", () => {
+    const state = run([
+      loaded(makeCard({ id: A, title: "Newer", revision: 5 })),
+      { type: "cardSaved", card: makeCard({ id: A, title: "Late", revision: 3 }), now: NOW },
+    ]);
+    expect(state.cards[A]?.title).toBe("Newer");
+  });
+
+  test("a save that ends without an answer clears its mark of ownership", () => {
+    const state = run([
+      loaded(makeCard({ id: A })),
+      { type: "saveStarted", id: A },
+      { type: "saveEnded", id: A },
+    ]);
+    expect(state.saving).toEqual({});
+  });
+
+  test("an edit event for a card the page does not hold marks it and asks for a re-read", () => {
+    const state = run([loaded(), { type: "updatedUnknown", card: A, now: NOW }]);
+    expect(state.markers[A]?.kind).toBe("updated");
+    expect(state.rereadSeq).toBe(1);
+  });
+
+  test("a saved edit that frees a blocked card marks and announces it", () => {
+    const state = run([
+      loaded(
+        makeCard({ id: A, lane: "propose" }),
+        makeCard({ id: "task-0002", lane: "implement", depends_on: [A] }),
+      ),
+      {
+        type: "cardSaved",
+        card: makeCard({ id: "task-0002", lane: "implement", depends_on: [], revision: 2 }),
+        now: NOW,
+      },
+    ]);
+    expect(state.markers["task-0002"]?.kind).toBe("unblocked");
+    expect(said(state)).toContain("task-0002 unblocked");
+  });
+});

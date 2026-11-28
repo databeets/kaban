@@ -1,22 +1,50 @@
 export type Route =
-  { kind: "root" } | { kind: "board"; key: string } | { kind: "other"; path: string };
+  | { kind: "root" }
+  | { kind: "board"; key: string }
+  /** A board with the panel open for one card; `id` is whatever the address holds. */
+  | { kind: "card"; key: string; id: string }
+  | { kind: "other"; path: string };
 
-/** `/` and `/index.html` are the root; `/boards/<key>` names a board; anything else is not ours. */
+function decode(part: string): string | null {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `/` and `/index.html` are the root; `/boards/<key>` names a board; `/boards/<key>/cards/<id>`
+ * names a board with a card open; anything else is not ours.
+ */
 export function parsePath(pathname: string): Route {
   if (pathname === "/" || pathname === "/index.html") return { kind: "root" };
+  const cardMatch = /^\/boards\/([^/]+)\/cards\/([^/]+)\/?$/.exec(pathname);
+  if (cardMatch?.[1] !== undefined && cardMatch[2] !== undefined) {
+    const key = decode(cardMatch[1]);
+    const id = decode(cardMatch[2]);
+    if (key !== null && id !== null) return { kind: "card", key, id };
+    return { kind: "other", path: pathname };
+  }
   const match = /^\/boards\/([^/]+)\/?$/.exec(pathname);
   if (match?.[1] !== undefined) {
-    try {
-      return { kind: "board", key: decodeURIComponent(match[1]) };
-    } catch {
-      return { kind: "other", path: pathname };
-    }
+    const key = decode(match[1]);
+    if (key !== null) return { kind: "board", key };
   }
   return { kind: "other", path: pathname };
 }
 
+/** The key of the board a route shows, if it shows one. */
+export function routeBoardKey(route: Route): string | null {
+  return route.kind === "board" || route.kind === "card" ? route.key : null;
+}
+
 export function boardPath(key: string): string {
   return `/boards/${encodeURIComponent(key)}`;
+}
+
+export function cardPath(key: string, id: string): string {
+  return `${boardPath(key)}/cards/${encodeURIComponent(id)}`;
 }
 
 export function pushPath(path: string): void {
