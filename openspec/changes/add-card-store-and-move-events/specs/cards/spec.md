@@ -1,0 +1,224 @@
+# Spec Delta
+
+## Purpose
+
+Lets a caller create, list and move cards on a board over HTTP, so that the board holds the factory's work items and each one sits in exactly one of the seven lanes.
+
+## ADDED Requirements
+
+### Requirement: Card fields
+A card returned by the API SHALL be a JSON object with exactly the keys `id`, `board`, `title`, `lane`, `type`, `goal`, `impact`, `urgency`, `source`, `repo`, `change`, `depends_on`, `ai_budget_usd`, `external_ref`, `revision`, `created`, `updated`. An unset optional field SHALL be `null`, except `depends_on`, which SHALL be a list (`[]` when empty). A card returned by create SHALL also have `body`.
+
+#### Scenario: Created card has every field
+- **GIVEN** a board `alpha` exists
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"title": "Fix the login page", "actor": "owner"}`
+- **THEN** the response body has exactly the keys `id`, `board`, `title`, `lane`, `type`, `goal`, `impact`, `urgency`, `source`, `repo`, `change`, `depends_on`, `ai_budget_usd`, `external_ref`, `revision`, `created`, `updated` and `body`
+- **AND** `board` is `"alpha"`, `depends_on` is `[]`, `body` is `""`, and `type`, `goal`, `impact`, `urgency`, `source`, `repo`, `change`, `ai_budget_usd` and `external_ref` are `null`
+
+### Requirement: Timestamps
+`created` and `updated` SHALL be RFC 3339 timestamps in UTC with whole seconds, in exactly the form `YYYY-MM-DDTHH:MM:SSZ`.
+
+#### Scenario: Timestamp form
+- **WHEN** a client creates a card
+- **THEN** its `created` and `updated` each match `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`
+
+### Requirement: Lanes
+A card's `lane` SHALL be one of the slugs `inbox`, `propose`, `approve`, `implement`, `verify`, `needs-input`, `archive`, on every board. Any other value SHALL be refused wherever a lane is accepted.
+
+#### Scenario: Card can be in every lane
+- **GIVEN** a card on board `alpha`
+- **WHEN** the client moves it in turn to `propose`, `approve`, `implement`, `verify`, `needs-input`, `archive` and `inbox`
+- **THEN** each move answers 200 with `lane` equal to the requested slug
+
+### Requirement: Create a card
+`POST /boards/<board>/cards` with a JSON body SHALL create a card on that board and answer 201 with it. The body SHALL contain `title` (a non-empty single-line string) and `actor` (a non-empty string), and MAY contain `body` (a string, default empty) and the optional fields. The new card SHALL be in lane `inbox` at revision 1, with `created` equal to `updated`.
+
+#### Scenario: Create succeeds
+- **GIVEN** a board `alpha` exists
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"title": "Fix the login page", "actor": "owner", "body": "The button does nothing.", "impact": 2}`
+- **THEN** the response status is 201
+- **AND** the body has `title` `"Fix the login page"`, `board` `"alpha"`, `lane` `"inbox"`, `revision` 1, `impact` 2, `body` `"The button does nothing."`, and `created` equal to `updated`
+
+### Requirement: Card ids
+Every card id SHALL match `^[a-z]{4}-[0-9]{4,}$`: a four-letter prefix, a hyphen and a number. In this version the prefix SHALL always be `task`. The number SHALL be written in decimal, zero-padded to four digits, with more digits only when needed (`task-0001`, `task-9999`, `task-10000`). One counter SHALL serve every board on the server.
+
+#### Scenario: First card on a fresh server
+- **GIVEN** the server is started on an empty data directory and board `alpha` is created
+- **WHEN** a client creates a card on `alpha`
+- **THEN** the card's `id` is `task-0001`
+
+#### Scenario: Ids are shared across boards
+- **GIVEN** boards `alpha` and `beta` exist and the last card created on the server has number `n`
+- **WHEN** a client creates a card on `alpha`, then one on `beta`, then one on `alpha`
+- **THEN** their ids carry the numbers `n+1`, `n+2` and `n+3`, each written as `task-` plus the number zero-padded to four digits
+
+#### Scenario: Ids grow past four digits
+- **GIVEN** 9999 cards have been created on a fresh server
+- **WHEN** a client creates one more card
+- **THEN** its `id` is `task-10000`
+
+### Requirement: Card numbers are never reused
+Each new card's number SHALL be one more than that of the last card created on the server, including across restarts. A refused create SHALL NOT use up a number.
+
+#### Scenario: Ids are not reused after a restart
+- **GIVEN** the last card created on the server has number `n`, and the server was stopped and started again on the same data directory
+- **WHEN** a client creates a card
+- **THEN** the card's number is `n+1`
+
+#### Scenario: Refused create uses no number
+- **GIVEN** the last card created on the server has number `n`
+- **WHEN** a create on `alpha` is refused with 400 and then a valid create on `alpha` succeeds
+- **THEN** the new card's number is `n+1`
+
+### Requirement: Optional field values
+On create: `type` SHALL be `change`, `note` or `duty:<name>` with a non-empty name; `impact` and `urgency` SHALL be JSON integers from 1 to 3 (not booleans, decimals or strings); `ai_budget_usd` SHALL be a non-negative JSON number (not a boolean or string), meaning a budget in US dollars; `goal`, `source`, `repo`, `change` and `external_ref` SHALL be strings, with no check of their content. Any other value SHALL be refused.
+
+#### Scenario: Goal accepts any string
+- **WHEN** a client creates a card with `"goal": "sideways"`
+- **THEN** the response status is 201 and `goal` is `"sideways"`
+
+#### Scenario: AI budget is stored and returned
+- **WHEN** a client creates a card with `"ai_budget_usd": 2.5`
+- **THEN** the response status is 201 and `ai_budget_usd` is `2.5`
+
+#### Scenario: Out-of-range impact is refused
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"title": "A", "actor": "owner", "impact": 5}`
+- **THEN** the response status is 400
+- **AND** no file is added under `boards/alpha/cards/` in the data directory and no event is emitted
+
+#### Scenario: Boolean impact is refused
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"title": "A", "actor": "owner", "impact": true}`
+- **THEN** the response status is 400 and no file is added under `boards/alpha/cards/`
+
+#### Scenario: Negative budget is refused
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"title": "A", "actor": "owner", "ai_budget_usd": -1}`
+- **THEN** the response status is 400 and no file is added under `boards/alpha/cards/`
+
+### Requirement: Dependencies
+On create, `depends_on` MAY be given as a JSON array of card ids. Each id SHALL name an existing card on the same board, and no id SHALL appear twice; otherwise the create SHALL be refused. The server SHALL store and return the list in the order given. It SHALL NOT compute whether a card is blocked or refuse a move because of its dependencies.
+
+#### Scenario: Dependency is stored and returned
+- **GIVEN** card `<a>` exists on board `alpha`
+- **WHEN** a client creates a card on `alpha` with `"depends_on": ["<a>"]`
+- **THEN** the response status is 201 and `depends_on` is `["<a>"]`
+- **AND** `GET /boards/alpha/cards` shows the new card with `depends_on` `["<a>"]`
+
+#### Scenario: Dependency on a missing card is refused
+- **GIVEN** no card `task-999999` exists
+- **WHEN** a client creates a card on `alpha` with `"depends_on": ["task-999999"]`
+- **THEN** the response status is 400 and no file is added under `boards/alpha/cards/`
+
+#### Scenario: Dependency on another board is refused
+- **GIVEN** card `<b>` exists on board `beta`
+- **WHEN** a client creates a card on `alpha` with `"depends_on": ["<b>"]`
+- **THEN** the response status is 400 and no file is added under `boards/alpha/cards/`
+
+#### Scenario: Dependencies do not block moves
+- **GIVEN** card `<c>` on `alpha` depends on card `<a>`, and `<a>` is in `inbox`
+- **WHEN** a client moves `<c>` to `implement`
+- **THEN** the response status is 200 with `lane` `"implement"`
+
+### Requirement: Invalid create is refused without effect
+A create SHALL be refused with 400 when the body is not a JSON object, when `title` is missing, empty, only whitespace or contains a line break, when `actor` is missing or empty, or when the body has a key other than `title`, `actor`, `body`, `type`, `goal`, `impact`, `urgency`, `source`, `repo`, `change`, `depends_on`, `ai_budget_usd` and `external_ref`. A refused create SHALL write nothing and emit no event.
+
+#### Scenario: Missing title
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"actor": "owner"}`
+- **THEN** the response status is 400
+- **AND** no file is added under `boards/alpha/cards/`, `GET /boards/alpha/cards` returns the same cards as before, and no event is emitted
+
+#### Scenario: Missing actor on create
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"title": "Fix the login page"}`
+- **THEN** the response status is 400 and no file is added under `boards/alpha/cards/`
+
+#### Scenario: Server-assigned field in a create
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"title": "A", "actor": "owner", "lane": "implement"}`
+- **THEN** the response status is 400 and no file is added under `boards/alpha/cards/`
+
+### Requirement: Error responses
+Every refused request SHALL answer with a JSON object containing a string `error` describing the reason.
+
+#### Scenario: Refusal has an error message
+- **WHEN** a client sends `POST /boards/alpha/cards` with `{"actor": "owner"}`
+- **THEN** the response body is a JSON object whose `error` is a non-empty string
+
+### Requirement: List cards
+`GET /boards/<board>/cards` SHALL answer 200 with a JSON object `{"cards": [...]}` holding every card on that board, each with the card fields and without `body`, in ascending order of card number (oldest first). With `?lane=<slug>` it SHALL hold exactly the board's cards in that lane, in the same order.
+
+#### Scenario: Created card is listed
+- **GIVEN** a client created a card on `alpha` and got its `id`
+- **WHEN** the client sends `GET /boards/alpha/cards`
+- **THEN** `cards` contains one entry with that `id`, equal to the create response without `body`
+
+#### Scenario: Oldest first
+- **GIVEN** a client created three cards on `alpha`, one after another
+- **WHEN** the client sends `GET /boards/alpha/cards`
+- **THEN** `cards` lists them in the order they were created, with ascending numbers
+
+#### Scenario: Cards stay on their board
+- **GIVEN** one card on board `alpha` and one card on board `beta`
+- **WHEN** a client sends `GET /boards/alpha/cards`
+- **THEN** `cards` holds exactly the `alpha` card
+
+#### Scenario: Filter by lane
+- **GIVEN** three cards in `inbox` and one card moved to `propose`, all on `alpha`
+- **WHEN** a client sends `GET /boards/alpha/cards?lane=inbox`
+- **THEN** `cards` holds exactly the three `inbox` cards
+
+#### Scenario: Unknown lane in filter
+- **WHEN** a client sends `GET /boards/alpha/cards?lane=done`
+- **THEN** the response status is 400
+
+### Requirement: Move a card
+`POST /boards/<board>/cards/<id>/move` with a JSON body `{"lane": <slug>, "actor": <string>}` SHALL put the card in that lane and answer 200 with the card. When the lane differs from the card's current lane, the move SHALL increase `revision` by exactly one and set `updated` to the time of the move, and SHALL leave every other field and the body unchanged.
+
+#### Scenario: Move changes lane and revision
+- **GIVEN** a card in `inbox` at revision 1 on `alpha`
+- **WHEN** a client sends `POST /boards/alpha/cards/<id>/move` with `{"lane": "propose", "actor": "agent:triage"}`
+- **THEN** the response status is 200 with `lane` `"propose"` and `revision` 2
+- **AND** `GET /boards/alpha/cards?lane=propose` contains the card and `GET /boards/alpha/cards?lane=inbox` does not
+
+#### Scenario: Move keeps other fields
+- **GIVEN** a card created with `title`, `body`, `impact` and `depends_on` set
+- **WHEN** it is moved to `implement`
+- **THEN** the response has the same `id`, `board`, `title`, `impact`, `depends_on` and `created` as before, and `updated` is not earlier than before
+
+#### Scenario: Revisions count lane changes
+- **GIVEN** a card at revision 4
+- **WHEN** it is moved to a different lane
+- **THEN** its `revision` is 5
+
+### Requirement: Move to the current lane changes nothing
+A move to the lane the card is already in SHALL answer 200 with the card unchanged: same `revision`, same `updated`, no change to its file, and no event.
+
+#### Scenario: Same-lane move
+- **GIVEN** a card in `propose` at revision 2
+- **WHEN** a client moves it to `propose`
+- **THEN** the response status is 200 with `revision` 2
+- **AND** the card file is byte-for-byte unchanged and no event is emitted
+
+### Requirement: Invalid move is refused without effect
+A move SHALL answer 404 when the board has no card with the given id (including a card that exists on another board), and 400 when the body is not a JSON object, `lane` is missing or not one of the seven slugs, or `actor` is missing or empty. A refused move SHALL leave every card file byte-for-byte unchanged and emit no event.
+
+#### Scenario: Move to an unknown lane
+- **GIVEN** a card in `inbox`
+- **WHEN** a client sends `POST /boards/alpha/cards/<id>/move` with `{"lane": "done", "actor": "owner"}`
+- **THEN** the response status is 400
+- **AND** the card file is byte-for-byte unchanged and no event is emitted
+
+#### Scenario: Move of a card that does not exist
+- **GIVEN** no card has the id `task-999999`
+- **WHEN** a client sends `POST /boards/alpha/cards/task-999999/move` with `{"lane": "propose", "actor": "owner"}`
+- **THEN** the response status is 404
+- **AND** no file is added under `boards/alpha/cards/` and no event is emitted
+
+#### Scenario: Move of a card through another board
+- **GIVEN** card `<b>` exists on board `beta`, and board `alpha` exists
+- **WHEN** a client sends `POST /boards/alpha/cards/<b>/move` with `{"lane": "propose", "actor": "owner"}`
+- **THEN** the response status is 404
+- **AND** the file of `<b>` is byte-for-byte unchanged and no event is emitted
+
+#### Scenario: Missing actor on move
+- **GIVEN** a card in `inbox`
+- **WHEN** a client sends `POST /boards/alpha/cards/<id>/move` with `{"lane": "propose"}`
+- **THEN** the response status is 400
+- **AND** the card file is byte-for-byte unchanged and no event is emitted
