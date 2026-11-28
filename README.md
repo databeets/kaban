@@ -133,7 +133,7 @@ Actor kinds guard against mistakes, such as an agent moving its own card through
 
 A board given a workflow keeps it in `boards/<key>/workflow.yaml`, next to `board.md`, in the same form a request accepts, and reads it at start. A board with the default workflow has no such file. Prefer `PUT` to editing the file. If you do write it by hand, while the server is stopped:
 
-- every key and value is text, and may be left unquoted only if it starts with a letter, holds only letters, digits, spaces, `-`, `_` and `.`, does not end with a space, and is not `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null` (in any letter case); quote everything else, such as `"*"`, `"@previous"`, `"No"`, `"12"` or `"a: b"`;
+- every key and value is text, and may be left unquoted only if it starts with a letter, holds only letters, digits, spaces, `-`, `_` and `.` (any script's letters and decimal digits; not characters such as superscripts or fractions), does not end with a space, and is not `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null` (in any letter case); quote everything else, such as `"*"`, `"@previous"`, `"No"`, `"12"` or `"a: b"`;
 - the file is one YAML document of mappings and lists, with comments if you like, and no anchors, aliases, tags or merge keys (`&`, `*name`, `!!str`, `<<`); it is at most 262,144 bytes;
 - any key the format does not define is refused, and so is a key given twice;
 - an invalid file, or a card file whose `lane` is not a lane of its board's workflow, stops the server from starting with a message naming the file and the place of the fault (such as `workflow.lanes[2].kind`), and no file is changed.

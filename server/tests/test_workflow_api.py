@@ -1017,6 +1017,8 @@ def test_openapi_describes_the_workflow_routes(api: Api) -> None:
     create_body = create["content"]["application/json"]["schema"]
     assert "workflow" in create_body["properties"]
     assert "workflow" not in create_body.get("required", [])
+    # `null` is refused, so the description does not offer it as a default.
+    assert "default" not in create_body["properties"]["workflow"]
 
 
 def test_the_answers_match_the_described_full_form(api: Api) -> None:

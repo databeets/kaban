@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 from pydantic import StringConstraints as Str
+from pydantic.config import JsonDict
 
 from kaban.models import BOARD_KEY_PATTERN, EDITABLE_FIELDS, CardChanges, NewCard
 from kaban.text import check_body, check_line, check_single_line
@@ -108,6 +109,11 @@ else:
     Definition = SkipValidation[WorkflowIn]
 
 
+def _no_default(schema: JsonDict) -> None:
+    """No `default` in the API description: `null` is refused, not the default."""
+    schema.pop("default", None)
+
+
 class BoardCreate(StrictModel):
     # A missing `workflow` means the default workflow. `null` is not "missing":
     # it is kept and refused by `parse_workflow`, like any value that is not an
@@ -117,7 +123,7 @@ class BoardCreate(StrictModel):
     key: BoardKey
     name: SingleLine
     actor: Actor
-    workflow: Definition = None
+    workflow: Definition = Field(default=None, json_schema_extra=_no_default)
 
     @property
     def has_workflow(self) -> bool:

@@ -510,3 +510,98 @@ def test_a_huge_file_stops_the_start_without_being_read_whole(tmp_path: Path) ->
         handle.write("# padding\n" * 3_000_000)  # about 30 MB
     with pytest.raises(StoreError, match=r"workflow\.yaml.*262144 bytes"):
         MarkdownStore(tmp_path)
+
+
+# Letters are Unicode category L and digits category Nd, nothing else
+
+HALF = chr(0x00BD)  # VULGAR FRACTION ONE HALF, category No
+SQUARED = chr(0x00B2)  # SUPERSCRIPT TWO, category No
+ARABIC_THREE = chr(0x0663)  # ARABIC-INDIC DIGIT THREE, category Nd
+E_ACUTE = chr(0x00E9)  # category Ll
+ROMAN_TWO = chr(0x2161)  # ROMAN NUMERAL TWO, category Nl
+
+
+@pytest.mark.parametrize(
+    "name",
+    [f"Half{HALF}", f"Lane{SQUARED}", f"Lane {ROMAN_TWO}", f"{HALF}x"],
+    ids=["one half", "superscript two", "roman numeral", "starts with a half"],
+)
+def test_a_character_that_is_neither_letter_nor_digit_must_be_quoted(
+    name: str,
+) -> None:
+    plain = EXAMPLE.replace("name: Drafted", f"name: {name}", 1)
+    with pytest.raises(FileFormatError, match="quotes"):
+        workflow_from_text(plain)
+    quoted = EXAMPLE.replace("name: Drafted", f'name: "{name}"', 1)
+    assert workflow_from_text(quoted).lanes[0].name == name
+    data = document_review()
+    data["lanes"][0]["name"] = name
+    text = workflow_to_text(parse_workflow(data))
+    assert f'name: "{name}"' in text
+    assert_file_form(text)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [f"Caf{E_ACUTE}", f"Lane {ARABIC_THREE}", "Lane 2"],
+    ids=["accented letter", "arabic-indic digit", "ascii digit"],
+)
+def test_letters_and_decimal_digits_of_any_script_may_be_plain(name: str) -> None:
+    plain = EXAMPLE.replace("name: Drafted", f"name: {name}", 1)
+    assert workflow_from_text(plain).lanes[0].name == name
+
+
+def test_a_plain_scalar_over_several_lines_is_judged_folded() -> None:
+    folded = EXAMPLE.replace("name: Drafted", "name: Drafted\n      again", 1)
+    assert workflow_from_text(folded).lanes[0].name == "Drafted again"
+    folded_bad = EXAMPLE.replace("name: Drafted", f"name: Drafted\n      {HALF}", 1)
+    with pytest.raises(FileFormatError, match="quotes"):
+        workflow_from_text(folded_bad)
+
+
+def test_a_one_half_name_stops_the_start_naming_the_file(tmp_path: Path) -> None:
+    _with_docs_board(tmp_path)
+    path = workflow_path(tmp_path)
+    path.write_text(path.read_text().replace("name: Drafted", f"name: Half{HALF}"))
+    before = snapshot(tmp_path)
+    with pytest.raises(StoreError, match="workflow.yaml"):
+        MarkdownStore(tmp_path)
+    assert snapshot(tmp_path) == before
+
+
+# Leftover temporary files go only when the start succeeds
+
+
+def test_a_refused_start_leaves_temporary_files_in_place(tmp_path: Path) -> None:
+    _with_docs_board(tmp_path)
+    folder = tmp_path / "boards" / "docs"
+    (folder / ".workflow.yaml.tmp").write_text("half a workflow")
+    (folder / "cards" / ".task-0009.md.tmp").write_text("half a card")
+    path = workflow_path(tmp_path)
+    path.write_text(path.read_text().replace("kind: done", "kind: queue"))
+    before = snapshot(tmp_path)
+    with pytest.raises(StoreError):
+        MarkdownStore(tmp_path)
+    assert snapshot(tmp_path) == before
+    # Once the fault is fixed, the start succeeds and removes both.
+    path.write_text(workflow_to_text(DOCS))
+    MarkdownStore(tmp_path)
+    assert not (folder / ".workflow.yaml.tmp").exists()
+    assert not (folder / "cards" / ".task-0009.md.tmp").exists()
+
+
+def test_a_card_fault_on_a_later_board_keeps_an_earlier_board_leftovers(
+    tmp_path: Path,
+) -> None:
+    store = MarkdownStore(tmp_path)
+    store.save_board(board("alpha"))
+    store.save_board(board("beta"))
+    store.save_card(card("task-0001", "inbox", "beta"))
+    leftover = tmp_path / "boards" / "alpha" / "cards" / ".task-0002.md.tmp"
+    leftover.parent.mkdir(parents=True, exist_ok=True)
+    leftover.write_text("half a card")
+    bad = tmp_path / "boards" / "beta" / "cards" / "task-0001.md"
+    bad.write_text(bad.read_text().replace("lane: inbox", "lane: drafted"))
+    with pytest.raises(StoreError, match="task-0001.md"):
+        MarkdownStore(tmp_path)
+    assert leftover.exists()

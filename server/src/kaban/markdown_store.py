@@ -59,6 +59,8 @@ class MarkdownStore:
         # adds to a default board is not overwritten either.
         self._workflow_prints: dict[str, Fingerprint | None] = {}
         self._last_number = 0
+        # Temporary files found at start, removed once the start has succeeded.
+        self._leftovers: list[Path] = []
         try:
             data_dir.mkdir(parents=True, exist_ok=True)
             self._load()
@@ -251,6 +253,10 @@ class MarkdownStore:
         for board_dir in sorted(self._boards_dir.iterdir()):
             if board_dir.is_dir() and not _hidden(board_dir):
                 self._load_board(board_dir)
+        # Every file loaded: only now is anything changed on the disk, so a start
+        # refused for any reason leaves the data directory exactly as it was.
+        for leftover in self._leftovers:
+            leftover.unlink(missing_ok=True)
 
     def _load_board(self, board_dir: Path) -> None:
         board_path = board_dir / "board.md"
@@ -260,10 +266,10 @@ class MarkdownStore:
         workflow = self._load_workflow(board.key, board_dir / WORKFLOW_FILE)
         self._boards[board.key] = board
         self._cards[board.key] = {}
-        # Temporary names left by a crash in the middle of a write.
-        for leftover in (board_dir / "cards").glob(".task-*.md.tmp"):
-            leftover.unlink(missing_ok=True)
-        (board_dir / f".{WORKFLOW_FILE}.tmp").unlink(missing_ok=True)
+        # Temporary names left by a crash in the middle of a write. They are
+        # removed only once the whole start succeeds (see `_load`).
+        self._leftovers.extend((board_dir / "cards").glob(".task-*.md.tmp"))
+        self._leftovers.append(board_dir / f".{WORKFLOW_FILE}.tmp")
         for card_path in sorted((board_dir / "cards").glob("*.md")):
             if _hidden(card_path):
                 continue

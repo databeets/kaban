@@ -265,8 +265,9 @@ def test_invalid_workflow_file_exits_with_status_2_and_names_it(
         ("start: drafted\n", "start: drafted\n1: one\n"),
         ("name: Drafted", "name: off"),
         ("start: drafted\n", "start: drafted\n" + "# padding line\n" * 20_000),
+        ("name: Drafted", "name: Half" + chr(0x00BD)),
     ],
-    ids=["alias", "key not a string", "plain off", "too large"],
+    ids=["alias", "key not a string", "plain off", "too large", "one half"],
 )
 def test_workflow_file_of_the_wrong_form_exits_with_status_2(
     tmp_path: Path, old: str, new: str

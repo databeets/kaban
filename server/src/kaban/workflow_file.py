@@ -20,6 +20,7 @@ The time it takes is proportional to the file's size. What is left then goes
 through `parse_workflow`, exactly as a request does.
 """
 
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -51,11 +52,32 @@ _STR_TAG = "tag:yaml.org,2002:str"
 _QUOTE_HINT = 'a * or @previous must be in quotes, as in "*" and "@previous"'
 
 
+def _is_letter(char: str) -> bool:
+    """A character of Unicode general category L (Lu, Ll, Lt, Lm or Lo)."""
+    return unicodedata.category(char).startswith("L")
+
+
+def _is_digit(char: str) -> bool:
+    """A character of Unicode general category Nd: not `2` superscript, not `1/2`.
+
+    Python's `isalnum` would also accept those (category No), so it is not used.
+    """
+    return unicodedata.category(char) == "Nd"
+
+
 def may_be_plain(value: str) -> bool:
-    """True if the string may be written without quotes in a workflow file."""
+    """True if the string may be written without quotes in a workflow file.
+
+    The reader applies it to a plain scalar's folded value: YAML joins a plain
+    scalar written over several lines with single spaces before it is judged.
+    """
     return (
-        value[:1].isalpha()
-        and all(char.isalnum() or char in _PLAIN_OTHERS for char in value)
+        value != ""
+        and _is_letter(value[0])
+        and all(
+            _is_letter(char) or _is_digit(char) or char in _PLAIN_OTHERS
+            for char in value
+        )
         and not value.endswith(" ")
         and value.lower() not in _NOT_PLAIN_WORDS
     )
