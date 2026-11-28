@@ -51,6 +51,16 @@ def test_two_events_among_noise_come_out_in_order() -> None:
     assert second["card"] == "task-2"
 
 
+def test_a_stream_ping_between_two_moves_is_skipped() -> None:
+    first, second = event("task-1", "inbox"), event("task-2", "propose")
+    ping = (
+        b"event: stream.ping\n"
+        b'data: {"kind":"stream.ping","at":"2026-01-02T03:04:05Z"}\n\n'
+    )
+    raw = message(first) + ping + message(second)
+    assert list(parse_events(lines(raw))) == [first, second]
+
+
 def test_crlf_line_ends_and_no_space_after_the_colon() -> None:
     wanted = event("t", "inbox")
     raw = b"event:card.moved\r\ndata:" + json.dumps(wanted).encode() + b"\r\n\r\n"
