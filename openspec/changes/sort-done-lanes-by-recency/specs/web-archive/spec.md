@@ -56,8 +56,8 @@ Every lane of kind `done`, open rail or column, SHALL list its cards by their `u
 - **THEN** the open `Decided` lane lists `<e1>`, `<e3>`, `<e2>`, in that order
 
 #### Scenario: A done lane shown as a column
-- **GIVEN** board `cols` was created with the workflow whose `start` is `todo`, whose lanes are `todo` named `To do` of kind `queue` and `done` named `Done` of kind `done` with display `column`, and whose one transition is from `"*"` to `"*"` by `owner`
-- **AND** its cards `<f1>`, `<f2>` and `<f3>`, in ascending card number, were moved to `done` through the API in the order `<f2>`, `<f3>`, `<f1>`, each at least one second after the one before
+- **GIVEN** board `cols` was created with the workflow whose `start` is `todo`, whose lanes are `todo` named `To do` of kind `queue` and `done` named `Done` of kind `done` with display `column`, whose one transition is from `"*"` to `"*"` by `owner`, and whose `actors` are those of the default workflow (`owner` is an owner)
+- **AND** its cards `<f1>`, `<f2>` and `<f3>`, in ascending card number, were moved to `done` through the API with actor `owner` in the order `<f2>`, `<f3>`, `<f1>`, each at least one second after the one before
 - **WHEN** the user opens `/boards/cols`
 - **THEN** lane `Done` lists `<f1>`, `<f3>`, `<f2>`, in that order
 
@@ -65,7 +65,7 @@ Every lane of kind `done`, open rail or column, SHALL list its cards by their `u
 While the page's own move of a card into a lane of kind `done` waits for the API's answer, the page SHALL list that card first in that lane, and it SHALL stay first when the answer arrives.
 
 #### Scenario: Dropped card listed first while the move waits
-- **GIVEN** on `/boards/alpha` the Archive rail is open and lists card `<d1>`, archived today, card `<a>` is in `Needs input`, and the API takes 3 seconds to answer the next move
+- **GIVEN** on `/boards/alpha` the Archive rail is open and lists card `<d1>`, archived today and at least one second ago, card `<a>` is in `Needs input`, and the API takes 3 seconds to answer the next move
 - **WHEN** the user drags `<a>` onto the open Archive lane
 - **THEN** while the move is waiting, the Archive lane lists `<a>`, `<d1>`, in that order
 - **AND** after the 200 answer, it still lists `<a>`, `<d1>`, in that order
@@ -89,7 +89,7 @@ When a card arrives in a lane of kind `done`, or a card in such a lane is edited
 - **THEN** the Archive lane lists `<d1>`, `<d2>`, in that order
 
 ### Requirement: Keyboard order in a done lane
-Moving keyboard focus forward with Tab SHALL reach the cards of a lane of kind `done` in the order the lane lists them, the older cards included while they are shown. After a move with the keyboard into an open lane of kind `done`, the moved card SHALL be listed first and hold keyboard focus (see `web-card-moves`, "Move with the keyboard").
+Moving keyboard focus forward with Tab SHALL reach the cards of a lane of kind `done` in the order the lane lists them, without first leaving the lane, the older cards included while they are shown. After a move with the keyboard into an open lane of kind `done`, the moved card SHALL be listed first and hold keyboard focus (see `web-card-moves`, "Move with the keyboard").
 
 #### Scenario: Tab follows the shown order
 - **GIVEN** the open Archive lane on `/boards/alpha` lists `task-0001`, `task-0003`, `task-0002`, in that order
@@ -102,7 +102,7 @@ Moving keyboard focus forward with Tab SHALL reach the cards of a lane of kind `
 - **THEN** that card is `<d2>`
 
 #### Scenario: Keyboard move into the open Archive
-- **GIVEN** on `/boards/alpha` the Archive rail is open and lists card `<d1>`, archived today, and card `<a>` in `Needs input` has keyboard focus
+- **GIVEN** on `/boards/alpha` the Archive rail is open and lists card `<d1>`, archived today and at least one second ago, and card `<a>` in `Needs input` has keyboard focus
 - **WHEN** the user presses Shift and the right arrow key
 - **THEN** after the 200 answer the Archive lane lists `<a>`, `<d1>`, in that order, and `<a>` has keyboard focus
 - **AND** when the user presses Tab until a card has keyboard focus again, that card is `<d1>`
