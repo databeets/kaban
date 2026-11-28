@@ -345,3 +345,126 @@ def test_the_saved_api_description_is_what_the_real_server_serves(
         (Path(__file__).parent / "openapi.snapshot.json").read_text(encoding="utf-8")
     )
     assert served == saved
+
+
+def api_get(server_url: str, path: str) -> Any:
+    with urllib.request.urlopen(f"{server_url}/api/v1{path}", timeout=10) as reply:
+        return json.load(reply)
+
+
+def test_a_run_from_claim_to_outcome_move_against_the_real_server(
+    capsys: pytest.CaptureFixture[str],
+    server_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Task 6.8: claim, a refused second claim, start, a needs-input report with
+    a note from standard input and a cost, the watch lines, the lists, the move
+    with --lane-revision, and whoami."""
+    board = ("--board", "runs")
+
+    def go(*argv: str, actor: str = "dispatcher") -> Run:
+        return run(capsys, *argv, *board, url=server_url, env={"KABAN_ACTOR": actor})
+
+    assert go("board", "create", "runs", "Runs").code == 0
+    card = as_json(go("card", "add", "Parse the logs", "--json", actor="owner"))
+    moved = as_json(go("card", "move", card["id"], "propose", "--json", actor="owner"))
+    visit = str(moved["lane_revision"])
+    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env["KABAN_URL"] = server_url
+    watcher = subprocess.Popen(
+        [sys.executable, "-m", "kaban_cli", "watch", *board, "--json"],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    lines: list[dict[str, Any]] = []
+
+    def read() -> None:
+        assert watcher.stdout is not None
+        for line in watcher.stdout:
+            lines.append(json.loads(line))
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        # Edit a second card until `watch` reports it: then it has subscribed.
+        sentinel = as_json(go("card", "add", "Sentinel", "--json", actor="owner"))
+        deadline = time.monotonic() + 20
+        number = 0
+        while not lines and time.monotonic() < deadline:
+            number += 1
+            title = f"Sentinel {number}"
+            go("card", "edit", sentinel["id"], "--latest", "--title", title)
+            reader.join(0.3)
+        assert lines, "watch printed nothing"
+        seen = len(lines)
+
+        # 1. claim with --json; 2. the same claim again is exit 5 with the run
+        claimed = go(
+            "run", "claim", card["id"], "--lane-revision", visit,
+            "--reporter", "agent:e2e", "--json",
+        )  # fmt: skip
+        assert claimed.code == 0, claimed.err
+        first = as_json(claimed)
+        runs_path = f"/boards/runs/cards/{card['id']}/runs"
+        assert first == api_get(server_url, f"{runs_path}/r1")
+        again = go("run", "claim", card["id"], "--lane-revision", visit, "--json")
+        assert (again.code, again.out) == (5, "")
+        refusal = json.loads(again.err)
+        assert set(refusal) == {"error", "status", "run"}
+        assert (refusal["run"]["id"], refusal["run"]["state"]) == ("r1", "claimed")
+
+        # 3. start, then needs-input with a note from standard input and a cost
+        assert go("run", "start", card["id"], "r1", actor="agent:e2e").code == 0
+        monkeypatch.setattr(
+            "sys.stdin", io.TextIOWrapper(io.BytesIO(b"Which store?\n\tFiles or db"))
+        )
+        reported = go(
+            "run", "report", card["id"], "r1", "Needs_Input",
+            "--note-file", "-", "--cost-usd", "0.25", actor="agent:e2e",
+        )  # fmt: skip
+        assert (reported.code, reported.out) == (0, f"{card['id']}\tr1\tneeds-input\n")
+        run_now = api_get(server_url, f"{runs_path}/r1")
+        assert run_now["note"] == "Which store?\n\tFiles or db"
+        assert run_now["cost_usd"] == 0.25 and run_now["ended_by"] == "agent:e2e"
+
+        # 4. watch printed the three run.changed lines
+        deadline = time.monotonic() + 5
+        while len(lines) < seen + 3 and time.monotonic() < deadline:
+            reader.join(0.1)
+        run_lines = [line for line in lines[seen:] if line["kind"] == "run.changed"]
+        assert [line["state"] for line in run_lines] == [
+            "claimed",
+            "running",
+            "needs-input",
+        ]
+        assert all("note" not in line for line in run_lines)
+
+        # 5. run list and run open equal the API
+        listed = go("run", "list", card["id"], "--json")
+        assert json.loads(listed.out) == api_get(server_url, runs_path)
+        open_runs = go("run", "open", "--json")
+        assert json.loads(open_runs.out) == api_get(
+            server_url, "/boards/runs/open-runs"
+        )
+        assert json.loads(open_runs.out) == {"runs": []}
+        shown = go("run", "show", card["id"], "r1")
+        assert shown.out.endswith("\nWhich store?\n\tFiles or db\n")
+
+        # 6. the outcome move with --lane-revision, and the same move again
+        outcome_move = go(
+            "card", "move", card["id"], "needs-input", "--lane-revision", visit
+        )
+        assert outcome_move.code == 0, outcome_move.err
+        stale = go("card", "move", card["id"], "approve", "--lane-revision", visit)
+        assert (stale.code, stale.out) == (5, "")
+        assert api_get(server_url, f"/boards/runs/cards/{card['id']}")["run"] is None
+    finally:
+        watcher.terminate()
+        watcher.communicate(timeout=10)
+
+    # 7. whoami with identity off
+    whoami = run(capsys, "whoami", "--json", url=server_url, env={})
+    assert whoami.code == 0
+    assert json.loads(whoami.out) == {"identity": False, "actor": None}
+    assert run(capsys, "whoami", url=server_url, env={}).out == "identity off\n"

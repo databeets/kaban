@@ -206,6 +206,47 @@
                     ],
                     "title": "LaneIn"
                   },
+                  "LaneOutcomesIn": {
+                    "properties": {
+                      "done": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Done"
+                      },
+                      "needs-input": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Needs-Input"
+                      },
+                      "failed": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Failed"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "title": "LaneOutcomes",
+                    "description": "For one `agent` lane: the lane a card goes to after each outcome of a run."
+                  },
                   "TransitionIn": {
                     "properties": {
                       "from": {
@@ -282,6 +323,20 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "outcomes": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "$ref": "#/$defs/LaneOutcomesIn"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Outcomes"
                       }
                     },
                     "additionalProperties": false,
@@ -1442,6 +1497,47 @@
                     "title": "LaneIn",
                     "type": "object"
                   },
+                  "LaneOutcomesIn": {
+                    "additionalProperties": false,
+                    "description": "For one `agent` lane: the lane a card goes to after each outcome of a run.",
+                    "properties": {
+                      "done": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Done"
+                      },
+                      "needs-input": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Needs-Input"
+                      },
+                      "failed": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Failed"
+                      }
+                    },
+                    "title": "LaneOutcomes",
+                    "type": "object"
+                  },
                   "TransitionIn": {
                     "additionalProperties": false,
                     "properties": {
@@ -1511,6 +1607,20 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "outcomes": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "$ref": "#/$defs/LaneOutcomesIn"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Outcomes"
                       }
                     },
                     "required": [
@@ -1602,7 +1712,7 @@
             }
           },
           "409": {
-            "description": "The board's workflow has no move from the card's lane to that lane, the revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file was changed on the disk.",
+            "description": "The board's workflow has no move from the card's lane to that lane, the revision or lane_revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file, or the runs file of a card whose open run the move would end, was changed on the disk.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1668,6 +1778,18 @@
                       }
                     ],
                     "title": "Revision"
+                  },
+                  "lane_revision": {
+                    "anyOf": [
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Lane Revision"
                   }
                 },
                 "required": [
@@ -1676,6 +1798,748 @@
                 ],
                 "title": "CardMove",
                 "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/boards/{board}/cards/{card_id}/runs": {
+      "post": {
+        "summary": "Claim Run",
+        "operationId": "claim_run_api_v1_boards__board__cards__card_id__runs_post",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          },
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Card Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The new run, `claimed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The actor does not count as `dispatcher` under the board's workflow (or the Origin is not loopback).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused by the state of the card, its runs or its runs file; `reason` says which: `not-agent-lane`, `lane-revision`, `run-exists` (the body then also holds `run`, the run of the card's current visit), `blocked`, `runs-full` or `file-changed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunConflictBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "actor": {
+                    "title": "Actor",
+                    "type": "string"
+                  },
+                  "lane_revision": {
+                    "minimum": 1,
+                    "title": "Lane Revision",
+                    "type": "integer"
+                  },
+                  "reporter": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Reporter"
+                  }
+                },
+                "required": [
+                  "actor",
+                  "lane_revision"
+                ],
+                "title": "RunClaim",
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List Runs",
+        "operationId": "list_runs_api_v1_boards__board__cards__card_id__runs_get",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          },
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Card Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board, card or run does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}": {
+      "get": {
+        "summary": "Read Run",
+        "operationId": "read_run_api_v1_boards__board__cards__card_id__runs__run_id__get",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          },
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board, card or run does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report": {
+      "post": {
+        "summary": "Report Run",
+        "operationId": "report_run_api_v1_boards__board__cards__card_id__runs__run_id__report_post",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          },
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The actor is neither the run's claimer nor its reporter, and for `failed` does not count as owner or dispatcher (or the Origin is not loopback).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board, card or run does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`reason` is `run-ended` for a run that has ended, or `file-changed` for a runs file changed on the disk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunConflictBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "actor": {
+                    "title": "Actor",
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "running",
+                      "done",
+                      "needs-input",
+                      "failed"
+                    ],
+                    "title": "State",
+                    "type": "string"
+                  },
+                  "note": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Note"
+                  },
+                  "cost_usd": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Cost Usd"
+                  },
+                  "question": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Question"
+                  }
+                },
+                "required": [
+                  "actor",
+                  "state"
+                ],
+                "title": "RunReport",
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/boards/{board}/open-runs": {
+      "get": {
+        "summary": "Open Runs",
+        "operationId": "open_runs_api_v1_boards__board__open_runs_get",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/whoami": {
+      "get": {
+        "summary": "Whoami",
+        "description": "Which actor the request's token acts as (the safety layer checked it).",
+        "operationId": "whoami_api_v1_whoami_get",
+        "responses": {
+          "200": {
+            "description": "`identity` false and `actor` null with identity off; else the actor of the request's access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoAmIOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
               }
             }
           }
@@ -1889,6 +2753,51 @@
         ],
         "title": "LaneOut"
       },
+      "LaneOutcomesOut": {
+        "properties": {
+          "done": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Done"
+          },
+          "needs-input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs-Input"
+          },
+          "failed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "done",
+          "needs-input",
+          "failed"
+        ],
+        "title": "LaneOutcomesOut",
+        "description": "Every outcome of one `agent` lane; `null` where the workflow names none."
+      },
       "LanesInUseBody": {
         "properties": {
           "error": {
@@ -1910,6 +2819,312 @@
         ],
         "title": "LanesInUseBody",
         "description": "The body of a 409 for a workflow replacement that would strand cards."
+      },
+      "RunConflictBody": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not-agent-lane",
+              "lane-revision",
+              "run-exists",
+              "blocked",
+              "runs-full",
+              "file-changed",
+              "run-ended"
+            ],
+            "title": "Reason"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "error",
+          "reason"
+        ],
+        "title": "RunConflictBody",
+        "description": "A claim or report refused by the state of the card, its runs or its file."
+      },
+      "RunOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "board": {
+            "type": "string",
+            "title": "Board"
+          },
+          "card": {
+            "type": "string",
+            "title": "Card"
+          },
+          "lane": {
+            "type": "string",
+            "title": "Lane"
+          },
+          "lane_revision": {
+            "type": "integer",
+            "title": "Lane Revision"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "claimed",
+              "running",
+              "done",
+              "needs-input",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill"
+          },
+          "runner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner"
+          },
+          "claimed_by": {
+            "type": "string",
+            "title": "Claimed By"
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter"
+          },
+          "claimed": {
+            "type": "string",
+            "title": "Claimed"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "reported",
+                  "card-moved"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "ended_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended By"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "board",
+          "card",
+          "lane",
+          "lane_revision",
+          "state",
+          "skill",
+          "runner",
+          "claimed_by",
+          "reporter",
+          "claimed",
+          "started",
+          "ended",
+          "end_reason",
+          "ended_by",
+          "cost_usd",
+          "question",
+          "note"
+        ],
+        "title": "RunOut",
+        "description": "A run, as every run route answers it and the runs file holds it."
+      },
+      "RunSummaryOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "claimed",
+              "running",
+              "done",
+              "needs-input",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "runner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner"
+          },
+          "claimed_by": {
+            "type": "string",
+            "title": "Claimed By"
+          },
+          "claimed": {
+            "type": "string",
+            "title": "Claimed"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "runner",
+          "claimed_by",
+          "claimed",
+          "started",
+          "ended"
+        ],
+        "title": "RunSummaryOut",
+        "description": "A card's `run`: the run of its current visit to its lane, open or ended."
+      },
+      "RunsOut": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunOut"
+            },
+            "type": "array",
+            "title": "Runs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs"
+        ],
+        "title": "RunsOut"
       },
       "StaleBody": {
         "properties": {
@@ -1968,6 +3183,31 @@
         ],
         "title": "TransitionOut"
       },
+      "WhoAmIOut": {
+        "properties": {
+          "identity": {
+            "type": "boolean",
+            "title": "Identity"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "identity",
+          "actor"
+        ],
+        "title": "WhoAmIOut"
+      },
       "WorkflowOut": {
         "properties": {
           "start": {
@@ -1990,6 +3230,13 @@
           },
           "actors": {
             "$ref": "#/components/schemas/ActorsOut"
+          },
+          "outcomes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LaneOutcomesOut"
+            },
+            "type": "object",
+            "title": "Outcomes"
           }
         },
         "type": "object",
@@ -1997,7 +3244,8 @@
           "start",
           "lanes",
           "transitions",
-          "actors"
+          "actors",
+          "outcomes"
         ],
         "title": "WorkflowOut",
         "description": "A board's workflow as `GET` and a successful `PUT` answer it."

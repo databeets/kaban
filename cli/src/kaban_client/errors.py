@@ -20,14 +20,21 @@ class ApiRefused(ClientError):
     """The server answered with a 4xx status and its own `error` text.
 
     `message` is that text, unchanged. `card` is the card as the server holds
-    it now, for a 409 that sent one (a stale revision), else `None`.
+    it now, for a 409 that sent one (a stale revision), else `None`. `run` is
+    the run of the card's current visit, for a 409 that sent one (a claim
+    refused with `run-exists`), else `None`.
     """
 
     def __init__(
-        self, status: int, message: str, card: dict[str, Any] | None = None
+        self,
+        status: int,
+        message: str,
+        card: dict[str, Any] | None = None,
+        run: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message, status)
         self.card = card
+        self.run = run
 
 
 class Unreachable(ClientError):

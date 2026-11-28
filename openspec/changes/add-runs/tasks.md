@@ -117,12 +117,12 @@ A separate verifier writes the external black-box checks from the scenarios in `
 
 ## 6. Client
 
-- [ ] 6.1 Refresh `cli/tests/openapi.snapshot.json` from a server with groups 2 to 5 built (`uv run python scripts/snapshot_openapi.py`), and extend the contract test to the five run paths, `whoami`, the run object's keys, the properties of the claim and report bodies, `lane_revision` in the move body, and the card's `run` key. Verify the contract test passes, and fails on a copy without the report path or with an extra claim property (checked once by hand, then reverted).
-- [ ] 6.2 Add `claim_run`, `report_run`, `list_runs`, `get_run` and `open_runs` to `kaban_client/client.py`, and the run shapes to `shapes.py` (design decision 11). Verify unit tests against a stand-in for each method's path and exact JSON body:
+- [x] 6.1 Refresh `cli/tests/openapi.snapshot.json` from a server with groups 2 to 5 built (`uv run python scripts/snapshot_openapi.py`), and extend the contract test to the five run paths, `whoami`, the run object's keys, the properties of the claim and report bodies, `lane_revision` in the move body, and the card's `run` key. Verify the contract test passes, and fails on a copy without the report path or with an extra claim property (checked once by hand, then reverted).
+- [x] 6.2 Add `claim_run`, `report_run`, `list_runs`, `get_run` and `open_runs` to `kaban_client/client.py`, and the run shapes to `shapes.py` (design decision 11). Verify unit tests against a stand-in for each method's path and exact JSON body:
   - no `reporter`, `note`, `cost_usd` or `question` unless given;
   - the cost sent as a JSON number with the digits as typed;
   - exit 6 for a malformed run answer.
-- [ ] 6.3 Add the `run` group to `parser.py` and the help:
+- [x] 6.3 Add the `run` group to `parser.py` and the help:
   - `claim` with a required positive `--lane-revision` and `--reporter`;
   - `start`;
   - `report` with the outcome normalised like a lane name, `--note`, `--note-file`, `--cost-usd` and `--question`;
@@ -134,16 +134,16 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - both note options, a missing or `FF FE` note file, an empty standard input, and a note file over 1,048,576 bytes;
   - a cost of `1e3`, `NaN` or `$2`;
   - no board, and no actor without a token.
-- [ ] 6.4 Add the text output of the six commands to `output.py` (design decision 11): the one-line result; the list and open lines with tabs between columns and `-` for a missing runner; the 17 `run show` lines and the note keeping line feeds and tabs and escaping everything else. Verify unit tests for the scenarios of "Run command output", "List a card's runs", "A shown run as text", "Open runs of a board" and "A run's note in text output".
-- [ ] 6.5 Map the run refusals to the existing exit codes: 409 to 5, 404 to 4, 400 and 403 to 1, with the server's message on standard error and no `reason` key in the JSON error. Give `ApiRefused` an optional `run`, set only for a 409 with a `run` object, and print it for `run claim` (design decision 11). Verify unit tests for "A refused claim", "A refused claim names the visit's run" and "Report refusals", as text and as JSON, including exactly `error` and `status` for a `not-agent-lane` refusal.
-- [ ] 6.6 Add `card move --lane-revision` and `kaban whoami` (design decisions 11 and 15): `whoami` with the token handling of writes, its text and JSON output, and its 401 message. Verify unit tests for the scenarios of "Move based on a lane revision", "Who am I command", "Who am I sends the token" and "Who am I refused", and that `kaban --help` names `whoami`.
-- [ ] 6.7 Make `watch` print `run.changed` as text (design decision 11) and as JSON, and keep `card wait` on moves only. Verify unit tests with a stand-in stream for:
+- [x] 6.4 Add the text output of the six commands to `output.py` (design decision 11): the one-line result; the list and open lines with tabs between columns and `-` for a missing runner; the 17 `run show` lines and the note keeping line feeds and tabs and escaping everything else. Verify unit tests for the scenarios of "Run command output", "List a card's runs", "A shown run as text", "Open runs of a board" and "A run's note in text output".
+- [x] 6.5 Map the run refusals to the existing exit codes: 409 to 5, 404 to 4, 400 and 403 to 1, with the server's message on standard error and no `reason` key in the JSON error. Give `ApiRefused` an optional `run`, set only for a 409 with a `run` object, and print it for `run claim` (design decision 11). Verify unit tests for "A refused claim", "A refused claim names the visit's run" and "Report refusals", as text and as JSON, including exactly `error` and `status` for a `not-agent-lane` refusal.
+- [x] 6.6 Add `card move --lane-revision` and `kaban whoami` (design decisions 11 and 15): `whoami` with the token handling of writes, its text and JSON output, and its 401 message. Verify unit tests for the scenarios of "Move based on a lane revision", "Who am I command", "Who am I sends the token" and "Who am I refused", and that `kaban --help` names `whoami`.
+- [x] 6.7 Make `watch` print `run.changed` as text (design decision 11) and as JSON, and keep `card wait` on moves only. Verify unit tests with a stand-in stream for:
   - a claim line;
   - an outcome passed through unchanged as JSON;
   - a run ended by a move followed by its `card.moved` line;
   - an unknown kind still skipped;
   - a wait that a `run.changed` event for the awaited card does not end.
-- [ ] 6.8 Extend the end-to-end test that starts the real server:
+- [x] 6.8 Extend the end-to-end test that starts the real server:
   1. claim a card in `propose` with `run claim --json`;
   2. see a second `run claim` exit 5 with the first run in its JSON error;
   3. mark the run running and report `needs-input` with a note from standard input and a cost;
@@ -153,12 +153,12 @@ A separate verifier writes the external black-box checks from the scenarios in `
   7. see `whoami --json` answer `{"identity": false, "actor": null}`.
 
   Verify the test passes, and is skipped with a stated reason only when `uv` is not on the `PATH`.
-- [ ] 6.9 Document the six `run` commands, `whoami`, `card move --lane-revision` and the `watch` run line in the README's client section, with the note that a dispatcher passes the `lane_revision` from the `card.moved` event it acts on, to the claim and to the outcome move. Verify each example runs as written against a running server.
-- [ ] 6.10 Run the client gate; verify all four commands exit 0 and that nothing under `server/` or `web/` changed in this group.
+- [x] 6.9 Document the six `run` commands, `whoami`, `card move --lane-revision` and the `watch` run line in the README's client section, with the note that a dispatcher passes the `lane_revision` from the `card.moved` event it acts on, to the claim and to the outcome move. Verify each example runs as written against a running server.
+- [x] 6.10 Run the client gate; verify all four commands exit 0 and that nothing under `server/` or `web/` changed in this group.
 
 ## 7. Integration
 
-- [ ] 7.1 Re-run `openspec validate add-runs --strict`, and the comparison of task 1.1 if any change in flight was amended since; verify both are clean.
+- [x] 7.1 Re-run `openspec validate add-runs --strict`, and the comparison of task 1.1 if any change in flight was amended since; verify both are clean.
 - [ ] 7.2 With the client installed (`uv tool install --editable ./cli`) and a server with this change on a port other than 4100, work through one card with `kaban` alone, a second terminal running `kaban watch`:
   1. create board `build` with the `factory` example from `examples/workflows/factory.yaml`, via `curl`;
   2. as `owner`, add a card and move it to `propose`;

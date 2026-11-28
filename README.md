@@ -367,7 +367,7 @@ export KABAN_TOKEN_FILE=~/.config/kaban/owner-cli-token
 
 Prefer `KABAN_TOKEN_FILE`. Do not type a real token into an `export KABAN_TOKEN=...` line: the shell keeps it in its history file. `KABAN_TOKEN` is meant for a harness that sets the environment itself.
 
-The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`); reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
+The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`, `run claim`, `run start`, `run report`) and on `whoami`; reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
 
 Commands, with the board and actor taken from the settings above (examples are for a server on port 4100):
 
@@ -386,7 +386,7 @@ kaban card edit task-0001 --clear goal --clear depends-on --revision 2
 kaban card move task-0001 needs_input          # id, lane and revision
 kaban card move task-0001 approve --revision 3 # refused (exit 5) if the card has changed since
 kaban card wait task-0001 approve --timeout 600  # returns once the card is in the lane
-kaban watch                                    # one line per card move or edit, as they happen
+kaban watch                                    # one line per card move, edit or run change, as they happen
 ```
 
 `card show` prints one `name: value` line for each of the 18 card fields (`-` for one that is not set), then an empty line and the whole body. Line feeds and tabs in the body are kept, other control characters are escaped as everywhere in text output; a card with no body prints the field lines only:
@@ -414,7 +414,7 @@ updated: 2026-11-28T10:12:03Z
 The button does nothing.
 ```
 
-`card edit` changes only the fields it is given: `--title`, the field options of `card add`, `--body` or `--body-file` (a path, or `-` for standard input), and `--clear <field>`, repeatable, which empties an optional field (`goal`, `depends-on`, `ai-budget-usd`, `external-ref`, and the others of the field options; `_` may stand for `-`). Title and body cannot be cleared, and a field cannot be set and cleared in one command. Empty contents from `--body-file` are refused (an empty pipe would otherwise wipe a card's text); to empty a body on purpose, use `--body ""`. Every edit must say what it is based on, with exactly one of `--revision N` (refused with exit code 5 if the card is no longer at revision N) and `--latest` (the client reads the card and then writes). **`--latest` is checked only against a change between the client's own read and its write**, so an agent that read a card, decided, and then edits passes the revision it read with `--revision`, never `--latest`. An edit that changes nothing succeeds and says `unchanged`; the text line otherwise is the id, the lane and `revision <n>`. `card move` takes an optional `--revision N` in the same way.
+`card edit` changes only the fields it is given: `--title`, the field options of `card add`, `--body` or `--body-file` (a path, or `-` for standard input), and `--clear <field>`, repeatable, which empties an optional field (`goal`, `depends-on`, `ai-budget-usd`, `external-ref`, and the others of the field options; `_` may stand for `-`). Title and body cannot be cleared, and a field cannot be set and cleared in one command. Empty contents from `--body-file` are refused (an empty pipe would otherwise wipe a card's text); to empty a body on purpose, use `--body ""`. Every edit must say what it is based on, with exactly one of `--revision N` (refused with exit code 5 if the card is no longer at revision N) and `--latest` (the client reads the card and then writes). **`--latest` is checked only against a change between the client's own read and its write**, so an agent that read a card, decided, and then edits passes the revision it read with `--revision`, never `--latest`. An edit that changes nothing succeeds and says `unchanged`; the text line otherwise is the id, the lane and `revision <n>`. `card move` takes an optional `--revision N` in the same way, and `--lane-revision N` (see the `run` commands below).
 
 A conflict (exit code 5) from a stale revision carries the card as it is now: with `--json` the error object on standard error has a third key, `card`, holding the card as the server sent it, so a script can merge and retry; in text the line ends with `(the card is now at revision 4)`. A 409 without a `card` key means the card's file was changed by hand on the server, and no retry with a newer revision will help until that is sorted out.
 
@@ -441,6 +441,23 @@ Exit codes:
 | 5 | conflict (409) |
 | 6 | unexpected answer: a 3xx or 5xx, or something that is not the Kaban API (often a wrong `--url`) |
 | 7 | `card wait` ran out of time (the limit is on the whole call; after the server has once answered, `card wait` reconnects until then) |
+
+The `run` commands record agent attempts (see "Runs" for the rules); they act on the board from `--board` or `KABAN_BOARD`. `run claim`, `run start` and `run report` need an actor (or a token); `run list`, `run show` and `run open` do not. Examples for the board `runs` of "Runs", where `$CARD` is in `propose` at `lane_revision` 2:
+
+```
+kaban run claim $CARD --lane-revision 2 --reporter agent:planner --board runs --actor dispatcher
+kaban run start $CARD r1 --board runs --actor agent:planner      # card, run and state
+echo "Proposal written." | kaban run report $CARD r1 done --note-file - --cost-usd 0.42 --board runs --actor agent:planner
+kaban run list $CARD --board runs        # id, state, lane, runner, claimed_by, claimed; newest first
+kaban run show $CARD r1 --board runs     # one key: value line per key, then the note
+kaban run open --board runs              # card, run, state, lane, runner, claimed_by of each open run
+kaban card move $CARD approve --lane-revision 2 --board runs --actor dispatcher
+kaban whoami                             # identity off, or identity on and the token's actor
+```
+
+A dispatcher takes the `lane_revision` from the `card.moved` event it acts on (its `revision`) or from the card, and passes it both to `run claim` and to the outcome's `card move --lane-revision`, which is refused (exit 5, with the card) once the card has left that visit; an edit does not make it stale. `--lane-revision` on `run claim` is required, a positive whole number. The outcome of `run report` is `done`, `needs-input` or `failed`, written in any letter case with `_` or a space for `-`. `--note` or `--note-file` (a path, or `-` for standard input; empty contents are refused) gives the note, `--cost-usd` the cost as a decimal number (sent with the digits as written; `1e3` is refused), and `--question` the id of the question comment, for `needs-input`. A claim refused because the visit already has a run exits 5 and names that run: in text the line ends with `(run r1 is failed, claimed by dispatcher)`, and with `--json` the error object has a third key, `run`. Other refusals keep the usual exit codes: 409 is 5, 404 (an unknown card or run) is 4, and 400 or 403 is 1. `run show` keeps the line feeds and tabs of the note and escapes other control characters. `whoami` needs no board or actor; it takes the token as a write does, so a bad token setting is exit 2 and a refused token exit 1 with the hint above.
+
+`watch` prints a run change as one line too: time, board, card, `run`, the run's id, its state, the run's lane and the actor. A move that ends a run prints the run's line (`failed`) before the move's. With `--json` the event is printed as received (`kind` `run.changed`). `card wait` ignores run events.
 
 Quality gate, run from `cli/`:
 

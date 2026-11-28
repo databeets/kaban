@@ -9,11 +9,12 @@ of its own, so it never overwrites a value given before the command.
 import argparse
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, NoReturn
 
 from kaban_cli import commands
 from kaban_cli.errors import UsageError
+from kaban_client.client import JsonNumber
 
 COMMAND_LIST = """\
 commands:
@@ -25,7 +26,15 @@ commands:
   card edit ID                change a card (needs --revision N or --latest)
   card move ID LANE           move a card to a lane
   card wait ID LANE           wait until a card is in a lane
-  watch                       print card moves and edits as they happen
+  watch                       print card moves, edits and runs as they happen
+  run claim CARD              claim a card's visit to its agent lane
+                              (needs --lane-revision N)
+  run start CARD RUN          mark a run running
+  run report CARD RUN OUTCOME report done, needs-input or failed
+  run list CARD               list a card's runs, newest first
+  run show CARD RUN           show one run with its note
+  run open                    list a board's open runs
+  whoami                      show which actor the access token acts as
 
 A value follows its option after a space or =, never glued on (-balpha is
 refused), and is always taken as it is, also when it starts with - (--body -v).
@@ -112,6 +121,16 @@ def _positive_integer(text: str) -> int:
     if not re.fullmatch(r"[0-9]+", text) or int(text) == 0:
         raise argparse.ArgumentTypeError(f"{text!r} is not a positive integer")
     return int(text)
+
+
+def _cost(text: str) -> JsonNumber:
+    """A cost in US dollars, sent as the number it is written as."""
+    try:
+        return JsonNumber(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a decimal number (digits, with at most one point)"
+        ) from None
 
 
 def _positive_seconds(text: str) -> float:
@@ -386,6 +405,13 @@ def build_parser() -> Parser:
         metavar="N",
         help="refuse the move if the card is no longer at revision N",
     )
+    card_move.add_argument(
+        "--lane-revision",
+        type=_positive_integer,
+        metavar="N",
+        help="refuse the move if the card has left the visit to its lane that "
+        "began at revision N",
+    )
     card_move.set_defaults(run=commands.card_move)
 
     card_wait = leaf(card_commands, "wait", "wait until a card is in a lane")
@@ -399,7 +425,7 @@ def build_parser() -> Parser:
     )
     card_wait.set_defaults(run=commands.card_wait)
 
-    watch = leaf(groups, "watch", "print card moves and edits as they happen")
+    watch = leaf(groups, "watch", "print card moves, edits and runs as they happen")
     watch.add_argument(
         "--all-boards",
         action="store_true",
@@ -407,4 +433,67 @@ def build_parser() -> Parser:
     )
     watch.set_defaults(run=commands.watch)
 
+    _add_run_commands(groups, leaf)
+
+    who = leaf(groups, "whoami", "show which actor the access token acts as")
+    who.set_defaults(run=commands.whoami)
+
     return root
+
+
+def _add_run_commands(
+    groups: argparse._SubParsersAction[Parser], leaf: Callable[..., Parser]
+) -> None:
+    """The `run` group (the `cli-runs` spec)."""
+    run = groups.add_parser("run", help="agent runs")
+    run_commands = run.add_subparsers(dest="command", metavar="COMMAND", required=True)
+
+    claim = leaf(run_commands, "claim", "claim a card's visit to its agent lane")
+    claim.add_argument("card", help="card id")
+    claim.add_argument(
+        "--lane-revision",
+        type=_positive_integer,
+        required=True,
+        metavar="N",
+        help="the card's lane_revision, from the card or its card.moved event",
+    )
+    claim.add_argument(
+        "--reporter", metavar="ACTOR", help="the actor that may report for the run"
+    )
+    claim.set_defaults(run=commands.run_claim)
+
+    start = leaf(run_commands, "start", "mark a run running")
+    start.add_argument("card", help="card id")
+    start.add_argument("run_id", metavar="run", help="run id, for example r1")
+    start.set_defaults(run=commands.run_start)
+
+    report = leaf(run_commands, "report", "report how a run ended")
+    report.add_argument("card", help="card id")
+    report.add_argument("run_id", metavar="run", help="run id, for example r1")
+    report.add_argument("outcome", help="done, needs-input or failed")
+    note = report.add_mutually_exclusive_group()
+    note.add_argument("--note", metavar="TEXT", help="a short note on the outcome")
+    note.add_argument(
+        "--note-file", metavar="PATH", help="read the note from a file; - is stdin"
+    )
+    report.add_argument(
+        "--cost-usd", type=_cost, metavar="USD", help="what the run cost, in US dollars"
+    )
+    report.add_argument(
+        "--question",
+        metavar="COMMENT",
+        help="for needs-input: the id of the question comment, for example c2",
+    )
+    report.set_defaults(run=commands.run_report)
+
+    listed = leaf(run_commands, "list", "list a card's runs, newest first")
+    listed.add_argument("card", help="card id")
+    listed.set_defaults(run=commands.run_list)
+
+    show = leaf(run_commands, "show", "show one run with its note")
+    show.add_argument("card", help="card id")
+    show.add_argument("run_id", metavar="run", help="run id, for example r1")
+    show.set_defaults(run=commands.run_show)
+
+    open_runs = leaf(run_commands, "open", "list a board's open runs")
+    open_runs.set_defaults(run=commands.run_open)
