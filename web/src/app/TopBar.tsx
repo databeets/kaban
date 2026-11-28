@@ -113,6 +113,7 @@ export function TopBar({
           <button
             type="button"
             className="btn primary"
+            data-new-card=""
             aria-disabled={addDisabled ? "true" : undefined}
             title="New card (N)"
             onClick={() => {

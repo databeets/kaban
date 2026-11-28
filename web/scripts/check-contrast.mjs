@@ -84,6 +84,7 @@ for (const { name, map } of themes) {
     return value;
   };
   const banner = mix(get("bad"), get("bar"), 0.12);
+  const panelMessage = mix(get("bad"), get("card"), 0.1);
   const pairs = [
     { fg: get("ink"), bg: get("bg"), min: 4.5, label: "text on the page" },
     { fg: get("ink"), bg: get("card"), min: 4.5, label: "card title" },
@@ -106,6 +107,9 @@ for (const { name, map } of themes) {
     { fg: get("ok"), bg: get("chip"), min: 4.5, label: "done lane label" },
     { fg: get("bad"), bg: banner, min: 4.5, label: "banner heading" },
     { fg: get("ink"), bg: banner, min: 4.5, label: "banner text" },
+    { fg: get("ink"), bg: panelMessage, min: 4.5, label: "card panel message" },
+    { fg: get("ink2"), bg: get("chip"), min: 4.5, label: "card panel comparison and note" },
+    { fg: get("ink3"), bg: get("card"), min: 4.5, label: "card panel labels and lane notes" },
     { fg: get("imp"), bg: get("card"), min: 3, label: "impact meter step" },
     { fg: get("urg"), bg: get("card"), min: 3, label: "urgency meter step" },
     { fg: get("ok"), bg: get("bar"), min: 3, label: "connection dot, live" },

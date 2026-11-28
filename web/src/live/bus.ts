@@ -1,13 +1,13 @@
-import type { CardMovedEvent } from "../api/types";
+import type { CardEvent } from "../api/types";
 
 /** Hands the stream's events to whichever board is shown. */
 export interface EventBus {
-  subscribe(listener: (event: CardMovedEvent) => void): () => void;
-  emit: (event: CardMovedEvent) => void;
+  subscribe(listener: (event: CardEvent) => void): () => void;
+  emit: (event: CardEvent) => void;
 }
 
 export function createBus(): EventBus {
-  const listeners = new Set<(event: CardMovedEvent) => void>();
+  const listeners = new Set<(event: CardEvent) => void>();
   return {
     subscribe(listener) {
       listeners.add(listener);

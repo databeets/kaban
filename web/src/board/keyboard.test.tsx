@@ -141,7 +141,10 @@ describe("the confirm control names the decision", () => {
 describe("moving with the keyboard", () => {
   test("a keyboard-only move: open the control, choose a lane, focus follows the card", async () => {
     const { server, user } = await open("inbox");
-    card(A).focus();
+    // Enter on the card opens its panel, so the move control is reached by its own stop.
+    within(card(A))
+      .getByRole("button", { name: `Move ${A}` })
+      .focus();
     await user.keyboard("{Enter}");
     const menu = screen.getByRole("menu", { name: /Move/ });
     expect(within(menu).getAllByRole("menuitem")[0]).toBe(document.activeElement);

@@ -193,7 +193,7 @@ describe("assistive technology", () => {
     };
     expect(card("task-0003").getAttribute("aria-label")).toBe("task-0003 Card task-0003");
     expect(description("task-0003")).toContain("Shift with the left or right arrow");
-    expect(description("task-0003")).toContain("Enter opens the move menu");
+    expect(description("task-0003")).toContain("Enter opens the card");
     expect(description("task-0002")).toContain("blocked by task-0001 in Approve");
     const held = server.holdNext("moveCard");
     await user.click(within(card("task-0003")).getByRole("button", { name: "Move task-0003" }));
@@ -452,7 +452,10 @@ describe("third round", () => {
     const { server, user } = await open([makeCard({ id: A })]);
     // The answer comes after the card was shown in its new lane and focused there, as on a real server.
     const held = server.holdNext("moveCard");
-    card(A).focus();
+    // Enter on the card opens its panel; the move control is the next stop and opens the list.
+    within(card(A))
+      .getByRole("button", { name: `Move ${A}` })
+      .focus();
     await user.keyboard("{Enter}");
     await user.keyboard("{Enter}");
     await settle(4);

@@ -10,6 +10,8 @@ import {
   cardFields,
   cardCreateRequired,
   cardCreateUnused,
+  cardEditFields,
+  cardEditRequired,
   cardMoveFields,
   cardMoveRequired,
 } from "./types";
@@ -64,7 +66,7 @@ function checkBody(
   expect(schema.additionalProperties).toBe(false);
 }
 
-test("the five JSON endpoints and the stream are in the snapshot", () => {
+test("the six JSON endpoints and the stream are in the snapshot", () => {
   expect(Object.keys(operation("/api/v1/boards", "get").responses)).toContain("200");
   expect(operation("/api/v1/boards", "post").responses).toHaveProperty("201");
   expect(operation("/api/v1/boards/{board}/cards", "get").responses).toHaveProperty("200");
@@ -72,7 +74,19 @@ test("the five JSON endpoints and the stream are in the snapshot", () => {
   expect(operation("/api/v1/boards/{board}/cards/{card_id}/move", "post").responses).toHaveProperty(
     "200",
   );
+  expect(operation("/api/v1/boards/{board}/cards/{card_id}", "get").responses).toHaveProperty(
+    "200",
+  );
+  expect(operation("/api/v1/boards/{board}/cards/{card_id}", "patch").responses).toHaveProperty(
+    "200",
+  );
   expect(operation("/api/v1/events/stream", "get").responses).toHaveProperty("200");
+});
+
+test("the card edit body matches, with revision and actor required", () => {
+  const schema = bodySchema("/api/v1/boards/{board}/cards/{card_id}", "patch");
+  checkBody(schema, cardEditFields, cardEditRequired);
+  expect(schema.properties?.["revision"]?.type).toBe("integer");
 });
 
 test("the board create body matches", () => {
@@ -88,9 +102,11 @@ test("the card create body matches", () => {
   );
 });
 
-test("the move body matches, with the lane enum", () => {
+test("the move body matches, with the lane enum and the optional revision", () => {
   const schema = bodySchema("/api/v1/boards/{board}/cards/{card_id}/move", "post");
   checkBody(schema, cardMoveFields, cardMoveRequired);
+  expect(schema.required).not.toContain("revision");
+  expect(jsonTypes(schema.properties?.["revision"] as Schema).sort()).toEqual(["integer", "null"]);
   expect((schema.properties?.["lane"] as unknown as { enum: string[] }).enum).toEqual([
     "inbox",
     "propose",
@@ -109,6 +125,8 @@ test("response schemas are objects; the server declares no response properties t
     ["/api/v1/boards/{board}/cards", "get", "200"],
     ["/api/v1/boards/{board}/cards", "post", "201"],
     ["/api/v1/boards/{board}/cards/{card_id}/move", "post", "200"],
+    ["/api/v1/boards/{board}/cards/{card_id}", "get", "200"],
+    ["/api/v1/boards/{board}/cards/{card_id}", "patch", "200"],
   ];
   for (const [path, method, status] of answers) {
     const schema = operation(path, method).responses[status]?.content?.["application/json"]?.schema;
@@ -139,6 +157,8 @@ const realCard = {
   created: "2026-11-28T02:44:09Z",
   updated: "2026-11-28T02:44:09Z",
 };
+// What a server with the read-and-edit change adds: `lane_revision` on every card.
+const realCardWithLaneRevision = { ...realCard, lane_revision: 2 };
 const realBoard = { key: "demo", name: "Demo", created: "2026-11-28T02:44:09Z" };
 
 test("a real card has exactly the keys and JSON types of Card; a created card adds body", () => {
@@ -150,6 +170,13 @@ test("a real card has exactly the keys and JSON types of Card; a created card ad
     expect(accepted, key).toContain(actual);
   }
   expect(Object.keys(cardCreatedFields).sort()).toEqual([...Object.keys(realCard), "body"].sort());
+});
+
+test("lane_revision is the one optional key of a card, an integer when present", () => {
+  expect(Object.keys(realCardWithLaneRevision).sort()).toEqual(
+    [...Object.keys(cardFields), "lane_revision"].sort(),
+  );
+  expect(Number.isInteger(realCardWithLaneRevision.lane_revision)).toBe(true);
 });
 
 test("a real board has exactly the keys of Board", () => {

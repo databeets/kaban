@@ -11,12 +11,15 @@ export function DependencyPicker({
   onPick,
   onRemove,
   inputId,
+  chipNote,
 }: {
   cards: readonly Card[];
   picked: readonly string[];
   onPick: (id: string) => void;
   onRemove: (id: string) => void;
   inputId: string;
+  /** A short text shown after each picked id, such as the name of its lane. */
+  chipNote?: (id: string) => string | undefined;
 }) {
   const listId = useId();
   const [query, setQuery] = useState("");
@@ -73,6 +76,9 @@ export function DependencyPicker({
           {picked.map((id) => (
             <li key={id} className="chip">
               <span className="mono">{id}</span>
+              {chipNote?.(id) !== undefined ? (
+                <span className="chip-note">{chipNote(id)}</span>
+              ) : null}
               <button
                 type="button"
                 aria-label={`Remove ${id}`}

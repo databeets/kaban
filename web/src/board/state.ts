@@ -1,4 +1,4 @@
-import type { Card, CardMovedEvent } from "../api/types";
+import type { Card, CardDetail, CardMovedEvent } from "../api/types";
 import { laneName } from "../lanes";
 import type { LaneSlug } from "../lanes";
 import { blockedImplementIds } from "./derive";
@@ -30,6 +30,8 @@ export interface BoardState {
   /** For each card, the `mutation` count at its latest change. */
   touched: Record<string, number>;
   markers: Record<string, Marker>;
+  /** Saves in flight (from the card panel): changes to these cards are the page's own. */
+  saving: Record<string, true>;
   loaded: boolean;
   /** Counts up whenever the board's cards should be re-read. */
   rereadSeq: number;
@@ -46,6 +48,14 @@ export type Action =
   | { type: "moveFailed"; id: string }
   | { type: "eventReceived"; event: CardMovedEvent; now: number }
   | { type: "cardCreated"; card: Card; now: number }
+  /** A card read on its own after a `card.updated` event (or learnt from a refused save). */
+  | { type: "cardRead"; card: Card; now: number }
+  /** A save answered 200: the board shows the returned card at once, unmarked. */
+  | { type: "cardSaved"; card: Card; now: number }
+  | { type: "saveStarted"; id: string }
+  | { type: "saveEnded"; id: string }
+  /** A `card.updated` event for a card the page does not hold. */
+  | { type: "updatedUnknown"; card: string; now: number }
   | { type: "confirmRequested"; id: string; to: LaneSlug; from: LaneSlug; revision: number }
   | { type: "confirmCancelled" }
   | { type: "tick"; now: number };
@@ -56,6 +66,7 @@ export function initialState(): BoardState {
     pending: {},
     confirm: null,
     markers: {},
+    saving: {},
     loaded: false,
     voided: null,
     mutation: 0,
@@ -158,6 +169,48 @@ function apply(state: BoardState, action: Action): BoardState {
         event.card,
       );
     }
+    case "cardRead": {
+      const known = state.cards[action.card.id];
+      // Only a card the page holds, and only a newer one: a read never takes the board backwards.
+      if (known === undefined || action.card.revision <= known.revision) return state;
+      return touch(
+        {
+          ...state,
+          cards: { ...state.cards, [known.id]: action.card },
+          markers:
+            state.saving[known.id] === true
+              ? state.markers
+              : {
+                  ...state.markers,
+                  [known.id]: { kind: "updated", until: action.now + MARKER_MS },
+                },
+        },
+        known.id,
+      );
+    }
+    case "cardSaved": {
+      const card = merged(state.cards[action.card.id], action.card);
+      return touch(
+        {
+          ...state,
+          cards: { ...state.cards, [card.id]: card },
+          saving: without(state.saving, card.id),
+        },
+        card.id,
+      );
+    }
+    case "saveStarted":
+      return { ...state, saving: { ...state.saving, [action.id]: true } };
+    case "saveEnded":
+      return { ...state, saving: without(state.saving, action.id) };
+    case "updatedUnknown": {
+      if (state.cards[action.card] !== undefined) return state;
+      const markers = {
+        ...state.markers,
+        [action.card]: { kind: "updated" as const, until: action.now + MARKER_MS },
+      };
+      return { ...state, markers, rereadSeq: state.rereadSeq + 1 };
+    }
     case "cardCreated": {
       const card = merged(state.cards[action.card.id], action.card);
       return announce(
@@ -222,4 +275,11 @@ export function reducer(state: BoardState, action: Action): BoardState {
   }
   const markers = expire(next.markers, now);
   return markers === next.markers ? next : { ...next, markers };
+}
+
+/** A card as the list holds it: what a read of one card returns, without its text. */
+export function listCardOf(detail: CardDetail): Card {
+  const card: Card & { body?: string } = { ...detail };
+  delete card.body;
+  return card;
 }

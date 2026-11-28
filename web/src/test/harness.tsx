@@ -1,6 +1,15 @@
 import { act, render } from "@testing-library/react";
 import type { ApiResult, Client, Failure } from "../api/client";
-import type { Board, Card, CardCreated, CardMovedEvent } from "../api/types";
+import type {
+  Board,
+  Card,
+  CardCreated,
+  CardDetail,
+  CardEdit,
+  CardEvent,
+  CardMovedEvent,
+  CardUpdatedEvent,
+} from "../api/types";
 import { App } from "../app/App";
 import type { Deps } from "../app/deps";
 import type { EventSourceLike } from "../live/stream";
@@ -12,10 +21,10 @@ export class FakeSource implements EventSourceLike {
   onopen: ((event: Event) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
   closed = false;
-  private listeners: ((event: MessageEvent<string>) => void)[] = [];
+  private listeners: { type: string; listener: (event: MessageEvent<string>) => void }[] = [];
   constructor(readonly url: string) {}
-  addEventListener(_type: "card.moved", listener: (event: MessageEvent<string>) => void) {
-    this.listeners.push(listener);
+  addEventListener(type: string, listener: (event: MessageEvent<string>) => void) {
+    this.listeners.push({ type, listener });
   }
   close() {
     this.closed = true;
@@ -26,20 +35,25 @@ export class FakeSource implements EventSourceLike {
   fail() {
     this.onerror?.(new Event("error"));
   }
-  send(event: CardMovedEvent) {
-    for (const listener of this.listeners) {
-      listener(new MessageEvent("card.moved", { data: JSON.stringify(event) }));
+  send(event: CardEvent) {
+    for (const entry of this.listeners) {
+      if (entry.type === event.kind) {
+        entry.listener(new MessageEvent(event.kind, { data: JSON.stringify(event) }));
+      }
     }
   }
 }
 
-type Kind = "listBoards" | "createBoard" | "listCards" | "createCard" | "moveCard";
+type Kind =
+  "listBoards" | "createBoard" | "listCards" | "createCard" | "moveCard" | "getCard" | "editCard";
 
 export interface Call {
   kind: Kind;
   board?: string;
   id?: string;
   lane?: LaneSlug;
+  /** The revision a move or an edit was based on. */
+  revision?: number;
   body?: unknown;
   key?: string;
   name?: string;
@@ -49,6 +63,8 @@ export interface Call {
 export class FakeServer {
   boards: Board[];
   cards: Card[];
+  /** The text of each card by id; a card without an entry has an empty one. */
+  bodies: Record<string, string> = {};
   calls: Call[] = [];
   private overrides = new Map<Kind, (() => Promise<ApiResult<never>>)[]>();
   private nextNumber: number;
@@ -118,6 +134,60 @@ export class FakeServer {
     return this.eventFor(card, from);
   }
 
+  /** Edits a card as another client would, returning the `card.updated` event the stream would carry. */
+  editElsewhere(id: string, fields: Omit<CardEdit, "revision" | "actor">): CardUpdatedEvent {
+    const card = this.cards.find((candidate) => candidate.id === id);
+    if (card === undefined) throw new Error(`no card ${id}`);
+    const changed = this.applyEdit(card, fields);
+    return this.updatedEvent(card, changed);
+  }
+
+  /** The card as the read endpoint answers it. */
+  detail(id: string): CardDetail {
+    const card = this.cards.find((candidate) => candidate.id === id);
+    if (card === undefined) throw new Error(`no card ${id}`);
+    return { ...card, depends_on: [...card.depends_on], body: this.bodies[id] ?? "" };
+  }
+
+  private applyEdit(card: Card, fields: Omit<CardEdit, "revision" | "actor">): string[] {
+    const changed: string[] = [];
+    for (const [key, value] of Object.entries(fields)) {
+      if (key === "body") {
+        if ((this.bodies[card.id] ?? "") !== value) {
+          this.bodies[card.id] = value as string;
+          changed.push(key);
+        }
+        continue;
+      }
+      const record = card as unknown as Record<string, unknown>;
+      if (JSON.stringify(record[key]) !== JSON.stringify(value)) {
+        record[key] = value;
+        changed.push(key);
+      }
+    }
+    if (changed.length > 0) {
+      card.revision += 1;
+      card.updated = iso(0);
+    }
+    return changed.sort();
+  }
+
+  private updatedEvent(card: Card, fields: string[]): CardUpdatedEvent {
+    return {
+      id: `evt-${card.id}-${String(card.revision)}`,
+      at: card.updated,
+      source: "board",
+      kind: "card.updated",
+      board: card.board,
+      card: card.id,
+      lane: card.lane,
+      revision: card.revision,
+      fields,
+      key: `${card.id}:updated:${String(card.revision)}`,
+      actor: "agent:test",
+    };
+  }
+
   createElsewhere(card: Card): CardMovedEvent {
     this.cards.push(card);
     return this.eventFor(card, null);
@@ -183,12 +253,26 @@ export class FakeServer {
         return { ok: true, value: { ...card, body: "" } };
       });
     },
-    moveCard: (board, id, lane) => {
-      this.calls.push({ kind: "moveCard", board, id, lane });
+    moveCard: (board, id, lane, revision) => {
+      this.calls.push({
+        kind: "moveCard",
+        board,
+        id,
+        lane,
+        ...(revision === undefined ? {} : { revision }),
+      });
       return this.answer("moveCard", () => {
         const card = this.cards.find((candidate) => candidate.id === id);
         if (card === undefined) {
           return { ok: false, kind: "refused", status: 404, error: "card not found" };
+        }
+        if (revision !== undefined && revision !== card.revision) {
+          return {
+            ok: false,
+            kind: "refused",
+            status: 409,
+            error: `the card is at revision ${String(card.revision)}, not ${String(revision)}`,
+          };
         }
         card.lane = lane;
         card.revision += 1;
@@ -196,7 +280,47 @@ export class FakeServer {
         return { ok: true, value: { ...card } };
       });
     },
+    getCard: (board, id) => {
+      this.calls.push({ kind: "getCard", board, id });
+      return this.answer("getCard", () => {
+        const card = this.cards.find(
+          (candidate) => candidate.id === id && candidate.board === board,
+        );
+        if (card === undefined) {
+          return { ok: false, kind: "refused", status: 404, error: "card not found" };
+        }
+        return { ok: true, value: this.detail(id) };
+      });
+    },
+    editCard: (board, id, fields) => {
+      this.calls.push({ kind: "editCard", board, id, revision: fields.revision, body: fields });
+      return this.answer("editCard", () => {
+        const card = this.cards.find(
+          (candidate) => candidate.id === id && candidate.board === board,
+        );
+        if (card === undefined) {
+          return { ok: false, kind: "refused", status: 404, error: "card not found" };
+        }
+        if (fields.revision !== card.revision) {
+          return {
+            ok: false,
+            kind: "conflict",
+            error: `the card is at revision ${String(card.revision)}, not ${String(fields.revision)}`,
+            card: this.detail(id),
+          };
+        }
+        const named: Omit<CardEdit, "revision" | "actor"> & { revision?: number } = { ...fields };
+        delete named.revision;
+        const changed = this.applyEdit(card, named);
+        // The stream would carry this edit: tests that want it deliver `lastEvent`.
+        if (changed.length > 0) this.lastEvent = this.updatedEvent(card, changed);
+        return { ok: true, value: this.detail(id) };
+      });
+    },
   };
+
+  /** The `card.updated` event of the latest edit made through `editCard`. */
+  lastEvent: CardUpdatedEvent | null = null;
 }
 
 export const board = (key: string, name = key): Board => ({
@@ -212,7 +336,7 @@ export interface Rendered {
   /** Makes the stream connect, as the server answering would. */
   connect(): Promise<void>;
   /** Delivers events as the server's stream would. */
-  deliver(...events: CardMovedEvent[]): Promise<void>;
+  deliver(...events: CardEvent[]): Promise<void>;
 }
 
 /** Lets pending promises and effects run. */

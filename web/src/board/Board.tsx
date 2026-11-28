@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { failureText } from "../api/client";
 import type { Failure } from "../api/client";
 import type { Board as BoardInfo, Card } from "../api/types";
@@ -8,6 +9,9 @@ import { Composer } from "../compose/Composer";
 import type { EventBus } from "../live/bus";
 import { LANES, laneDef } from "../lanes";
 import type { LaneSlug } from "../lanes";
+import { PanelHost } from "../panel/PanelHost";
+import type { PanelSync } from "../panel/usePanelCard";
+import { usePanelRoot } from "../panel/root";
 import { useClock } from "../ui/clock";
 import { useFeedback } from "../ui/notices";
 import { useSettings } from "../ui/settings";
@@ -20,7 +24,7 @@ import { useDnd } from "./dnd";
 import { cardSelector, idNumber } from "./format";
 import { leavesGate } from "./gates";
 import { createCoalescer } from "./reread";
-import { initialState, reducer } from "./state";
+import { initialState, listCardOf, reducer } from "./state";
 
 const FLASH_MS = 2600;
 
@@ -35,6 +39,11 @@ export function Board({
   onComposerClose,
   onCards,
   stamp,
+  openCardId,
+  askSeq,
+  onOpenCard,
+  onCloseCard,
+  onDirtyChange,
 }: {
   board: BoardInfo;
   /** Writes are disabled: the live connection is not up. */
@@ -49,6 +58,13 @@ export function Board({
   onCards: (boardKey: string, cards: readonly Card[], since: number) => void;
   /** The page's change counter for the waiting index, read when a list read starts. */
   stamp: () => number;
+  /** The card whose panel is open, if any. */
+  openCardId: string | null;
+  /** Counts up when going back asked to close a panel with unsaved changes. */
+  askSeq: number;
+  onOpenCard: (id: string) => void;
+  onCloseCard: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const { client } = useDeps();
   const { notify, announce } = useFeedback();
@@ -68,6 +84,14 @@ export function Board({
   const mutationRef = useRef(0);
   const stampRef = useRef(stamp);
   const announced = useRef(0);
+  const stateRef = useRef(state);
+  const panelRoot = usePanelRoot();
+  /** The revision a move from the panel is based on, by card id; moves from the board have none. */
+  const moveRevisions = useRef(new Map<string, number>());
+  /** Set by the open panel to the handler of its own successful move. */
+  const panelMoved = useRef<((card: Card) => void) | null>(null);
+  /** One coalesced read per card, for `card.updated` events. */
+  const cardReaders = useRef(new Map<string, () => void>());
 
   useEffect(() => {
     onCardsRef.current = onCards;
@@ -75,7 +99,8 @@ export function Board({
   }, [onCards, stamp]);
   useEffect(() => {
     mutationRef.current = state.mutation;
-  }, [state.mutation]);
+    stateRef.current = state;
+  }, [state.mutation, state]);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -127,11 +152,44 @@ export function Board({
     if (state.rereadSeq > 0) rereadRef.current?.();
   }, [state.rereadSeq]);
 
+  /** Reads one card and applies it; a burst of edits of one card costs at most two reads. */
+  const readCard = (id: string) => {
+    let read = cardReaders.current.get(id);
+    if (read === undefined) {
+      read = createCoalescer(async () => {
+        const result = await client.getCard(board.key, id);
+        if (!alive.current) return;
+        if (result.ok) {
+          dispatch({ type: "cardRead", card: listCardOf(result.value), now: clockSource.mono() });
+        } else if (result.kind === "refused" && result.status === 404) {
+          rereadRef.current?.();
+        }
+      });
+      cardReaders.current.set(id, read);
+    }
+    read();
+  };
+  const readCardRef = useRef(readCard);
+  useEffect(() => {
+    readCardRef.current = readCard;
+  });
+
   useEffect(
     () =>
       bus.subscribe((event) => {
-        if (event.board === board.key)
+        if (event.board !== board.key) return;
+        if (event.kind === "card.moved") {
           dispatch({ type: "eventReceived", event, now: clockSource.mono() });
+          return;
+        }
+        const state = stateRef.current;
+        const known = state.cards[event.card];
+        if (known === undefined) {
+          dispatch({ type: "updatedUnknown", card: event.card, now: clockSource.mono() });
+        } else if (event.revision > known.revision && state.saving[event.card] !== true) {
+          // While the page's own save of this card waits, its answer brings the card.
+          readCardRef.current(event.card);
+        }
       }),
     [bus, board.key, clockSource],
   );
@@ -155,6 +213,7 @@ export function Board({
     const voided = state.voided;
     if (voided !== null && voided.seq > voidedSeen.current) {
       voidedSeen.current = voided.seq;
+      moveRevisions.current.delete(voided.id);
       // The confirmation is gone by now: if focus was inside it, it fell to the page and goes to
       // the card; if it was somewhere else (the composer's Title, say), it stays there.
       const active = document.activeElement;
@@ -182,6 +241,11 @@ export function Board({
   };
   const focusCard = (id: string, scroll: boolean) => {
     later(() => {
+      // While the card's panel is open the board is out of reach: its move control is the card.
+      if (openCardId === id) {
+        document.querySelector<HTMLElement>("[data-panel-move]")?.focus();
+        return;
+      }
       const element = boardRef.current?.querySelector<HTMLElement>(cardSelector(id));
       if (element === null || element === undefined) return;
       element.focus({ preventScroll: true });
@@ -213,11 +277,14 @@ export function Board({
     // No move starts while the connection is down, whatever asked for it (the confirmation's
     // button is disabled too, but this is the guard that cannot be forgotten).
     if (locked) return;
+    const revision = moveRevisions.current.get(id);
+    moveRevisions.current.delete(id);
     dispatch({ type: "moveStarted", id, lane: to });
-    void client.moveCard(board.key, id, to).then((result) => {
+    void client.moveCard(board.key, id, to, revision).then((result) => {
       if (!alive.current) return;
       if (result.ok) {
         dispatch({ type: "moveSucceeded", card: result.value, now: clockSource.mono() });
+        if (revision !== undefined) panelMoved.current?.(result.value);
         return;
       }
       dispatch({ type: "moveFailed", id });
@@ -237,10 +304,12 @@ export function Board({
     });
   };
 
-  const requestMove = (id: string, to: LaneSlug, keyboard: boolean) => {
+  const requestMove = (id: string, to: LaneSlug, keyboard: boolean, revision?: number) => {
     if (locked) return;
     const card = state.cards[id];
     if (card === undefined || state.pending[id] !== undefined || card.lane === to) return;
+    if (revision === undefined) moveRevisions.current.delete(id);
+    else moveRevisions.current.set(id, revision);
     if (leavesGate(card.lane)) {
       dispatch({
         type: "confirmRequested",
@@ -302,6 +371,7 @@ export function Board({
     flashId,
     confirmingId: state.confirm?.id ?? null,
     requestMove,
+    openCard: onOpenCard,
     jumpTo,
   };
 
@@ -321,84 +391,131 @@ export function Board({
     blocked: view.blocked.length,
   };
 
+  const sync: PanelSync = {
+    saveStarted: (id) => {
+      dispatch({ type: "saveStarted", id });
+    },
+    saved: (card) => {
+      dispatch({ type: "cardSaved", card: listCardOf(card), now: clockSource.mono() });
+    },
+    saveEnded: (id) => {
+      dispatch({ type: "saveEnded", id });
+    },
+    currentCard: (card) => {
+      dispatch({ type: "cardRead", card: listCardOf(card), now: clockSource.mono() });
+    },
+  };
+  // The panel lies over the board, drawn outside the part of the page made inert while it is open.
+  const panel =
+    openCardId === null ? null : (
+      <PanelHost
+        key={openCardId}
+        board={board.key}
+        id={openCardId}
+        boardCard={state.cards[openCardId]}
+        cards={cards}
+        laneOf={(id) => view.laneOf(id)}
+        now={now}
+        locked={locked}
+        moving={state.pending[openCardId] !== undefined}
+        askSeq={askSeq}
+        sync={sync}
+        movedRef={panelMoved}
+        requestMove={requestMove}
+        onClose={onCloseCard}
+        onDirtyChange={onDirtyChange}
+        root={panelRoot}
+      />
+    );
+
   if (!state.loaded) {
     return (
-      <main className="board-msg" aria-label={`${board.name} board`}>
-        {loadError === null ? (
-          <p>Loading cards…</p>
-        ) : loadError.kind === "address" ? (
-          <p>{addressAdvice()}</p>
-        ) : loadError.kind === "refused" ? (
-          <p>The server refused to give the cards: {loadError.error}</p>
-        ) : (
-          <p>Could not reach the Kaban server. The cards will load when it is back.</p>
-        )}
-      </main>
+      <>
+        <main className="board-msg" aria-label={`${board.name} board`}>
+          {loadError === null ? (
+            <p>Loading cards…</p>
+          ) : loadError.kind === "address" ? (
+            <p>{addressAdvice()}</p>
+          ) : loadError.kind === "refused" ? (
+            <p>The server refused to give the cards: {loadError.error}</p>
+          ) : (
+            <p>Could not reach the Kaban server. The cards will load when it is back.</p>
+          )}
+        </main>
+        {panel}
+      </>
     );
   }
 
+  const gate =
+    confirm !== null && confirmCard !== undefined ? (
+      <GateConfirm
+        card={confirmCard}
+        from={confirm.from}
+        locked={locked}
+        to={confirm.to}
+        waitsOn={view.blockersOf(confirmCard).map((blocker) => idNumber(blocker.id))}
+        onConfirm={() => {
+          startMove(confirm.id, confirm.to);
+          focusCard(confirm.id, false);
+        }}
+        onCancel={() => {
+          moveRevisions.current.delete(confirm.id);
+          dispatch({ type: "confirmCancelled" });
+          focusCard(confirm.id, false);
+        }}
+      />
+    ) : null;
+
   return (
-    <BoardContext.Provider value={api}>
-      {navigatorShown ? <LaneNavigator counts={counts} onGo={goToLane} /> : null}
-      <main className="board" ref={boardRef} aria-label={`${board.name} board`}>
-        {LANES.filter((lane) => lane.slug !== "archive").map((lane) =>
-          lane.slug === "implement" ? (
-            <ImplementLane key={lane.slug} def={lane} />
-          ) : (
-            <Lane
-              key={lane.slug}
-              def={lane}
-              cards={view.lanes[lane.slug]}
-              boardEmpty={cards.length === 0}
-              top={
-                lane.slug === "inbox" && composerOpen ? (
-                  <Composer
-                    boardKey={board.key}
-                    cards={cards}
-                    locked={locked}
-                    focusSeq={composerSeq}
-                    onClose={onComposerClose}
-                    onCreated={(card) => {
-                      dispatch({ type: "cardCreated", card, now: clockSource.mono() });
-                    }}
-                  />
-                ) : undefined
-              }
-            />
-          ),
-        )}
-        <ArchiveRail
-          def={laneDef("archive")}
-          open={archiveOpen}
-          onOpen={() => {
-            goToLane("archive");
-          }}
-          onClose={() => {
-            setArchiveOpen(false);
-          }}
-          showOlder={showOlder}
-          onToggleOlder={() => {
-            setShowOlder((value) => !value);
-          }}
-        />
-      </main>
-      {confirm !== null && confirmCard !== undefined ? (
-        <GateConfirm
-          card={confirmCard}
-          from={confirm.from}
-          locked={locked}
-          to={confirm.to}
-          waitsOn={view.blockersOf(confirmCard).map((blocker) => idNumber(blocker.id))}
-          onConfirm={() => {
-            startMove(confirm.id, confirm.to);
-            focusCard(confirm.id, false);
-          }}
-          onCancel={() => {
-            dispatch({ type: "confirmCancelled" });
-            focusCard(confirm.id, false);
-          }}
-        />
-      ) : null}
-    </BoardContext.Provider>
+    <>
+      <BoardContext.Provider value={api}>
+        {navigatorShown ? <LaneNavigator counts={counts} onGo={goToLane} /> : null}
+        <main className="board" ref={boardRef} aria-label={`${board.name} board`}>
+          {LANES.filter((lane) => lane.slug !== "archive").map((lane) =>
+            lane.slug === "implement" ? (
+              <ImplementLane key={lane.slug} def={lane} />
+            ) : (
+              <Lane
+                key={lane.slug}
+                def={lane}
+                cards={view.lanes[lane.slug]}
+                boardEmpty={cards.length === 0}
+                top={
+                  lane.slug === "inbox" && composerOpen ? (
+                    <Composer
+                      boardKey={board.key}
+                      cards={cards}
+                      locked={locked}
+                      focusSeq={composerSeq}
+                      onClose={onComposerClose}
+                      onCreated={(card) => {
+                        dispatch({ type: "cardCreated", card, now: clockSource.mono() });
+                      }}
+                    />
+                  ) : undefined
+                }
+              />
+            ),
+          )}
+          <ArchiveRail
+            def={laneDef("archive")}
+            open={archiveOpen}
+            onOpen={() => {
+              goToLane("archive");
+            }}
+            onClose={() => {
+              setArchiveOpen(false);
+            }}
+            showOlder={showOlder}
+            onToggleOlder={() => {
+              setShowOlder((value) => !value);
+            }}
+          />
+        </main>
+        {openCardId !== null && gate !== null ? createPortal(gate, panelRoot) : gate}
+      </BoardContext.Provider>
+      {panel}
+    </>
   );
 }
