@@ -1,0 +1,212 @@
+# web-card-create Specification
+
+## Purpose
+
+Lets the user add a card to the shown board's Inbox with its title and key fields, quickly enough to capture several items in a row, checking input the server would refuse before sending it, and without losing what was typed when the server refuses or cannot be reached.
+
+## Requirements
+
+### Requirement: Open the composer
+Activating the control named `New card`, or pressing the `N` key while keyboard focus is not in a text field and no gate confirmation or move menu is open, SHALL open the add-card composer at the top of lane `Inbox` with keyboard focus in its `Title` field. Pressing Escape in the composer SHALL close it without sending anything.
+
+#### Scenario: Open with the button
+- **GIVEN** the user is on `/boards/alpha`
+- **WHEN** the user activates `New card`
+- **THEN** a composer is shown in lane `Inbox` and its `Title` field has keyboard focus
+
+#### Scenario: Open with the N key
+- **GIVEN** the user is on `/boards/alpha` and focus is on a card
+- **WHEN** the user presses `N`
+- **THEN** the composer is shown in lane `Inbox` and its `Title` field has keyboard focus
+
+#### Scenario: N typed in a text field
+- **GIVEN** the create-board form from `More` is open with focus in its `Name` field
+- **WHEN** the user types `N`
+- **THEN** the `Name` field contains `N` and no composer opens
+
+#### Scenario: Escape closes
+- **GIVEN** the composer is open with the title `Draft`
+- **WHEN** the user presses Escape
+- **THEN** the composer is closed and the API receives no card create
+
+#### Scenario: N while a confirmation is open
+- **GIVEN** the confirmation for moving a card out of `Approve` is open and the composer is closed
+- **WHEN** the user presses `N`
+- **THEN** no composer opens and the confirmation is still open
+
+#### Scenario: N while a move menu is open
+- **GIVEN** a card's move control is open and the composer is closed
+- **WHEN** the user presses `N`
+- **THEN** no composer opens
+
+### Requirement: Composer fields
+The composer SHALL show the fields `Title`, `Type` (none, `change`, `note` or `duty`, with a `Duty name` field for `duty`), `Goal`, `Impact` and `Urgency` (each none, 1, 2 or 3), and hold `Repo`, `Source` and `Depends on` behind `More fields` (next requirement). `Depends on` SHALL let the user pick cards of the shown board by id or title, each at most once, and remove a picked card.
+
+#### Scenario: Fields are present
+- **GIVEN** the user is on `/boards/alpha`
+- **WHEN** the user activates `New card`
+- **THEN** the composer has fields named `Title`, `Type`, `Goal`, `Impact` and `Urgency`, and a control named `More fields`
+- **AND** after the user activates `More fields`, it also has fields named `Repo`, `Source` and `Depends on`
+
+#### Scenario: Pick a dependency by title
+- **GIVEN** card `<a>` titled `Card store` is on `alpha` and the composer is open with `More fields` opened
+- **WHEN** the user types `Card st` into `Depends on` and picks the offered `<a>`
+- **THEN** `<a>` is shown as a picked dependency, and `<a>` is not offered again in `Depends on`
+
+### Requirement: Optional fields behind More fields
+`Repo`, `Source` and `Depends on` SHALL sit behind a disclosure control named `More fields`, closed whenever the composer opens. While closed, those fields SHALL be neither shown nor reachable with Tab, and their values SHALL be kept and sent. It SHALL work by keyboard, expose whether it is open, and read `More fields (<n>)` while closed with `<n>` of the three set.
+
+#### Scenario: Closed when the composer opens
+- **GIVEN** the user is on `/boards/alpha`
+- **WHEN** the user activates `New card` and then presses Tab repeatedly through the composer
+- **THEN** `More fields` is exposed as collapsed, `Repo`, `Source` and `Depends on` are not shown, and focus never lands on any of them
+
+#### Scenario: Opened and closed by keyboard
+- **GIVEN** the composer is open and `More fields` has keyboard focus
+- **WHEN** the user presses Enter, and then presses Space
+- **THEN** after Enter `Repo`, `Source` and `Depends on` are shown and `More fields` is exposed as expanded
+- **AND** after Space they are hidden again and `More fields` is exposed as collapsed
+
+#### Scenario: Values sent from a closed disclosure
+- **GIVEN** the composer is open with title `Deploy notes` and with `More fields` opened
+- **WHEN** the user enters repo `kaban` and source `chat`, closes `More fields`, and submits
+- **THEN** while it was closed the control read `More fields (2)`
+- **AND** the API receives a create with `"repo": "kaban"` and `"source": "chat"`
+
+### Requirement: More fields opens and closes by itself
+`More fields` SHALL open when a check before sending flags one of its fields, or when a refused or failed create puts a value back into one of them, and SHALL close after a successful create.
+
+#### Scenario: A problem in a hidden field opens it
+- **GIVEN** the composer is open with title `Something` and with `More fields` opened
+- **WHEN** the user pastes `chat` followed by a tab character into `Source`, closes `More fields`, and submits
+- **THEN** `More fields` is open, the page shows a message at `Source`, and the API receives no card create
+
+#### Scenario: A refused create with hidden values opens it
+- **GIVEN** card `<a>` is on `alpha`, the API answers the next card create with 400 and `{"error": "depends_on: unknown card"}`, and the composer is open with title `Something` and with `More fields` opened
+- **WHEN** the user picks `<a>` in `Depends on`, closes `More fields`, and submits
+- **THEN** `More fields` is open, `<a>` is shown as a picked dependency, and a notice containing `depends_on: unknown card` is shown
+
+#### Scenario: Closed again after a successful create
+- **GIVEN** the composer is open with title `Deploy notes`, `More fields` opened and repo `kaban` entered
+- **WHEN** the user submits and the API answers 201
+- **THEN** `Title` is empty, `More fields` reads `More fields` and is exposed as collapsed, and after opening it `Repo` is empty
+
+### Requirement: Dependency suggestions close after a pick
+After a card is picked in `Depends on`, its list of suggestions SHALL close. The list SHALL never cover the `Add card` control.
+
+#### Scenario: List closes after a pick
+- **GIVEN** card `<a>` titled `Card store` is on `alpha` and the composer is open with a title and with `More fields` opened
+- **WHEN** the user types `Card st` into `Depends on` and picks the offered `<a>`
+- **THEN** no suggestion list is shown, and clicking `Add card` without first leaving the field sends the create with `"depends_on": ["<a>"]`
+
+#### Scenario: Open list does not cover Add card
+- **GIVEN** several cards on `alpha` match `task` and the composer is open with a title and with `More fields` opened
+- **WHEN** the user types `task` into `Depends on` and the suggestion list is shown
+- **THEN** the topmost element at the centre of `Add card` is `Add card` itself
+
+### Requirement: Suggestions from the board
+`Goal`, `Repo` and `Source` SHALL offer as suggestions the distinct values those fields already have on the shown board's cards, while still accepting any other text.
+
+#### Scenario: Goal suggestions
+- **GIVEN** cards on `alpha` have goals `g1` and `g2`
+- **WHEN** the user focuses `Goal` in the composer
+- **THEN** `g1` and `g2` are offered, and typing `g9` and adding the card sends `"goal": "g9"`
+
+### Requirement: Create request
+Submitting the composer, with Enter in a text field or the control named `Add card`, SHALL send one `POST /api/v1/boards/<board>/cards` with `title` and every set field trimmed of leading and trailing whitespace, `actor` `"owner"`, `impact` and `urgency` as JSON integers, `type` as `change`, `note` or `duty:<name>`, `depends_on` as the picked ids in the order picked, and no key for a field left empty or none.
+
+#### Scenario: Title only
+- **GIVEN** the user is on `/boards/alpha`
+- **WHEN** the user types `  Write the release notes  ` into `Title` and presses Enter
+- **THEN** the API receives exactly one `POST /api/v1/boards/alpha/cards` with body `{"title": "Write the release notes", "actor": "owner"}`
+
+#### Scenario: Every field
+- **GIVEN** card `<a>` exists on `alpha` and the composer is open
+- **WHEN** the user enters title `Export times out`, type `duty` with name `triage`, goal `g2`, impact 2 and urgency 3, opens `More fields`, enters repo `ledger-sync`, source `chat`, picks `<a>` in `Depends on`, and submits
+- **THEN** the API receives a create with body `{"title": "Export times out", "actor": "owner", "type": "duty:triage", "goal": "g2", "impact": 2, "urgency": 3, "repo": "ledger-sync", "source": "chat", "depends_on": ["<a>"]}` (key order aside)
+
+### Requirement: Input checked before sending
+The composer SHALL send nothing and show a message at the field when the title is empty or only whitespace, `duty` is chosen with a name that is empty or contains whitespace, or any text field contains a control character, a line separator (U+2028), a paragraph separator (U+2029) or a broken character (an unpaired surrogate).
+
+#### Scenario: Blank title
+- **GIVEN** the composer is open
+- **WHEN** the user types three spaces into `Title` and presses Enter
+- **THEN** the page shows a message at `Title` and the API receives no card create
+
+#### Scenario: Duty without a name
+- **GIVEN** the composer is open with title `Nightly check`
+- **WHEN** the user chooses type `duty`, leaves `Duty name` empty and submits
+- **THEN** the page shows a message at `Duty name` and the API receives no card create
+
+#### Scenario: Pasted tab in a title
+- **GIVEN** the composer is open
+- **WHEN** the user pastes `First` followed by a tab character and `Second` into `Title` and submits
+- **THEN** the page shows a message at `Title` and the API receives no card create
+
+#### Scenario: Line separator in the source
+- **GIVEN** the composer is open with title `Something` and with `More fields` opened
+- **WHEN** the user pastes `chat` followed by U+2028 and `log` into `Source` and submits
+- **THEN** the page shows a message at `Source` and the API receives no card create
+
+#### Scenario: Accents and emoji are fine
+- **GIVEN** the composer is open
+- **WHEN** the user enters the title `Café déjà vu 👩‍💻` and submits
+- **THEN** the API receives a create with `"title": "Café déjà vu 👩‍💻"` and answers 201
+
+#### Scenario: Duty name with a space
+- **GIVEN** the composer is open with title `Nightly check`
+- **WHEN** the user chooses type `duty`, enters `night check` as `Duty name` and submits
+- **THEN** the page shows a message at `Duty name` and the API receives no card create
+
+### Requirement: New card shown
+When the create is sent, the composer SHALL stay open with its fields cleared and focus in `Title`, and keep whatever is typed while the create is waiting. On a 201 answer the app SHALL show the returned card once in lane `Inbox`, in its place by card number, increase the Inbox count by one, and not mark that card `updated`.
+
+#### Scenario: Card appears and the composer is ready again
+- **GIVEN** lane `Inbox` on `/boards/alpha` shows count 2 and the composer is open
+- **WHEN** the user adds a card titled `Write the release notes` with impact 2, and the API answers 201 with id `<n>`
+- **THEN** lane `Inbox` shows a card with id `<n>` and title `Write the release notes`, exactly once, and count 3
+- **AND** the composer is open, `Title` is empty and has keyboard focus, and `Impact` is none
+
+#### Scenario: Two cards in a row
+- **GIVEN** the composer is open on `/boards/alpha`
+- **WHEN** the user types `First`, presses Enter, then types `Second` and presses Enter
+- **THEN** lane `Inbox` shows `First` before `Second`, each exactly once
+
+#### Scenario: Typing while the create is waiting
+- **GIVEN** the API takes 3 seconds to answer the next card create
+- **WHEN** the user adds a card titled `First` and at once types `Sec` into `Title`
+- **THEN** after the 201 answer lane `Inbox` shows `First`, and `Title` contains `Sec`
+
+#### Scenario: Only the app's own new card is unmarked
+- **GIVEN** the live connection is up on `/boards/alpha`
+- **WHEN** the user adds a card titled `Mine` and, at the same moment, a client outside the page creates a card titled `Theirs` on `alpha`
+- **THEN** within two seconds both are in `Inbox`, `Theirs` is marked `updated` and `Mine` is not
+
+### Requirement: Refused or failed create
+When the API refuses the create with any status, or gives no answer within 10 seconds, or the connection fails, the app SHALL add no card, put the values that were sent back into the composer unless the user has typed into it since (then what they typed stays untouched), and show a notice that names the refused card by its title and contains the API's `error` text, or `Could not reach the Kaban server` when there was no answer.
+
+#### Scenario: Create refused
+- **GIVEN** the API answers the next card create with 400 and `{"error": "depends_on: unknown card"}`
+- **WHEN** the user adds a card titled `Something` with goal `g1`
+- **THEN** the composer still shows `Something` and `g1`, no card titled `Something` is shown, and a notice containing `depends_on: unknown card` is shown
+
+#### Scenario: Body too large
+- **GIVEN** the API answers the next card create with 413 and `{"error": "request too large"}`
+- **WHEN** the user adds a card titled `Something`
+- **THEN** the composer still shows `Something` and a notice containing `request too large` is shown
+
+#### Scenario: Server unreachable on create
+- **GIVEN** the API refuses connections for the next card create while the live connection still shows `Live`
+- **WHEN** the user adds a card titled `Something`
+- **THEN** the composer still shows `Something`, no card is added, and a notice containing `Could not reach the Kaban server` is shown
+
+#### Scenario: Typing kept over a failed create
+- **GIVEN** the API answers the next card create after 3 seconds with 400 and `{"error": "title: invalid"}`
+- **WHEN** the user adds a card titled `Something` and, while it waits, types `Other` into `Title`
+- **THEN** after the answer `Title` contains `Other`, no card titled `Something` is shown, and a notice containing `Something` and `title: invalid` is shown
+- **AND** the notice offers no control other than its close control
+
+#### Scenario: Unreachable create named while typing on
+- **GIVEN** the API holds the next card create without answering
+- **WHEN** the user adds a card titled `Something` and, while it waits, types `Other` into `Title`
+- **THEN** no later than 11 seconds after submitting, `Title` contains `Other` and a notice containing `Something` and `Could not reach the Kaban server` is shown
