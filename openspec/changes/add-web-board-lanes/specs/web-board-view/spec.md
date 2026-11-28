@@ -144,4 +144,4 @@ Wherever the app shows a name that comes from the server (a lane's or a board's 
 #### Scenario: Accessible names stay plain
 - **GIVEN** board `rtl` was created with the `document-review` example in which the lane `decided` has as its name the code point U+202E (RIGHT-TO-LEFT OVERRIDE) followed by `Done`, and holds no card
 - **WHEN** the user opens `/boards/rtl`
-- **THEN** the accessibility tree has a control whose accessible name is exactly `Open `, then U+202E, then `Done, 0`, with no other code point added, such as U+2066 to U+2069
+- **THEN** the accessibility tree has a control whose accessible name is exactly `Open `, then U+202E, then `Done, 0/0` (the count of a rail of kind `done`, as "Count on a rail" writes it), with no other code point added, such as U+2066 to U+2069
