@@ -38,6 +38,8 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 [tool.mypy]
 strict = true
 files = ["src", "tests", "scripts"]
+# Run with the MCP SDK from a throwaway environment, never the project's.
+exclude = ["^tests/sdk/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
