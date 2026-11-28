@@ -83,7 +83,7 @@ Without `--json`, when the body is not empty, `card show` SHALL print after the 
 - **THEN** each run exits 1, standard output is empty, and the card through the API is still at revision 1
 
 ### Requirement: Clearing a field
-`card edit` SHALL take `--clear <field>`, which may be repeated, and send that field as `null`. `<field>` SHALL be the name of one of the field options other than `--title`, without its leading dashes, or that name with `_` in place of each `-`. Any other name, or a field that the same command also sets, SHALL exit 2 without a request.
+`card edit` SHALL take `--clear <field>`, which may be repeated, and send that field as `null`. `<field>` SHALL be the name of one of the field options other than `--title`, without its leading dashes, or that name with `_` in place of each `-`. Clearing a field more than once, in either spelling, SHALL be the same as clearing it once. Any other name, or a field that the same command also sets, SHALL exit 2 without a request.
 
 #### Scenario: Fields cleared
 - **GIVEN** a card `<id>` on board `alpha` with `goal` `g1`, `impact` 2, `ai_budget_usd` 1.5 and `depends_on` `["<a>"]`
@@ -94,6 +94,11 @@ Without `--json`, when the body is not empty, `card show` SHALL print after the 
 - **GIVEN** a stand-in on port `Q` records every request it receives and answers `PATCH /api/v1/boards/alpha/cards/task-0001` with 200 and `{"id": "task-0001", "board": "alpha", "title": "A", "lane": "inbox", "revision": 2, "body": ""}`
 - **WHEN** the checker runs `kaban card edit task-0001 --clear external-ref --revision 1 --board alpha --url http://127.0.0.1:Q`
 - **THEN** the stand-in has received exactly one request, whose body parses as JSON equal to `{"revision": 1, "actor": "agent:test", "external_ref": null}`
+
+#### Scenario: A field cleared twice
+- **GIVEN** a stand-in on port `Q` records every request it receives and answers `PATCH /api/v1/boards/alpha/cards/task-0001` with 200 and `{"id": "task-0001", "board": "alpha", "title": "A", "lane": "inbox", "revision": 2, "body": ""}`
+- **WHEN** the checker runs `kaban card edit task-0001 --clear external-ref --clear external_ref --clear external-ref --revision 1 --board alpha --url http://127.0.0.1:Q`
+- **THEN** the exit code is 0 and the stand-in has received exactly one request, whose body parses as JSON equal to `{"revision": 1, "actor": "agent:test", "external_ref": null}`
 
 #### Scenario: Names that cannot be cleared
 - **GIVEN** a stand-in on port `Q` records every request it receives
@@ -122,6 +127,37 @@ Without `--json`, when the body is not empty, `card show` SHALL print after the 
 - **GIVEN** a stand-in on port `Q` records every request it receives, and a file holds the bytes `FF FE`
 - **WHEN** the checker runs `kaban card edit task-0001 --latest --board alpha --url http://127.0.0.1:Q` with both `--body x` and `--body-file <a readable file>`, then with `--body-file` naming a missing file, then with `--body-file` naming the `FF FE` file
 - **THEN** each run exits 2 and the stand-in has received no request
+
+### Requirement: Size of a body source
+`card add` and `card edit` SHALL read at most 1,048,576 bytes of body through `--body-file`, from a file or from standard input. A source that holds more SHALL exit 2 without a request.
+
+#### Scenario: A body file one byte too long
+- **GIVEN** a board `alpha` exists and a file holds 1,048,577 bytes, each the letter `x`
+- **WHEN** the checker runs `kaban card add "A" --board alpha --body-file <that file>`
+- **THEN** the exit code is 2, standard output is empty, standard error is not empty, and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+#### Scenario: Standard input one byte too long
+- **GIVEN** a stand-in on port `Q` records every request it receives
+- **WHEN** the checker runs `kaban card edit task-0001 --title X --latest --board alpha --url http://127.0.0.1:Q --body-file -` with 1,048,577 bytes, each the letter `x`, on standard input
+- **THEN** the exit code is 2, standard output is empty, and the stand-in has received no request
+
+#### Scenario: A body file at the limit
+- **GIVEN** a stand-in on port `Q` records every request it receives, accepts request bodies of any size, and answers `PATCH /api/v1/boards/alpha/cards/task-0001` with 200 and `{"id": "task-0001", "board": "alpha", "title": "A", "lane": "inbox", "revision": 2, "body": ""}`; and a file holds 1,048,576 bytes, each the letter `x`
+- **WHEN** the checker runs `kaban card edit task-0001 --revision 1 --board alpha --url http://127.0.0.1:Q --body-file <that file>`
+- **THEN** the exit code is 0 and the stand-in has received exactly one request, whose body's `body` is the file's 1,048,576 characters
+
+### Requirement: A card read that is not usable
+An answer to the client's `GET` of one card whose `revision` is not a JSON integer of at least 1 (`true`, `1.5` and `"1"` are not), or whose `body` is missing or not a string, SHALL be an unexpected answer: exit 6 with nothing on standard output, for `card show` and for the read of `card edit --latest`, which then SHALL send no edit.
+
+#### Scenario: Unusable revision on show
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards/task-0001` with 200 and `{"id": "task-0001", "board": "alpha", "title": "A", "lane": "inbox", "revision": "1", "body": ""}`; in later runs the same with `revision` 0, then `true`, then `1.5`
+- **WHEN** the checker runs `kaban card show task-0001 --board alpha --url http://127.0.0.1:Q` against each, and again with `--json`
+- **THEN** each run exits 6, standard output is empty, and in the `--json` runs standard error is one JSON object with `status` 200
+
+#### Scenario: No body on the read of an edit
+- **GIVEN** a stand-in on port `Q` records every request it receives and answers `GET /api/v1/boards/alpha/cards/task-0001` with 200 and `{"id": "task-0001", "board": "alpha", "title": "A", "lane": "inbox", "revision": 1}`
+- **WHEN** the checker runs `kaban card edit task-0001 --title X --latest --board alpha --url http://127.0.0.1:Q`, then `kaban card show task-0001 --board alpha --url http://127.0.0.1:Q`
+- **THEN** both runs exit 6 with standard output empty, and the stand-in has received only the two `GET` requests
 
 ### Requirement: The revision an edit is based on
 `card edit` SHALL be given exactly one of `--revision <n>` and `--latest`, which state what the edit is based on. Given neither, or both, it SHALL exit 2 without a request, with a message on standard error that names both options.
@@ -163,7 +199,7 @@ With `--latest`, `card edit` SHALL first send `GET` of the card and then send th
 - **THEN** the exit code is 0 and the stand-in has received exactly two requests: the `GET`, then the `PATCH` with a body that parses as JSON equal to `{"revision": 7, "actor": "agent:test", "title": "B"}`
 
 #### Scenario: A change between the read and the write
-- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards/task-0001` with 200 and a card at revision 1, and `PATCH` of the same path with 409 and `{"error": "stale revision", "card": {"id": "task-0001", "board": "alpha", "title": "Other", "lane": "inbox", "revision": 2, "body": ""}}`
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards/task-0001` with 200 and `{"id": "task-0001", "board": "alpha", "title": "A", "lane": "inbox", "revision": 1, "body": ""}`, and `PATCH` of the same path with 409 and `{"error": "stale revision", "card": {"id": "task-0001", "board": "alpha", "title": "Other", "lane": "inbox", "revision": 2, "body": ""}}`
 - **WHEN** the checker runs `kaban card edit task-0001 --title B --latest --board alpha --url http://127.0.0.1:Q`
 - **THEN** the exit code is 5 and standard output is empty
 

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A conflict carries the current card
-When the server refuses with 409 and its body holds `card` as a JSON object, the client SHALL, with `--json`, add the key `card` to the JSON error object, equal as parsed JSON to that `card`; without `--json`, it SHALL write one line holding the server's `error` text and the card's current `revision`. A 409 whose body holds no `card` SHALL give the error object with no `card` key. Both SHALL exit 5.
+For a refusal with status 409 whose body holds `card` as a JSON object, from any command, the client SHALL with `--json` add the key `card` to the JSON error object, equal as parsed JSON to that `card`, and without `--json` write one line holding the server's `error` text and the card's `revision`. Every other error object SHALL hold no `card` key. A 409 SHALL exit 5 with or without `card`.
 
 #### Scenario: Conflict card as JSON
 - **GIVEN** a stand-in on port `Q` answers `PATCH /api/v1/boards/alpha/cards/task-0001` with 409 and `{"error": "stale revision", "card": {"id": "task-0001", "board": "alpha", "title": "Now", "lane": "propose", "revision": 4, "lane_revision": 2, "body": "Text"}}`
@@ -19,6 +19,11 @@ When the server refuses with 409 and its body holds `card` as a JSON object, the
 - **GIVEN** a card `<id>` on board `alpha` at revision 1, and the checker then changes the body in that card's file in the data directory
 - **WHEN** the checker runs `kaban card edit <id> --title X --revision 1 --board alpha --json`
 - **THEN** the exit code is 5, standard output is empty, and standard error is one JSON object with exactly the keys `error` and `status`, `status` being 409
+
+#### Scenario: No card outside a 409
+- **GIVEN** a stand-in on port `Q` answers every request with 400 and `{"error": "bad edit", "card": {"id": "task-0001", "board": "alpha", "title": "A", "lane": "inbox", "revision": 1, "body": ""}}`
+- **WHEN** the checker runs `kaban card edit task-0001 --title X --revision 1 --board alpha --url http://127.0.0.1:Q --json`
+- **THEN** the exit code is 1, standard output is empty, and standard error is one JSON object with exactly the keys `error` and `status`, `status` being 400
 
 ## MODIFIED Requirements
 
@@ -92,7 +97,7 @@ The client SHALL be run as `kaban <command> [arguments] [options]`, with the com
 - **THEN** the exit code is 0
 
 ### Requirement: Control characters in text output
-Without `--json`, each character taken from an answer that is a control character (U+0000 to U+001F, U+007F to U+009F) or a bidirectional embedding, override or isolate character (U+202A to U+202E, U+2066 to U+2069) SHALL be written as `\u` and its four lowercase hexadecimal digits, on standard output and standard error, except the line feeds and tabs in the body that `card show` prints. Characters the client adds itself, such as tabs between columns, are not changed.
+Without `--json`, each character taken from an answer that is a control character (U+0000 to U+001F, U+007F to U+009F), a direction mark, embedding, override or isolate (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) or a line or paragraph separator (U+2028, U+2029) SHALL be written as `\u` and its four lowercase hexadecimal digits, on standard output and standard error, except the line feeds and tabs in the body `card show` prints. What the client adds itself is not changed.
 
 #### Scenario: Escape sequences in a board name
 - **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards` with status 200 and `{"boards": [{"key": "zeta", "name": "Z\u001b]0;x\u0007\u202eY", "created": "2026-01-02T03:04:05Z"}]}` (JSON escapes, so the name holds a real ESC (U+001B), BEL (U+0007) and the character U+202E, RIGHT-TO-LEFT OVERRIDE)
@@ -110,9 +115,19 @@ Without `--json`, each character taken from an answer that is a control characte
 - **THEN** both runs exit 1; the first one's standard error holds no ESC character and contains the plain text `bad\u001b[31m`; the second one's standard error is one JSON object whose `error` is the server's text with its real ESC
 
 #### Scenario: A shown body keeps its line feeds and tabs only
-- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards/task-0001` with status 200 and a card object whose `title` is `T` and whose `body` is `one\n\ttwo\r\nZ\u001b[31m` in JSON escapes (a real line feed, tab, carriage return (U+000D) and ESC)
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards/task-0001` with status 200 and a card object with `id` `task-0001`, `lane` `inbox`, `revision` 1, `title` `T` and a `body` that is `one\n\ttwo\r\nZ\u001b[31m` in JSON escapes (a real line feed, tab, carriage return (U+000D) and ESC)
 - **WHEN** the checker runs `kaban card show task-0001 --board alpha --url http://127.0.0.1:Q`
 - **THEN** the exit code is 0; standard output holds a line that is exactly `one`, followed by a line that starts with a real tab and `two`; and it holds no U+000D and no U+001B character, but the plain texts `\u000d` and `Z\u001b[31m`
+
+#### Scenario: Direction marks and separators in a board name
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards` with status 200 and `{"boards": [{"key": "zeta", "name": "Z\u200eA\u200fB\u061cC\u2029D", "created": "2026-01-02T03:04:05Z"}]}` (JSON escapes, so the name holds a real LEFT-TO-RIGHT MARK (U+200E), RIGHT-TO-LEFT MARK (U+200F), ARABIC LETTER MARK (U+061C) and PARAGRAPH SEPARATOR (U+2029))
+- **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q`
+- **THEN** the exit code is 0, standard output is one line, holds none of the characters U+200E, U+200F, U+061C and U+2029, and contains the plain text `Z\u200eA\u200fB\u061cC\u2029D` (with real backslashes)
+
+#### Scenario: A line separator in a shown title
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards/task-0001` with status 200 and `{"id": "task-0001", "board": "alpha", "title": "A\u2028goal: forged", "lane": "inbox", "revision": 1, "body": ""}` (a JSON escape, so the title holds a real LINE SEPARATOR (U+2028))
+- **WHEN** the checker runs `kaban card show task-0001 --board alpha --url http://127.0.0.1:Q`
+- **THEN** the exit code is 0, standard output holds no U+2028 character, its title line is exactly `title: A\u2028goal: forged` (with a real backslash), and exactly one line starts with `goal: `, namely `goal: -`
 
 ### Requirement: Errors carry the server's message
 When the server refuses a request, the client SHALL write nothing to standard output and SHALL write the server's `error` text to standard error: as one line of text, changed only as "Control characters in text output" says, or with `--json` unchanged, as one JSON object `{"error": <text>, "status": <status>}`, plus `card` where "A conflict carries the current card" says. Every other error SHALL use the same JSON form with `--json`, with `status` as "Status in a JSON error" says.
