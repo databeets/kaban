@@ -51,7 +51,7 @@ When `KABAN_TOKENS_FILE` is set but empty, or names something that does not exis
 #### Scenario: Tokens file is not valid
 - **GIVEN** `KABAN_TOKENS_FILE` names a file with mode 600 holding `{"version": 1, "tokens": [{"id": "0a1b2c3d", "actor": "owner", "created": "2026-01-02T03:04:05Z", "sha256": "abc"}]}`
 - **WHEN** the server is started
-- **THEN** the process exits with a non-zero status without listening, its standard error names the file, and the file is byte-for-byte unchanged
+- **THEN** the process exits with a non-zero status without listening, its standard error names the file by the path `KABAN_TOKENS_FILE` gave, and the file is byte-for-byte unchanged
 
 ### Requirement: Tokens file without tokens
 A valid tokens file whose `tokens` list is empty SHALL let the server start with identity on, so that every write is refused with 401 until a token is added.
