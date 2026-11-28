@@ -4,6 +4,7 @@ import { makeCard } from "../test/factory";
 import { defaultWorkflow, documentReview, factory } from "../workflow/fixtures";
 import type { Workflow } from "../workflow/types";
 import { WEEK_MS, countText, deriveBoard } from "./derive";
+import { parseWorkflow } from "../workflow/parse";
 import { initialState } from "./state";
 
 const NOW = Date.parse("2026-02-01T00:00:00Z");
@@ -92,6 +93,50 @@ describe("done lanes and rails", () => {
     const old = makeCard({ id: "task-0001", lane: "approve", updated: stamp(WEEK_MS * 3) });
     const view = viewOf(defaultWorkflow, [old], { "task-0001": "archive" });
     expect(ids(view.recent["archive"])).toEqual(["task-0001"]);
+  });
+
+  test("Decided lists the most recently updated card first", () => {
+    const view = viewOf(documentReview, [
+      makeCard({ id: "task-0001", lane: "decided", updated: stamp(1000) }),
+      makeCard({ id: "task-0002", lane: "decided", updated: stamp(3000) }),
+      makeCard({ id: "task-0003", lane: "decided", updated: stamp(2000) }),
+    ]);
+    expect(ids(view.lanes["decided"])).toEqual(["task-0001", "task-0003", "task-0002"]);
+  });
+
+  test("a done lane shown as a column lists the most recently updated card first", () => {
+    const columns = parseWorkflow({
+      start: "todo",
+      lanes: [
+        {
+          slug: "todo",
+          name: "To do",
+          kind: "queue",
+          display: "column",
+          skill: null,
+          runner: null,
+        },
+        { slug: "done", name: "Done", kind: "done", display: "column", skill: null, runner: null },
+      ],
+      transitions: [{ from: "*", to: "*", by: ["owner"] }],
+      actors: { owner: [], dispatcher: [] },
+    });
+    expect(columns).not.toBeNull();
+    const view = viewOf(columns ?? defaultWorkflow, [
+      makeCard({ id: "task-0001", lane: "done", updated: stamp(1000) }),
+      makeCard({ id: "task-0002", lane: "done", updated: stamp(3000) }),
+      makeCard({ id: "task-0003", lane: "done", updated: stamp(2000) }),
+    ]);
+    expect(ids(view.lanes["done"])).toEqual(["task-0001", "task-0003", "task-0002"]);
+  });
+
+  test("lanes of other kinds keep card number order when times differ", () => {
+    const view = viewOf(documentReview, [
+      makeCard({ id: "task-0001", lane: "revising", updated: stamp(3000) }),
+      makeCard({ id: "task-0002", lane: "revising", updated: stamp(1000) }),
+      makeCard({ id: "task-0003", lane: "revising", updated: stamp(2000) }),
+    ]);
+    expect(ids(view.lanes["revising"])).toEqual(["task-0001", "task-0002", "task-0003"]);
   });
 
   test("Backlog never ages", () => {
