@@ -118,7 +118,7 @@ describe("a workflow read that fails", () => {
     expect(screen.queryByText(/store failed/)).toBeNull();
   });
 
-  test("the read is tried again when the stream connects", async () => {
+  test("the stream's first connection does not retry, a connection after a loss does", async () => {
     const server = docsServer();
     server.failNext("getWorkflow", {
       ok: false,
@@ -128,6 +128,16 @@ describe("a workflow read that fails", () => {
     });
     const page = await renderApp(server, { path: "/boards/docs", connect: false });
     expect(screen.getByText(/store failed/)).toBeTruthy();
+    await page.connect();
+    expect(screen.getByText(/store failed/)).toBeTruthy();
+    expect(lanes()).toEqual([]);
+    act(() => {
+      page.source().fail();
+    });
+    // The page opens a new stream after its first retry delay.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
     await page.connect();
     expect(has("Drafted")).toBe(true);
   });

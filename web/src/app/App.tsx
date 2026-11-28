@@ -77,6 +77,8 @@ function Shell() {
   const started = useRef(false);
   const stampRef = useRef(0);
   const wasLost = useRef(false);
+  /** The stream has opened at least once since the page loaded. */
+  const openedBefore = useRef(false);
   /** The open panel holds unsaved changes. */
   const dirtyRef = useRef(false);
   /** The open card's history entry was added by opening it from the board, so closing goes back. */
@@ -271,8 +273,13 @@ function Shell() {
     if (list === null) return;
     const keys = list.map((board) => board.key);
     const since = stampRef.current;
+    // The first connection of a page load does not read the shown board's workflow again: it is
+    // being read already, and a failed read must stay on screen until `Retry` or a reconnect.
+    const firstOpen = !openedBefore.current;
+    openedBefore.current = true;
     await readAll(keys, async (key) => {
-      const workflow = workflows.read(key);
+      const workflow =
+        firstOpen && key === currentKeyRef.current ? workflows.settled(key) : workflows.read(key);
       if (key !== currentKeyRef.current) {
         // Each board's cards count as soon as they arrive, whatever the other reads are doing.
         const cards = await client.listCards(key);
