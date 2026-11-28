@@ -159,7 +159,7 @@ A separate verifier writes the external black-box checks from the scenarios in `
 ## 7. Integration
 
 - [x] 7.1 Re-run `openspec validate add-runs --strict`, and the comparison of task 1.1 if any change in flight was amended since; verify both are clean.
-- [ ] 7.2 With the client installed (`uv tool install --editable ./cli`) and a server with this change on a port other than 4100, work through one card with `kaban` alone, a second terminal running `kaban watch`:
+- [x] 7.2 With the client installed (`uv tool install --editable ./cli`) and a server with this change on a port other than 4100, work through one card with `kaban` alone, a second terminal running `kaban watch`:
   1. create board `build` with the `factory` example from `examples/workflows/factory.yaml`, via `curl`;
   2. as `owner`, add a card and move it to `propose`;
   3. as `dispatcher`, claim it with the lane revision from the move;
