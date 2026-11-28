@@ -178,15 +178,38 @@ The server SHALL NOT write a token it received, in whole or in part, into a resp
 - **THEN** none of the recorded text, and no file in the data directory or the tokens file, contains `<O>`, `<X>`, or the 64 hexadecimal characters of either
 
 ### Requirement: Token-shaped text is kept out of the log
-The server SHALL NOT write on its standard output or standard error any text of the token form (the `access-tokens` spec), including one sent in the address of a request.
+The server SHALL NOT write on its standard output or standard error any text of the token form (the `access-tokens` spec), including one sent in the address of a request, whether it appears there plain or percent-encoded (text that has the token form once its percent escapes are decoded).
 
 #### Scenario: A token in the address stays out of the log
 - **GIVEN** identity is on and the checker records the server's standard output and standard error
 - **WHEN** a client sends `POST /api/v1/boards?access_token=<X>` with `{"key": "other", "name": "Other", "actor": "owner"}`, and then `GET /api/v1/boards?t=<X>`
 - **THEN** the first response is 401, and the recorded output contains neither `<X>` nor its 64 hexadecimal characters
 
+#### Scenario: A percent-encoded token in the address stays out of the log
+- **GIVEN** identity is on, the checker records the server's standard output and standard error, and `<E>` is `<X>` with every one of its 70 characters written as a percent escape (`%6B%61%62` and so on)
+- **WHEN** a client sends `POST /api/v1/boards?access_token=<E>` with `{"key": "other", "name": "Other", "actor": "owner"}`
+- **THEN** the response is 401, and the recorded output contains none of `<X>`, its 64 hexadecimal characters, or `<E>`
+
+### Requirement: Request text in the log is escaped
+Any part of a line the server writes on its standard output or standard error that comes from a request (its path, its query or a header value) SHALL be written with every control character (U+0000 to U+001F, U+007F to U+009F), line separator and paragraph separator escaped, so that a request can put no line break and no escape byte into the output. Percent-encoded text from a request SHALL NOT be decoded for printing.
+
+#### Scenario: An encoded line break and escape byte in the query
+- **GIVEN** identity is on and the checker records the server's standard output and standard error
+- **WHEN** a client sends `GET /api/v1/boards?q=x%0Aforged-line%1B%5B31m` and then `POST /api/v1/boards?q=x%0Aforged-line%1B%5B31m` with `{"key": "other", "name": "Other", "actor": "owner"}` and no `Authorization` header
+- **THEN** the responses are 200 and 401, the recorded output contains no ESCAPE character (U+001B), and no line of the recorded output starts with `forged-line`
+
+#### Scenario: An encoded line break and escape byte in the path
+- **GIVEN** identity is on and the checker records the server's standard output and standard error
+- **WHEN** a client sends `GET /api/v1/boards/x%0Aforged-line%1B%5B31m` and `POST /api/v1/boards/x%0Aforged-line%1B%5B31m/cards` with `{"title": "A"}` and no `Authorization` header
+- **THEN** the recorded output contains no ESCAPE character (U+001B), and no line of the recorded output starts with `forged-line`
+
+#### Scenario: Encoded line break and escape byte beside an encoded token
+- **GIVEN** identity is on, the checker records the server's standard output and standard error, and `<E>` is `<X>` with every one of its 70 characters written as a percent escape
+- **WHEN** a client sends `POST /api/v1/boards?q=x%0Aforged-line%1B%5B31m&access_token=<E>` with `{"key": "other", "name": "Other", "actor": "owner"}` and no `Authorization` header
+- **THEN** the response is 401, the recorded output contains no ESCAPE character (U+001B), no line of it starts with `forged-line`, and it contains none of `<X>`, its 64 hexadecimal characters, or `<E>`
+
 ### Requirement: Tokens file unusable while running
-With identity on, a write that arrives while the tokens file cannot be used (missing, unreadable, not a regular file, open to group or others, or invalid) SHALL be refused with 503 and the JSON error body, whatever token it carries, and change nothing. Reads SHALL go on as before. Once the file is usable again, writes SHALL be checked against it without a restart.
+With identity on, a write that arrives while the tokens file cannot be used (missing, unreadable, not a regular file, with more than one hard link, open to group or others, or invalid) SHALL be refused with 503 and the JSON error body, whatever token it carries, and change nothing. Reads SHALL go on as before. Once the file is usable again, writes SHALL be checked against it without a restart.
 
 #### Scenario: File removed while running
 - **GIVEN** identity is on and the tokens file is then moved away
@@ -203,3 +226,17 @@ With identity on, a write that arrives while the tokens file cannot be used (mis
 - **GIVEN** the tokens file was moved away while the server ran and a write was refused with 503
 - **WHEN** the file is moved back unchanged and a client sends `POST /api/v1/boards/alpha/cards` with `<O>` and `{"title": "A"}`
 - **THEN** the response status is 201
+
+#### Scenario: A second hard link made while running
+- **GIVEN** identity is on and the checker then makes a second hard link to the tokens file, in the same folder under another name
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards` with `<O>` and `{"title": "A"}`
+- **THEN** the response status is 503 and `GET /api/v1/boards/alpha/cards` returns the same cards as before
+
+### Requirement: A tokens path that is not a regular file never holds a write
+With identity on, when the tokens path is a named pipe, a device, a folder or a symbolic link while the server runs, a write SHALL be answered 503 within 5 seconds of its arrival, without waiting for anything to be written to or read from that path, and reads SHALL go on being answered.
+
+#### Scenario: Tokens file replaced by a named pipe while running
+- **GIVEN** identity is on and the checker then replaces the tokens file with a named pipe at the same path, which nothing writes to
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards` with `<O>` and `{"title": "A"}`, and then `GET /api/v1/boards`
+- **THEN** the first response status is 503, received within 5 seconds of sending it, and the second is 200
+- **AND** `GET /api/v1/boards/alpha/cards` returns the same cards as before and no event is emitted

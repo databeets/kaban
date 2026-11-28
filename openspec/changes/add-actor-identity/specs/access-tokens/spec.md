@@ -47,7 +47,7 @@ When the tokens file does not exist, `kaban-server token add` SHALL create it wi
 - **THEN** `T` is a regular file whose permission bits are exactly read and write for its owner (mode 600)
 
 ### Requirement: Actor of a new token
-The actor given to `kaban-server token add` SHALL follow the rules for `actor` in a request: non-empty, not only whitespace, single-line, and without control characters, line separators or paragraph separators. Any other value SHALL exit 2 with a message on standard error, print nothing on standard output, and leave the tokens file as it was, or not create it.
+The actor given to `kaban-server token add` SHALL follow the rules for `actor` in a request: non-empty, not only whitespace, single-line, and without control characters, line separators or paragraph separators. It SHALL be at most 100 code points long, as a name in a workflow's `actors` lists (`board-workflows`, "Actor kinds"). Any other value SHALL exit 2 with a message on standard error, print nothing on standard output, and leave the tokens file as it was, or not create it.
 
 #### Scenario: Empty actor
 - **GIVEN** `T` does not exist
@@ -58,6 +58,37 @@ The actor given to `kaban-server token add` SHALL follow the rules for `actor` i
 - **GIVEN** `T` holds one entry
 - **WHEN** the checker runs `kaban-server token add` with the actor `a`, a line feed and `b`
 - **THEN** the exit code is 2, standard output is empty and `T` is byte-for-byte unchanged
+
+#### Scenario: Actor name too long
+- **GIVEN** `T` holds one entry
+- **WHEN** the checker runs `kaban-server token add` with an actor of 101 code points, each LATIN SMALL LETTER E WITH ACUTE (U+00E9)
+- **THEN** the exit code is 2, standard output is empty and `T` is byte-for-byte unchanged
+
+#### Scenario: Actor name of 100 code points
+- **GIVEN** `T` holds one entry
+- **WHEN** the checker runs `kaban-server token add` with an actor of 100 code points, each LATIN SMALL LETTER E WITH ACUTE (U+00E9)
+- **THEN** the exit code is 0 and `T` holds two entries, the second with that actor
+
+### Requirement: Actor names are printed escaped
+`kaban-server token list`, and every other line the token commands write that holds an actor name, SHALL write each control character, direction mark, embedding, override or isolate, and line or paragraph separator of the name as the `cli-basics` spec's "Control characters in text output" says: as `\u` and its four lowercase hexadecimal digits. The tokens file SHALL keep the name unchanged.
+
+#### Scenario: A direction override in the listed actor
+- **GIVEN** the checker ran `kaban-server token add` with the actor `a`, RIGHT-TO-LEFT OVERRIDE (U+202E), `b`
+- **WHEN** the checker runs `kaban-server token list`
+- **THEN** the exit code is 0, standard output contains no RIGHT-TO-LEFT OVERRIDE, and its one line holds, after the `id` and a tab, the eight characters `a\u202eb` (`a`, a backslash, `u`, `2`, `0`, `2`, `e`, `b`) and then a tab
+
+#### Scenario: A direction override in the note of add
+- **WHEN** the checker runs `kaban-server token add` with the actor `a`, RIGHT-TO-LEFT OVERRIDE (U+202E), `b`
+- **THEN** the exit code is 0, standard error contains `a\u202eb` written as eight characters and no RIGHT-TO-LEFT OVERRIDE, and the entry's `actor` in `T` is the three characters `a`, U+202E, `b`
+
+### Requirement: Token commands run one at a time
+Commands that change the tokens file SHALL run one at a time, so that a `kaban-server token add` or `kaban-server token remove` that exits 0 has its change in the file, whatever other token commands run at the same moment.
+
+#### Scenario: Twelve additions at once
+- **GIVEN** `T` holds one entry and the server is running
+- **WHEN** the checker starts twelve `kaban-server token add agent:<n>` commands at the same moment, `<n>` being 1 to 12, and waits for all of them
+- **THEN** each exits 0 and prints a token, and a create on `alpha` with `Authorization: Bearer` and each of the twelve tokens answers 201
+- **AND** `kaban-server token list` then writes thirteen lines, twelve more than before
 
 ### Requirement: Several tokens for one actor
 An actor MAY have any number of tokens. Each SHALL have its own entry and id, and each SHALL be valid on its own.
