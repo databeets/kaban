@@ -6,8 +6,8 @@ import type { Card } from "../api/types";
 import { addressAdvice } from "../app/deps";
 import { MoveMenu } from "../board/MoveMenu";
 import { formatStamp, relativeTime } from "../board/format";
-import { laneName } from "../lanes";
-import type { LaneSlug } from "../lanes";
+import type { BoardView } from "../board/derive";
+import type { LaneSlug } from "../workflow/types";
 import { Icon } from "../ui/Icon";
 import type { Notice } from "./draft";
 import { PanelFields } from "./PanelFields";
@@ -51,7 +51,7 @@ export function CardPanel({
   titleHint,
   panel,
   cards,
-  laneOf,
+  view,
   now,
   locked,
   canMove,
@@ -65,7 +65,8 @@ export function CardPanel({
   titleHint: string | undefined;
   panel: PanelCard;
   cards: readonly Card[];
-  laneOf: (id: string) => LaneSlug | undefined;
+  /** The board as drawn: lane names, and the moves the workflow allows. */
+  view: BoardView;
   now: number;
   /** The live connection is not up: saving and moving wait. */
   locked: boolean;
@@ -129,7 +130,8 @@ export function CardPanel({
 
   // `Save` is disabled while it waits and once it is done; the focus it had must not be left on a
   // control that takes no keys, so Escape and the rest keep working.
-  const moveDisabled = locked || !canMove || saving || phase !== "ready";
+  const moveDisabled =
+    locked || !canMove || saving || phase !== "ready" || view.allowedOf(id).length === 0;
   useEffect(() => {
     const active = document.activeElement;
     if (
@@ -240,7 +242,6 @@ export function CardPanel({
       </div>
     );
   } else if (ready && base !== null) {
-    const lane = laneOf(id) ?? base.lane;
     body = (
       <form
         ref={form}
@@ -273,7 +274,7 @@ export function CardPanel({
             <dt>Id</dt>
             <dd className="mono">{base.id}</dd>
             <dt>Lane</dt>
-            <dd>{laneName(base.lane)}</dd>
+            <dd>{view.nameOf(base.lane)}</dd>
             <dt>Revision</dt>
             <dd>{String(base.revision)}</dd>
             <dt>Created</dt>
@@ -293,7 +294,10 @@ export function CardPanel({
             id={id}
             state={state}
             cards={cards}
-            laneOf={laneOf}
+            laneNameOf={(dependency) => {
+              const lane = view.laneOf(dependency);
+              return lane === undefined ? undefined : view.nameOf(lane);
+            }}
             onEdit={panel.edit}
             onTakeCurrent={panel.takeCurrent}
           />
@@ -331,7 +335,7 @@ export function CardPanel({
           {menuOpen ? (
             <MoveMenu
               cardId={id}
-              current={lane}
+              lanes={view.allowedOf(id).map((slug) => ({ slug, name: view.nameOf(slug) }))}
               onChoose={(target) => {
                 setMenuOpen(false);
                 onMove(target, base.revision);

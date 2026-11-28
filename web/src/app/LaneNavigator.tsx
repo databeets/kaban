@@ -1,50 +1,52 @@
-import { LANES } from "../lanes";
-import type { LaneSlug } from "../lanes";
+import type { LaneSlug } from "../workflow/types";
 
-export interface NavigatorCounts {
-  /** Count shown per lane: Archive reads `<recent>/<total>`, Implement is the total. */
-  text: Record<LaneSlug, string>;
-  /** The number of blocked cards in Implement. */
+export interface NavigatorEntry {
+  slug: LaneSlug;
+  /** The lane's full name: the accessible name starts with it. */
+  name: string;
+  /** The shorter name shown (visual only). */
+  short: string;
+  /** `gate` and `ask` lanes are marked. */
+  tone: "plain" | "gate" | "ask" | "done";
+  /** The lane's count text: `<recent>/<total>` for a lane of kind `done`. */
+  count: string;
+  /** The number of blocked cards, for a lane that shows a Blocked section. */
   blocked: number;
 }
 
 /** A compact jump list with counts, shown only while part of the board is off screen. */
 export function LaneNavigator({
-  counts,
+  entries,
   onGo,
 }: {
-  counts: NavigatorCounts;
+  entries: readonly NavigatorEntry[];
   onGo: (lane: LaneSlug) => void;
 }) {
   return (
     <nav className="overview" aria-label="Jump to lane">
       <span className="navl">Jump to</span>
-      {LANES.map((lane) => {
-        const text = counts.text[lane.slug];
-        const empty = text === "0" || text === "0/0";
-        const extra =
-          lane.slug === "implement" && counts.blocked > 0
-            ? `, ${String(counts.blocked)} blocked`
-            : "";
+      {entries.map((entry) => {
+        const empty = entry.count === "0" || entry.count === "0/0";
+        const extra = entry.blocked > 0 ? `, ${String(entry.blocked)} blocked` : "";
         return (
           <button
-            key={lane.slug}
+            key={entry.slug}
             type="button"
             className={[
               "ov",
-              lane.kind === "gate" || lane.kind === "ask" ? lane.kind : "",
+              entry.tone === "gate" || entry.tone === "ask" ? entry.tone : "",
               empty ? "zero" : "",
             ]
               .filter((name) => name !== "")
               .join(" ")}
-            aria-label={`${lane.name} ${text}${extra}`}
-            data-go={lane.slug}
+            aria-label={`${entry.name} ${entry.count}${extra}`}
+            data-go={entry.slug}
             onClick={() => {
-              onGo(lane.slug);
+              onGo(entry.slug);
             }}
           >
-            <span className="nm">{lane.short}</span>
-            <span className="n">{text}</span>
+            <span className="nm">{entry.short}</span>
+            <span className="n">{entry.count}</span>
           </button>
         );
       })}

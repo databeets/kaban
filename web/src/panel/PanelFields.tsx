@@ -4,8 +4,6 @@ import { CARD_ID } from "../api/ids";
 import type { Card } from "../api/types";
 import { distinct } from "../compose/build";
 import { DependencyPicker } from "../compose/DependencyPicker";
-import { laneName } from "../lanes";
-import type { LaneSlug } from "../lanes";
 import { Row } from "../ui/Field";
 import { FIELD_LABEL, openConflicts, valuesFromCard } from "./draft";
 import type { FieldKey, PanelState, Problems, Values } from "./draft";
@@ -64,14 +62,15 @@ export function PanelFields({
   id,
   state,
   cards,
-  laneOf,
+  laneNameOf,
   onEdit,
   onTakeCurrent,
 }: {
   id: string;
   state: PanelState;
   cards: readonly Card[];
-  laneOf: (id: string) => LaneSlug | undefined;
+  /** The name of the lane a card of the board is in; `undefined` when the board does not show it. */
+  laneNameOf: (id: string) => string | undefined;
   onEdit: (change: Partial<Values>) => void;
   onTakeCurrent: (key: FieldKey) => void;
 }) {
@@ -172,8 +171,7 @@ export function PanelFields({
   })();
   const note = (dependency: string): string => {
     if (!CARD_ID.test(dependency)) return "unreadable dependency";
-    const lane = laneOf(dependency);
-    return lane === undefined ? "unknown lane" : laneName(lane);
+    return laneNameOf(dependency) ?? "unknown lane";
   };
 
   const goals = distinct(cards.map((card) => card.goal));

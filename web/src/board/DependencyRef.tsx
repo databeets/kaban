@@ -1,5 +1,4 @@
-import type { LaneSlug } from "../lanes";
-import { laneName } from "../lanes";
+import type { Tone } from "../workflow/wording";
 import { Icon } from "../ui/Icon";
 import { idNumber } from "./format";
 
@@ -7,14 +6,15 @@ import { idNumber } from "./format";
 export function DependencyRef({
   id,
   done,
-  lane,
+  laneName,
   unreadable = false,
   full,
   onJump,
 }: {
   id: string;
   done: boolean;
-  lane: LaneSlug | null;
+  /** The name of the lane the dependency is in; `null` when the board does not show it. */
+  laneName: string | null;
   /** The entry is not a card id: nothing to look up or jump to. */
   unreadable?: boolean;
   /** Show the whole id (Comfortable) instead of its number. */
@@ -29,7 +29,7 @@ export function DependencyRef({
       </span>
     );
   }
-  const where = lane === null ? "not on this board" : `in ${laneName(lane)}`;
+  const where = laneName === null ? "not on this board" : `in ${laneName}`;
   const label = done ? `${id}, dependency done` : `${id}, dependency open, ${where}`;
   return (
     <button
@@ -48,22 +48,18 @@ export function DependencyRef({
   );
 }
 
-function kindOf(lane: LaneSlug): string {
-  if (lane === "approve" || lane === "verify") return "gate";
-  if (lane === "needs-input") return "ask";
-  if (lane === "archive") return "done";
-  return "plain";
-}
-
-/** A card that still blocks a card in Implement, with the lane it is in now. */
+/** A card that still blocks a card in an agent lane, with the lane it is in now. */
 export function BlockerChip({
   id,
-  lane,
+  laneName,
+  tone,
   unreadable = false,
   onJump,
 }: {
   id: string;
-  lane: LaneSlug | null;
+  /** The name of the lane the blocker is in; `null` when the board does not show it. */
+  laneName: string | null;
+  tone: Tone;
   unreadable?: boolean;
   onJump: (id: string) => void;
 }) {
@@ -74,7 +70,7 @@ export function BlockerChip({
       </span>
     );
   }
-  const where = lane === null ? "unknown lane" : laneName(lane);
+  const where = laneName ?? "unknown lane";
   return (
     <button
       type="button"
@@ -87,7 +83,7 @@ export function BlockerChip({
       }}
     >
       <span className="mono">{idNumber(id)}</span>
-      <span className={`ln k-${lane === null ? "plain" : kindOf(lane)}`}>{where}</span>
+      <span className={`ln k-${tone}`}>{where}</span>
     </button>
   );
 }

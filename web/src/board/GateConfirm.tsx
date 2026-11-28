@@ -1,14 +1,13 @@
 import { useEffect, useRef } from "react";
 import type { Card } from "../api/types";
-import { laneDef, laneName } from "../lanes";
-import type { LaneSlug } from "../lanes";
+import type { Lane } from "../workflow/types";
+import { decisionName, decisionText, wordingFor } from "../workflow/wording";
 import { Icon } from "../ui/Icon";
-import { decisionName, decisionText } from "./gates";
 
 const WIDTH = 300;
 
 /**
- * The in-page confirmation for a move out of Approve or Verify: a non-modal `<dialog>` next to the
+ * The in-page confirmation for a move out of a gate lane: a non-modal `<dialog>` next to the
  * target lane, with the confirm control named for the decision. Enter confirms, Escape cancels.
  */
 export function GateConfirm({
@@ -21,8 +20,8 @@ export function GateConfirm({
   onCancel,
 }: {
   card: Card;
-  from: LaneSlug;
-  to: LaneSlug;
+  from: Lane;
+  to: Lane;
   waitsOn: readonly string[];
   /** The live connection is down: the move cannot be sent until it is back. */
   locked: boolean;
@@ -31,13 +30,13 @@ export function GateConfirm({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
-  const verb = decisionName(from, to);
+  const verb = decisionName(from.slug, to.slug);
 
   useEffect(() => {
     confirm.current?.focus();
     // Sit beside the target lane; the position goes through the CSSOM, which the policy allows.
     const element = dialog.current;
-    const lane = document.querySelector(`[data-lane="${to}"]`);
+    const lane = document.querySelector(`[data-lane="${to.slug}"]`);
     if (element !== null && lane !== null) {
       const box = lane.getBoundingClientRect();
       let left = box.right + 12;
@@ -46,7 +45,7 @@ export function GateConfirm({
       element.style.setProperty("--cf-left", `${String(left)}px`);
       element.style.setProperty("--cf-top", `${String(Math.max(60, box.top + 46))}px`);
     }
-  }, [to]);
+  }, [to.slug]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -61,16 +60,15 @@ export function GateConfirm({
     };
   }, [onCancel]);
 
-  const tag = (lane: LaneSlug) =>
-    `cf-lane k-${laneDef(lane).kind === "plain" ? "plain" : laneDef(lane).kind === "archive" ? "done" : laneDef(lane).kind}`;
+  const tag = (lane: Lane) => `cf-lane k-${wordingFor(lane).tone}`;
   return (
     <>
       <div className="confirm-wrap" onClick={onCancel} />
       <dialog ref={dialog} open className="confirm" aria-label={`${verb} ${card.id}`}>
         <div className="cf-route">
-          <span className={tag(from)}>{laneName(from)}</span>
+          <span className={tag(from)}>{from.name}</span>
           <Icon name="arrow" />
-          <span className={tag(to)}>{laneName(to)}</span>
+          <span className={tag(to)}>{to.name}</span>
         </div>
         <div className="cf-title">
           <span className="mono">{card.id}</span> {card.title}

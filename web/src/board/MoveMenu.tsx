@@ -1,26 +1,32 @@
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
-import { LANES } from "../lanes";
-import type { LaneSlug } from "../lanes";
+import type { LaneSlug } from "../workflow/types";
 
-/** The list of the six other lanes a card can be moved to, operated with the keyboard. */
+/**
+ * The list of the lanes the workflow lets the card be moved to, by name and in the workflow's
+ * order, operated with the keyboard. When the list becomes empty (the workflow changed under an
+ * open menu), the menu closes.
+ */
 export function MoveMenu({
   cardId,
-  current,
+  lanes,
   onChoose,
   onClose,
 }: {
   cardId: string;
-  current: LaneSlug;
+  lanes: readonly { slug: LaneSlug; name: string }[];
   onChoose: (lane: LaneSlug) => void;
   onClose: () => void;
 }) {
   const menu = useRef<HTMLUListElement>(null);
-  const lanes = LANES.filter((lane) => lane.slug !== current);
+  const empty = lanes.length === 0;
 
   useEffect(() => {
     menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
   }, []);
+  useEffect(() => {
+    if (empty) onClose();
+  }, [empty, onClose]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]"));
@@ -45,6 +51,7 @@ export function MoveMenu({
     }
   };
 
+  if (empty) return null;
   return (
     <ul
       ref={menu}

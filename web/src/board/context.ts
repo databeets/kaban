@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { LaneSlug } from "../lanes";
+import type { LaneSlug } from "../workflow/types";
 import type { Density } from "../ui/settings";
 import type { BoardView } from "./derive";
 import type { Dnd } from "./dnd";
@@ -26,8 +26,15 @@ export interface BoardApi {
   requestMove: (id: string, to: LaneSlug, keyboard: boolean, revision?: number) => void;
   /** Opens the card's panel. */
   openCard: (id: string) => void;
-  /** Brings a card into view and focuses it, opening the Archive rail when needed. */
+  /** Brings a card into view and focuses it, opening its rail and showing its older cards when needed. */
   jumpTo: (id: string) => void;
+  /** The rails the user has opened; every rail is closed whenever the board is shown. */
+  openRails: ReadonlySet<LaneSlug>;
+  /** The lanes of kind `done` that show their cards older than a week. */
+  olderShown: ReadonlySet<LaneSlug>;
+  openRail: (slug: LaneSlug) => void;
+  closeRail: (slug: LaneSlug) => void;
+  toggleOlder: (slug: LaneSlug) => void;
 }
 
 export const BoardContext = createContext<BoardApi | null>(null);

@@ -1,7 +1,7 @@
 import type { Card, CardDetail, CardMovedEvent } from "../api/types";
-import { laneName } from "../lanes";
-import type { LaneSlug } from "../lanes";
-import { blockedImplementIds } from "./derive";
+import { lanesOfKind, laneNameIn } from "../workflow/rules";
+import type { LaneSlug, Workflow } from "../workflow/types";
+import { blockedAgentIds } from "./derive";
 
 /** How long the `updated` and `unblocked` markers last. */
 export const MARKER_MS = 120_000;
@@ -17,6 +17,8 @@ export interface Announcement {
 }
 
 export interface BoardState {
+  /** The board's workflow as the page holds it; `null` until the first read. */
+  workflow: Workflow | null;
   /** The last known card by id; never replaced by data with a lower revision. */
   cards: Record<string, Card>;
   /** Moves in flight: card id to the lane it is moving to. */
@@ -35,12 +37,16 @@ export interface BoardState {
   loaded: boolean;
   /** Counts up whenever the board's cards should be re-read. */
   rereadSeq: number;
+  /** Counts up whenever the board's workflow should be read again (a card names a lane it lacks). */
+  workflowRereadSeq: number;
   /** Messages for the polite live region, oldest first; each one is said, none replaces another. */
   announcements: Announcement[];
 }
 
 /** `now` in every action is the forward-only clock (`Clock.mono`): marks are measured on it. */
 export type Action =
+  /** The board's workflow was read; an equal one changes nothing. */
+  | { type: "workflowLoaded"; workflow: Workflow }
   /** `since` is the `mutation` count when the read started. */
   | { type: "listLoaded"; cards: Card[]; since: number; now: number }
   | { type: "moveStarted"; id: string; lane: LaneSlug }
@@ -60,8 +66,9 @@ export type Action =
   | { type: "confirmCancelled" }
   | { type: "tick"; now: number };
 
-export function initialState(): BoardState {
+export function initialState(workflow: Workflow | null = null): BoardState {
   return {
+    workflow,
     cards: {},
     pending: {},
     confirm: null,
@@ -72,8 +79,25 @@ export function initialState(): BoardState {
     mutation: 0,
     touched: {},
     rereadSeq: 0,
+    workflowRereadSeq: 0,
     announcements: [],
   };
+}
+
+/** A lane's name in the board's workflow, or its slug while the workflow is not held. */
+function nameOf(state: BoardState, slug: LaneSlug): string {
+  return (state.workflow === null ? undefined : laneNameIn(state.workflow, slug)) ?? slug;
+}
+
+/** The ids of the cards that sit in a lane the held workflow lacks, in id order. */
+function unknownLaneIds(state: BoardState): string[] {
+  const workflow = state.workflow;
+  if (workflow === null) return [];
+  const known = new Set(workflow.lanes.map((lane) => lane.slug));
+  return Object.values(state.cards)
+    .filter((card) => !known.has(card.lane))
+    .map((card) => card.id)
+    .sort();
 }
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -102,6 +126,16 @@ function expire(markers: Record<string, Marker>, now: number): Record<string, Ma
 
 function apply(state: BoardState, action: Action): BoardState {
   switch (action.type) {
+    case "workflowLoaded": {
+      if (JSON.stringify(state.workflow) === JSON.stringify(action.workflow)) return state;
+      // A confirmation was offered under rules that no longer hold: it closes, nothing is sent.
+      const asked = state.confirm;
+      const closed =
+        state.workflow !== null && asked !== null
+          ? { confirm: null, voided: { seq: (state.voided?.seq ?? 0) + 1, id: asked.id } }
+          : {};
+      return { ...state, workflow: action.workflow, ...closed };
+    }
     case "listLoaded": {
       const cards: Record<string, Card> = {};
       for (const card of action.cards) {
@@ -131,7 +165,7 @@ function apply(state: BoardState, action: Action): BoardState {
           },
           card.id,
         ),
-        `${card.id} moved to ${laneName(action.card.lane)}`,
+        `${card.id} moved to ${nameOf(state, action.card.lane)}`,
       );
     }
     case "moveFailed":
@@ -153,11 +187,16 @@ function apply(state: BoardState, action: Action): BoardState {
         lane: event.lane,
         revision: event.revision,
         updated: event.at,
+        previous_lane: event.from,
       };
       const own = state.pending[event.card] !== undefined;
+      // A lane the held workflow lacks: the cards are read again, and the workflow with them.
+      const unknownLane =
+        state.workflow !== null && !state.workflow.lanes.some((lane) => lane.slug === event.lane);
       return touch(
         {
           ...state,
+          rereadSeq: unknownLane ? state.rereadSeq + 1 : state.rereadSeq,
           cards: { ...state.cards, [event.card]: updated },
           markers: own
             ? state.markers
@@ -222,7 +261,7 @@ function apply(state: BoardState, action: Action): BoardState {
           },
           card.id,
         ),
-        `${card.id} added to Inbox`,
+        `${card.id} added to ${nameOf(state, card.lane)}`,
       );
     }
     case "confirmRequested":
@@ -242,8 +281,9 @@ function nowOf(action: Action): number | undefined {
 }
 
 /**
- * The reducer: applies the action, then compares which Implement cards are blocked before and
- * after, marking and announcing the ones that were freed, and drops expired markers.
+ * The reducer: applies the action, then compares which cards in lanes of kind `agent` are blocked
+ * before and after, marking and announcing the ones that were freed, and drops expired markers.
+ * An action without a clock (a workflow change, say) never marks anything as unblocked.
  */
 export function reducer(state: BoardState, action: Action): BoardState {
   let next = apply(state, action);
@@ -256,14 +296,20 @@ export function reducer(state: BoardState, action: Action): BoardState {
       next = { ...next, confirm: null, voided: { seq: (next.voided?.seq ?? 0) + 1, id: asked.id } };
     }
   }
+  // A card now in a lane the held workflow lacks asks for the workflow to be read again, once.
+  const unknownBefore = unknownLaneIds(state);
+  if (unknownLaneIds(next).some((id) => !unknownBefore.includes(id))) {
+    next = { ...next, workflowRereadSeq: next.workflowRereadSeq + 1 };
+  }
   const now = nowOf(action);
   if (now === undefined) return next;
   if (state.loaded) {
-    const before = blockedImplementIds(state.cards);
-    const after = blockedImplementIds(next.cards);
+    const before = blockedAgentIds(state.cards, state.workflow);
+    const after = blockedAgentIds(next.cards, next.workflow);
+    const agent = next.workflow === null ? new Set<string>() : lanesOfKind(next.workflow, "agent");
     const freed = [...before].filter((id) => {
       const card = next.cards[id];
-      return card !== undefined && card.lane === "implement" && !after.has(id);
+      return card !== undefined && agent.has(card.lane) && !after.has(id);
     });
     if (freed.length > 0) {
       const markers = { ...next.markers };

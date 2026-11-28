@@ -1,6 +1,5 @@
 import type { Card, CardEvent } from "../api/types";
-import { WAITING_LANES } from "../lanes";
-import type { LaneSlug } from "../lanes";
+import type { LaneSlug } from "../workflow/types";
 
 interface Entry {
   lane: LaneSlug;
@@ -14,9 +13,18 @@ export type WaitingIndex = Record<string, Record<string, Entry>>;
 
 export const MAX_PARALLEL_READS = 4;
 
-export function waitingCount(index: WaitingIndex, boardKey: string): number {
+/**
+ * The cards of a board in its `gate` lanes (`gateLanes`, from its workflow). `undefined` for a
+ * board whose workflow is not known: nothing is counted then, and the badge stays away.
+ */
+export function waitingCount(
+  index: WaitingIndex,
+  boardKey: string,
+  gateLanes: ReadonlySet<LaneSlug> | undefined,
+): number {
+  if (gateLanes === undefined) return 0;
   const entries = Object.values(index[boardKey] ?? {});
-  return entries.filter((entry) => WAITING_LANES.includes(entry.lane)).length;
+  return entries.filter((entry) => gateLanes.has(entry.lane)).length;
 }
 
 /**

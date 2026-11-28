@@ -1,0 +1,100 @@
+import { describe, expect, test } from "vitest";
+import { defaultWorkflow, documentReview } from "./fixtures";
+import { decisionName, decisionText, wordingFor } from "./wording";
+
+describe("wordingFor", () => {
+  test("the seven default lanes keep today's texts", () => {
+    const by = Object.fromEntries(
+      defaultWorkflow.lanes.map((lane) => [lane.slug, wordingFor(lane)]),
+    );
+    expect(by["inbox"]).toMatchObject({
+      sub: "New signals, not yet triaged",
+      emptyTitle: "Inbox is clear",
+      emptyHint: "Signals from chat, pull requests and incidents land here.",
+      short: "Inbox",
+      tone: "plain",
+    });
+    expect(by["propose"]?.emptyTitle).toBe("No proposals in progress");
+    expect(by["approve"]).toMatchObject({
+      tag: "Your gate",
+      tone: "gate",
+      sub: "You approve or send back",
+    });
+    expect(by["implement"]).toMatchObject({
+      sub: "Agents build",
+      emptyTitle: "Nothing being built",
+    });
+    expect(by["verify"]).toMatchObject({ tag: "Your gate", emptyTitle: "Nothing to verify" });
+    expect(by["needs-input"]).toMatchObject({
+      tag: "Your answer",
+      tone: "ask",
+      short: "Input",
+      emptyTitle: "No agent is waiting on you",
+    });
+    expect(by["archive"]).toMatchObject({ tone: "done", emptyTitle: "Archive is empty" });
+  });
+
+  test("every document-review lane gets generic wording", () => {
+    for (const lane of documentReview.lanes) {
+      const wording = wordingFor(lane);
+      expect(wording.emptyTitle).toBe(`${lane.name} is empty`);
+      expect(wording.sub).toBe("");
+      expect(wording.short).toBe(lane.name);
+    }
+    const gate = documentReview.lanes.find((lane) => lane.kind === "gate");
+    expect(gate === undefined ? undefined : wordingFor(gate)).toMatchObject({
+      tag: "Your gate",
+      tone: "gate",
+    });
+    const done = documentReview.lanes.find((lane) => lane.kind === "done");
+    expect(done === undefined ? undefined : wordingFor(done).tone).toBe("done");
+    const waiting = documentReview.lanes.find((lane) => lane.kind === "waiting");
+    expect(waiting === undefined ? undefined : wordingFor(waiting).tag).toBeUndefined();
+  });
+
+  test("a known slug with another kind gets generic wording", () => {
+    const wording = wordingFor({ slug: "verify", name: "Verify", kind: "queue" });
+    expect(wording).toMatchObject({
+      emptyTitle: "Verify is empty",
+      sub: "",
+      short: "Verify",
+      tone: "plain",
+    });
+    expect(wording.tag).toBeUndefined();
+  });
+});
+
+describe("decisions out of a gate", () => {
+  test("the names stay tied to approve and verify", () => {
+    expect(
+      ["implement", "propose", "inbox", "archive", "verify"].map((to) =>
+        decisionName("approve", to),
+      ),
+    ).toEqual(["Approve", "Send back", "Send back", "Drop", "Move"]);
+    expect(["archive", "implement", "needs-input"].map((to) => decisionName("verify", to))).toEqual(
+      ["Accept", "Reject", "Move"],
+    );
+    expect(decisionName("awaiting-decision", "decided")).toBe("Move");
+  });
+
+  test("any other gate says where the card goes, and what a blocked card waits for", () => {
+    const from = { slug: "awaiting-decision", name: "Awaiting decision" };
+    const to = { slug: "revising", name: "Revising", kind: "agent" as const };
+    expect(decisionText(from, to, [])).toBe("Leaves Awaiting decision for Revising.");
+    expect(decisionText(from, to, ["0001", "0002"])).toBe(
+      "Leaves Awaiting decision for Revising. It waits in Blocked in Revising until 0001 and 0002 reach a done lane.",
+    );
+  });
+
+  test("today's sentences stay for approve and verify", () => {
+    const approve = { slug: "approve", name: "Approve" };
+    const implement = { slug: "implement", name: "Implement", kind: "agent" as const };
+    expect(decisionText(approve, implement, ["0001"])).toBe(
+      "Approving starts the build: an agent picks the card up in Implement. It waits in Blocked until 0001 reach Archive.",
+    );
+    const verify = { slug: "verify", name: "Verify" };
+    expect(decisionText(verify, { slug: "archive", name: "Archive", kind: "done" }, [])).toBe(
+      "Accepting marks the work as done and moves it to Archive.",
+    );
+  });
+});
