@@ -74,12 +74,12 @@ describe("cards older than a week", () => {
     expect(archive().querySelector(".lane-h .cnt")?.textContent).toBe("2/3");
   });
 
-  test("are shown in their place by number, and hidden again", async () => {
+  test("are shown after the recent ones, and hidden again", async () => {
     await open(cards());
     const u = user();
     await u.click(rail());
     await u.click(screen.getByRole("button", { name: "Show 1 older than a week" }));
-    expect(shownIds()).toEqual(["task-0001", "task-0002", "task-0003"]);
+    expect(shownIds()).toEqual(["task-0001", "task-0003", "task-0002"]);
     await u.click(screen.getByRole("button", { name: "Hide 1 older than a week" }));
     expect(shownIds()).toEqual(["task-0001", "task-0003"]);
   });
