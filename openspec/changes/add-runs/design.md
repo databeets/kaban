@@ -285,6 +285,22 @@ A card is blocked when any id in its `depends_on` names a card whose lane, in th
 
 `workflow_file.py` needs no change: an outcome slug such as `needs-input` is a safe plain scalar, and the writer quotes anything else.
 
+**The `factory` example gains outcomes** (proposal, item 49). `examples/workflows/factory.yaml` gets this block after `actors`, and nothing else in it changes:
+
+```yaml
+outcomes:
+  propose:
+    done: approve
+    needs-input: needs-input
+    failed: needs-input
+  implement:
+    done: verify
+    needs-input: needs-input
+    failed: needs-input
+```
+
+Every target is a move the example already allows a dispatcher (`propose` to `approve` and to `needs-input`, `implement` to `verify` and to `needs-input`), and `needs-input` to `"@previous"` is the owner's way back, which starts a new visit. So the example carries the whole retry path: `failed`, the dispatcher's move to `needs-input` with the old `lane_revision`, the owner's move back, and a claim in the new visit. `document-review.yaml` does not change; its `revising` lane names no outcomes, and its full form has `outcomes` `{}`. The unit test that loads both example files through the file loader now also checks the factory outcomes in full.
+
 ### 10. Where it sits on the server
 
 | Module | Change |
@@ -365,7 +381,7 @@ Rejected: answering 200 with `"actor": null` for a bad token. A probe that answe
 ## Risks / Trade-offs
 
 1. [Exact-key checks fail on the card's `run` and the workflow's `outcomes`] → listed in the proposal for the verifier. The web app, the macOS app and `watch` scripts ignore unknown keys and types.
-2. [One run per visit means a failed attempt, or a stuck run the owner cleared, can only be retried by moving the card out of the lane and back] → decided by the orchestrator (proposal, item 39). The move is one request, it raises `lane_revision` so every claim and outcome move made for the old visit is refused, and the card's `run` turning `null` shows the new visit as untried. On a strict workflow there must be a way out of the agent lane and back. In the `factory` example it is the dispatcher's move to `needs-input` (for instance as the lane's `failed` outcome) and the owner's `"@previous"` back; the owner alone can only send the card to `archive` from `propose`, so a stuck run the owner clears there is retried after the dispatcher's move, or by adopting a workflow that lets the owner pull the card back.
+2. [One run per visit means a failed attempt, or a stuck run the owner cleared, can only be retried by moving the card out of the lane and back] → decided by the orchestrator (proposal, item 39). The move is one request, it raises `lane_revision` so every claim and outcome move made for the old visit is refused, and the card's `run` turning `null` shows the new visit as untried. On a strict workflow there must be a way out of the agent lane and back. In the `factory` example it is the dispatcher's move to `needs-input`, which is the example's `failed` outcome, and the owner's `"@previous"` back; the owner alone can only send the card to `archive` from `propose`, so a stuck run the owner clears there is retried after the dispatcher's move, or by adopting a workflow that lets the owner pull the card back.
 3. [A card's runs file changed by hand blocks moves of that card while it has an open run] → the same rule as every file the server writes: it never overwrites a hand edit. The error says so. Restarting reads the file, and the start refuses an open run that does not match the card, so the state is always visible. A card without an open run moves as before.
 4. [Two server processes on one data directory could both claim the same card] → not supported for any file today; stated in the README beside runs (decision 4).
 5. [A card that reaches 200 runs can never be claimed again] → 200 attempts in one card's life means something else is wrong. The refusal (`runs-full`) says so, and a person can trim the runs file while the server is stopped.
@@ -385,7 +401,7 @@ Rejected: answering 200 with `"actor": null` for a bad token. A probe that answe
 
   The owner's background service is redeployed after the merge as for any server change.
 - **The owner's board** keeps working unchanged. With the default workflow, `propose` and `implement` are `agent` lanes, so a dispatcher could claim cards there once one exists. Cards already in those lanes have no run for their current visit (`run` `null`), so a dispatcher's first sweep sees them as never tried. Nothing claims on its own: Kaban stays passive.
-- **Adding outcomes** to a board is one `PUT` of its workflow with an `outcomes` block. The README shows the block for the `factory` example: `propose` to `approve` or `needs-input`, and `implement` to `verify` or `needs-input`.
+- **Adding outcomes** to a board is one `PUT` of its workflow with an `outcomes` block. A board that adopts the `factory` example from its shipped file gets the example's outcomes (decision 9), and the README shows the block. A board that adopted the `factory` example before this change keeps the workflow it has, without outcomes, until the owner replaces it again.
 - **Rollback of the server across this change:**
   1. Remove `outcomes` from every `workflow.yaml`, with one `PUT` per board while the new server runs, or by hand while it is stopped.
   2. Stop the server and start the older one. It ignores the runs files.

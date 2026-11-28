@@ -39,13 +39,14 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - the "Outcomes" and "Outcome targets" scenarios, with the error paths `outcomes.approve` and `outcomes.propose.done`;
   - an unknown outcome name, a target equal to its own lane, and a target allowed only through `"@previous"`;
   - `null` values filled in the full form;
-  - `{}` for the default workflow and both example files;
+  - `{}` for the default workflow and the `document-review` example file;
   - `parse_workflow(workflow_data(w)) == w` for a workflow with outcomes;
   - `workflow_data` of a workflow without outcomes being exactly what it was before this change.
 - [ ] 3.2 Add `OutcomesIn` to the workflow request models, with `needs-input` as the key, so the OpenAPI document describes outcomes in both request bodies and the full form in the answers. Verify:
   - a `TestClient` test that the same faulty outcome gives the same path through the request layer and through `parse_workflow`;
   - the three MODIFIED `board-workflows` scenarios: "Keys of a returned definition", "Left-out keys are filled in" and "Default workflow in full";
   - the outcomes in the workflow file surviving a restart, and an invalid outcome in a hand-edited `workflow.yaml` stopping the start with a message naming the file.
+- [ ] 3.3 Add the `outcomes` block of design decision 9 to `examples/workflows/factory.yaml`, leaving its lanes, transitions and actors and `document-review.yaml` unchanged, and show it in the README where the example workflows are described, with the retry path it gives (`failed` to `needs-input`, the owner's move back, a claim in the new visit). Verify the example-loading unit test checks the factory `outcomes` in full and `{}` for `document-review`, a `TestClient` test for "Outcomes of the example workflows" and for "A failed attempt tried again on the factory example", and that the README's example creates a board when copied as written.
 
 ## 4. Server: the runs file
 
@@ -159,7 +160,7 @@ A separate verifier writes the external black-box checks from the scenarios in `
 
 - [ ] 7.1 Re-run `openspec validate add-runs --strict`, and the comparison of task 1.1 if any change in flight was amended since; verify both are clean.
 - [ ] 7.2 With the client installed (`uv tool install --editable ./cli`) and a server with this change on a port other than 4100, work through one card with `kaban` alone, a second terminal running `kaban watch`:
-  1. create board `build` with the `factory` example plus outcomes, via `curl`;
+  1. create board `build` with the `factory` example from `examples/workflows/factory.yaml`, via `curl`;
   2. as `owner`, add a card and move it to `propose`;
   3. as `dispatcher`, claim it with the lane revision from the move;
   4. try a second claim and see exit 5, naming the first run;

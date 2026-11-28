@@ -6,23 +6,38 @@
 A workflow MAY name, for each lane of kind `agent`, the lane a card goes to after each outcome of a run (the `card-runs` spec). `outcomes` SHALL be an object whose keys are slugs of `agent` lanes of the workflow, each value an object with exactly `done`, `needs-input` and `failed`, each a lane slug or `null`. A lane the workflow names no outcomes for SHALL NOT appear in it.
 
 #### Scenario: Outcomes are returned as given
-- **WHEN** a client creates board `build` with the `factory` example plus `"outcomes": {"propose": {"done": "approve", "needs-input": "needs-input"}, "implement": {"done": "verify", "needs-input": "needs-input", "failed": "needs-input"}}`
+- **WHEN** a client creates board `build` with the `factory` example in which `outcomes` is `{"propose": {"done": "approve", "needs-input": "needs-input"}, "implement": {"done": "verify", "needs-input": "needs-input", "failed": "needs-input"}}`
 - **THEN** the response status is 201
 - **AND** `GET /api/v1/boards/build/workflow` has `outcomes` `{"propose": {"done": "approve", "needs-input": "needs-input", "failed": null}, "implement": {"done": "verify", "needs-input": "needs-input", "failed": "needs-input"}}`
 
 #### Scenario: Outcomes for a lane that is not an agent lane
-- **WHEN** a client creates board `build` with the `factory` example plus `"outcomes": {"approve": {"done": "implement"}}`
+- **WHEN** a client creates board `build` with the `factory` example in which `outcomes` is `{"approve": {"done": "implement"}}`
 - **THEN** the response status is 400, `error` contains `outcomes.approve`, and `GET /api/v1/boards` lists no board `build`
 
 #### Scenario: Unknown outcome name
-- **WHEN** a client creates board `build` with the `factory` example plus `"outcomes": {"propose": {"finished": "approve"}}`
+- **WHEN** a client creates board `build` with the `factory` example in which `outcomes` is `{"propose": {"finished": "approve"}}`
 - **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `build`
+
+### Requirement: Outcomes of the example workflows
+The `factory` example SHALL have the `outcomes` `{"propose": {"done": "approve", "needs-input": "needs-input", "failed": "needs-input"}, "implement": {"done": "verify", "needs-input": "needs-input", "failed": "needs-input"}}`, in its shipped file and wherever a spec says "the `factory` example", and its lanes, transitions and actors SHALL be as before. The `document-review` example SHALL have none.
+
+#### Scenario: The factory example's outcomes read back
+- **WHEN** a client creates board `build` with the `factory` example and sends `GET /api/v1/boards/build/workflow`
+- **THEN** `outcomes` is exactly `{"propose": {"done": "approve", "needs-input": "needs-input", "failed": "needs-input"}, "implement": {"done": "verify", "needs-input": "needs-input", "failed": "needs-input"}}`
+
+#### Scenario: The document review names no outcomes
+- **WHEN** a client creates board `docs` with the `document-review` example and sends `GET /api/v1/boards/docs/workflow`
+- **THEN** `outcomes` is exactly `{}`
+
+#### Scenario: The shipped factory file holds the outcomes
+- **WHEN** a checker reads `examples/workflows/factory.yaml` from the repository as YAML
+- **THEN** it is a mapping whose `outcomes` is a mapping with exactly the keys `propose` and `implement`, `propose` holding exactly `done: approve`, `needs-input: needs-input` and `failed: needs-input`, and `implement` exactly `done: verify`, `needs-input: needs-input` and `failed: needs-input`
 
 ### Requirement: Outcome targets
 Each outcome's target SHALL be a lane of the workflow other than the agent lane itself, and a move from the agent lane to it SHALL be one the workflow's transitions allow an actor of kind `dispatcher` (a transition whose `from` is that lane or `"*"`, whose `to` is the target or `"*"`, and whose `by` holds `dispatcher`). Otherwise the definition SHALL be refused with 400, naming the outcome's path.
 
 #### Scenario: Target the dispatcher may not move to
-- **WHEN** a client creates board `build` with the `factory` example plus `"outcomes": {"propose": {"done": "implement"}}`, a move from `propose` that no transition allows
+- **WHEN** a client creates board `build` with the `factory` example in which `outcomes` is `{"propose": {"done": "implement"}}`, a move from `propose` that no transition allows
 - **THEN** the response status is 400, `error` contains `outcomes.propose.done`, and `GET /api/v1/boards` lists no board `build`
 
 #### Scenario: Target that is not a lane
@@ -37,7 +52,7 @@ Each outcome's target SHALL be a lane of the workflow other than the agent lane 
 The server SHALL store and return a workflow's outcomes and SHALL NOT move a card, or refuse or allow any move, because of them. A replacement that changes or removes outcomes SHALL NOT change any run.
 
 #### Scenario: Outcomes stay data
-- **GIVEN** board `build` was created with the `factory` example plus `"outcomes": {"propose": {"done": "approve"}}`, and card `<b>` on it is in `propose` with the open run `r1`
+- **GIVEN** board `build` was created with the `factory` example, whose `outcomes.propose.done` is `approve`, and card `<b>` on it is in `propose` with the open run `r1`
 - **WHEN** a client reports `done` on `r1` and then moves `<b>` to `needs-input` with actor `dispatcher`
 - **THEN** the report answers 200 with the card still in `propose`, and the move answers 200 with `lane` `"needs-input"`
 
@@ -45,12 +60,12 @@ The server SHALL store and return a workflow's outcomes and SHALL NOT move a car
 A workflow file SHALL hold a workflow's outcomes under the top-level key `outcomes` in the request form, and none when the workflow has no outcomes. A file's outcomes SHALL be read at start like any other part of the definition.
 
 #### Scenario: Outcomes survive a restart
-- **GIVEN** board `build` was created with the `factory` example plus `"outcomes": {"propose": {"done": "approve"}}`, its workflow was read with `GET`, and the server was then stopped
+- **GIVEN** board `build` was created with the `factory` example, its workflow was read with `GET`, and the server was then stopped
 - **WHEN** the server is started again on the same data directory and a client sends `GET /api/v1/boards/build/workflow`
 - **THEN** the body equals the one read before the stop, and `boards/build/workflow.yaml` parses as YAML to a mapping with the key `outcomes`
 
 #### Scenario: Invalid outcomes in a file stop the start
-- **GIVEN** the server is stopped and `boards/build/workflow.yaml` has been edited to add `outcomes: {approve: {done: implement}}`
+- **GIVEN** the server is stopped, board `build` was created with the `factory` example, and `boards/build/workflow.yaml` has been edited so that `outcomes` also holds `approve: {done: implement}`
 - **WHEN** the server is started on that data directory
 - **THEN** the process exits with a non-zero status without listening, and its standard error contains `workflow.yaml`
 

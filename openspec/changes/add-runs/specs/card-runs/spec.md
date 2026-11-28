@@ -205,7 +205,7 @@ A report with `state` `done`, `needs-input` or `failed` on an open run SHALL end
 Reporting an outcome SHALL leave the card in its lane. The lane the card goes to is the board's workflow's to name (`board-workflows`, "Outcomes"), and the move is an ordinary move by whoever the workflow allows.
 
 #### Scenario: Done, then the dispatcher's move
-- **GIVEN** board `build` was created with the `factory` example plus `"outcomes": {"propose": {"done": "approve", "needs-input": "needs-input"}}`, and card `<b>` on it is in `propose` with the open run `r1`
+- **GIVEN** board `build` was created with the `factory` example of the `board-workflows` spec, and card `<b>` on it is in `propose` at `lane_revision` 2 with the open run `r1`
 - **WHEN** a client reports `done` on `r1`, reads `GET /api/v1/boards/build/cards/<b>`, reads `GET /api/v1/boards/build/workflow`, and then moves `<b>` to the lane under `outcomes.propose.done` with actor `dispatcher` and `"lane_revision": 2`
 - **THEN** the card read shows `lane` `"propose"` and `run` with `state` `"done"`, the workflow's `outcomes.propose.done` is `"approve"`, and the move answers 200 with `lane` `"approve"`
 
@@ -388,6 +388,22 @@ A move that changes the lane of a card with an open run SHALL, in the same step,
 - **GIVEN** card `<id>` in `propose` had run `r1`, which ended `failed` with `end_reason` `card-moved` when the card was moved to `inbox`, and the card was then moved back to `propose`, so its `lane_revision` is 4
 - **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/runs` with `{"actor": "dispatcher", "lane_revision": 4}`
 - **THEN** the response status is 201 with `id` `"r2"`, and `r1` still has `state` `"failed"`
+
+### Requirement: Another attempt in a new visit
+A card that has left an `agent` lane and entered it again SHALL be claimable in that new visit, whatever runs it had in earlier visits, and the claim SHALL get the next run id. The way out and back is the board's workflow's: on the `factory` example, the `failed` outcome leads to `needs-input`, and the owner's move to `"@previous"` leads back.
+
+#### Scenario: A failed attempt tried again on the factory example
+- **GIVEN** board `build` was created with the `factory` example of the `board-workflows` spec, and card `<b>` was created on it by `owner` and moved to `propose` by `owner`, so its `lane_revision` is 2
+- **WHEN** a client sends, each after the previous response:
+  1. `POST /api/v1/boards/build/cards/<b>/runs` with `{"actor": "dispatcher", "lane_revision": 2}`;
+  2. `POST /api/v1/boards/build/cards/<b>/runs/r1/report` with `{"actor": "dispatcher", "state": "failed"}`;
+  3. `GET /api/v1/boards/build/workflow`;
+  4. `POST /api/v1/boards/build/cards/<b>/move` with `{"lane": <the workflow's outcomes.propose.failed>, "actor": "dispatcher", "lane_revision": 2}`;
+  5. `POST /api/v1/boards/build/cards/<b>/move` with `{"lane": "propose", "actor": "owner"}`;
+  6. `POST /api/v1/boards/build/cards/<b>/runs` with `{"actor": "dispatcher", "lane_revision": 4}`
+- **THEN** the claim answers 201 with `id` `"r1"`, the report 200 with `state` `"failed"`, and the workflow's `outcomes.propose.failed` is `"needs-input"`
+- **AND** the first move answers 200 with `lane` `"needs-input"`, `lane_revision` 3, `previous_lane` `"propose"` and `run` `null`, and the second 200 with `lane` `"propose"`, `lane_revision` 4 and `run` `null`
+- **AND** the last claim answers 201 with `id` `"r2"` and `lane_revision` 4, and `r1` still has `state` `"failed"`
 
 ### Requirement: Other writes leave runs alone
 An edit of a card, a comment on it, and a replacement of its board's workflow SHALL NOT change its runs, also when they change the lane's kind, skill or runner.
