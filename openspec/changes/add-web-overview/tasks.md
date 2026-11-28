@@ -4,8 +4,8 @@ A separate verifier writes the external black-box checks from the scenarios in `
 
 ## 1. Base
 
-- [ ] 1.1 Confirm that `add-overview`, `add-runs`, `add-card-comments`, `add-web-card-panel`, `add-web-board-lanes` and `add-actor-identity` are built and archived. Compare this change's MODIFIED "Page not found" with the archived `web-app-shell` spec and verify the text and scenarios are the same apart from this change's own edits (proposal, "Order with the changes in flight"), and that `openspec validate add-web-overview --strict` passes. If anything differs, stop and report to the orchestrator.
-- [ ] 1.2 With a server running those changes, run `npm run api:snapshot`, add `Overview`, `OverviewGroup`, `OverviewEntry`, `FailedRun` and `Card.run` to `src/api/types.ts`, and `getOverview` and `isOverview` to `src/api/client.ts` (design decisions 3 and 8). Verify the contract test covers the overview path, the answer's and entry's keys and `run`, and unit tests of `isOverview` accept a well-formed answer and refuse `{"boards": []}`, an unknown group id, and an entry without `card`.
+- [ ] 1.1 Confirm that `add-overview`, `add-runs` (with its amendment: one run per visit, the card's `run` of the current visit), `add-card-comments`, `add-web-card-panel`, `add-web-board-lanes` and `add-actor-identity` are built and archived. Compare this change's MODIFIED "Page not found" with the archived `web-app-shell` spec and verify the text and scenarios are the same apart from this change's own edits (proposal, "Order with the changes in flight"), and that `openspec validate add-web-overview --strict` passes. If anything differs, stop and report to the orchestrator.
+- [ ] 1.2 With a server running those changes, run `npm run api:snapshot`, add `Overview`, `OverviewGroup`, `OverviewEntry` and `Card.run` (seven keys) to `src/api/types.ts`, and `getOverview` and `isOverview` to `src/api/client.ts` (design decisions 3 and 8). Verify the contract test covers the overview path, the answer's and entry's keys and `run`, and unit tests of `isOverview` accept a well-formed answer and refuse `{"boards": []}`, an unknown group id, and an entry without `card`.
 
 ## 2. Reusing the board's move rules
 
@@ -14,7 +14,7 @@ A separate verifier writes the external black-box checks from the scenarios in `
 ## 3. Runs on the board
 
 - [ ] 3.1 Keep `run` in `board/state.ts` from the list, card reads and the page's own move and save answers; parse `run.changed` in `live/stream.ts`; on it, read that one card of a held board without the `updated` mark (design decision 7). Verify reducer and stream tests: a claim, `running`, an outcome, the move that ends a run (`run.changed` then `card.moved`), and an event for another board.
-- [ ] 3.2 Show the run marker on `CardTile.tsx` in both densities with `agent working` in the description, and add its colours to `check:contrast`. Verify component tests for `Claimed` with no runner, `Running` with a runner and the `started` time, no marker for `run: null`, and `npm run check:contrast`.
+- [ ] 3.2 Show the run markers on `CardTile.tsx` in both densities: `Claimed` or `Running` with `agent working`, `Run failed` with `run failed`, `Waiting to be moved` with `waiting to be moved`, each with its time; add their colours to `check:contrast`. Verify component tests for `Claimed` with no runner, `Running` with a runner and the `started` time, `failed`, `done` and `needs-input` with the `ended` time, no marker for `run: null` or a missing `run`, and `npm run check:contrast`.
 
 ## 4. Routes and the top bar
 
@@ -27,7 +27,7 @@ A separate verifier writes the external black-box checks from the scenarios in `
 
 ## 6. The overview page
 
-- [ ] 6.1 Add `overview/OverviewPage.tsx` and `overview/Entry.tsx` (design decision 4): the heading, `Loading`, the five regions with names and counts, entries named `<id> <title>` with board name, lane name, `Question`, `Stuck`, the group-specific details and `<time>` values, `Nothing here` and `<n> more not shown`. Verify component tests against fixture answers for every group, both stuck reasons together, an empty server, and a cut group.
+- [ ] 6.1 Add `overview/OverviewPage.tsx` and `overview/Entry.tsx` (design decision 4): the heading, `Loading`, the five regions with names and counts, entries named `<id> <title>` with board name, lane name, `Question`, `Stuck`, the group-specific details (all four stuck reasons in words) and `<time>` values, `Nothing here` and `<n> more not shown`. Verify component tests against fixture answers for every group, both stuck reasons together, an empty server, and a cut group.
 - [ ] 6.2 Add `overview/Decisions.tsx` with the workflow map and the reused move path (design decision 5): buttons named `Move <id> to <lane name>` in workflow order, `No moves allowed`, no buttons while a workflow is unknown, the gate confirmation, the request with `revision`, the announcement, refusals with notices and re-reads, closing the confirmation when the card or the workflow changes, and disabling while disconnected or moving. Verify component tests for the factory and document-review fixtures, the way back from Needs input, a 409 and a 502.
 - [ ] 6.3 Show the page in `App.tsx` for the two overview routes, with the stream, notices and status regions shared with boards, and the lost-stream state as on a board. Verify an app-level test that switching between `/boards/build` and `/overview` keeps one stream connection.
 

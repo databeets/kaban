@@ -4,7 +4,7 @@
 
 See `proposal.md` for why. The web app (`web/`, React, TypeScript, Vite, no router library) is a single page: `app/router.ts` parses the path into a route; `app/App.tsx` holds the board list, the one event stream (`live/stream.ts`, `live/useLive.ts`, `live/bus.ts`), the recent boards and the waiting badges; `board/` draws one board, its move menu (`MoveMenu.tsx`), its gate confirmation (`GateConfirm.tsx`, `gates.ts` for the decision names) and its re-reads (`reread.ts`, `createCoalescer`); `panel/` holds the card panel (`PanelHost.tsx`, `usePanelCard.ts`, `CardPanel.tsx`), which `add-card-comments` extends with comments and `add-web-board-lanes` with the board's own workflow (`moves the page offers`). API types are hand-written in `api/types.ts` and checked against `api/openapi.snapshot.json`; answers are shape-checked in `api/client.ts`, and unknown keys are ignored.
 
-By the time this change is built, `add-overview` gives the server `GET /api/v1/overview` (design decision 1 there), and `add-runs` gives every card object `run` and the stream `run.changed`.
+By the time this change is built, `add-overview` gives the server `GET /api/v1/overview` (design decision 1 there), and `add-runs` (as amended) gives every card object `run`, the run of its current visit to its lane, open or ended, with `id`, `state`, `runner`, `claimed_by`, `claimed`, `started` and `ended`, and the stream `run.changed`.
 
 ## Goals / Non-Goals
 
@@ -50,7 +50,7 @@ A hook `overview/useOverview.ts`, used only while an overview route is shown:
 - **Own actions:** after a decision, or a save, move, comment or answer in the panel over the overview, schedule a read at once (still spaced).
 - **Failures:** as the workflow read of `add-web-board-lanes`: no usable answer (network error, 10-second timeout, 502, 504, or a success body that fails `isOverview`) is `unreachable`; any other non-success is `refused` with the `error` text or the status. With an answer already shown, it is kept and the message is shown above it. `Retry` schedules a read.
 
-`api/client.ts` gains `getOverview()` and `isOverview` (the shape of `add-overview`'s answer, as far as the page uses it); `api/types.ts` gains `Overview`, `OverviewGroup`, `OverviewEntry`, `FailedRun`, and `run` on `Card` (`CardRun | null`).
+`api/client.ts` gains `getOverview()` and `isOverview` (the shape of `add-overview`'s answer, as far as the page uses it); `api/types.ts` gains `Overview`, `OverviewGroup`, `OverviewEntry`, and `run` on `Card` (`CardRun | null`, the seven keys above).
 
 Alternative considered: re-reading on every event without `last_event`. It would double-read on the first event after every read and could not tell a late answer from a new one.
 
@@ -71,7 +71,7 @@ The names come from one table keyed by group id. An answer holding an unknown id
 - **Markers:** `Question` when `open_questions` is not empty; `Stuck` when `reasons` is not empty outside the `Stuck` group.
 - **Waiting on me and waiting on the outside:** a `<time dateTime>` of `lane_entered`.
 - **Agents working:** the run's state word, the runner or `No runner`, and a `<time>` of `started ?? claimed`.
-- **Stuck:** the reasons in words, with `In <lane_name> too long` and, for `run-failed`, a `<time>` of `failed_run.ended`.
+- **Stuck:** the reasons in words, with `In <lane_name> too long` and, for `run-failed` (`Run failed`) and `outcome-not-moved` (`Waiting to be moved`), a `<time>` of `card.run.ended`.
 - **Recently done:** `Done` and a `<time>` of `lane_entered`.
 
 The visible form of a time is the board's existing `formatStamp` and `relativeTime`. A click on the item outside its buttons, or Enter while the item itself has focus, opens the panel.
@@ -115,7 +115,7 @@ After any successful write in the panel, the overview reader schedules a read (d
   - the runner when set;
   - a `<time>` of `started ?? claimed`.
 
-  It shows them in both densities, and adds `agent working` to the description. No marker for failed runs.
+  It shows them in both densities, and adds `agent working` to the description. For an ended run it shows `Run failed` (state `failed`) or `Waiting to be moved` (`done`, `needs-input`) with a `<time>` of `ended`, and adds `run failed` or `waiting to be moved` to the description. A card whose `run` is `null` shows nothing.
 
 ### 8. Contract and snapshot
 
@@ -145,7 +145,7 @@ The builder must not build these:
 - No drag and drop between groups, no keyboard shortcuts beyond Tab, Enter and Escape.
 - No client-side ageing, sorting or grouping; the server's answer is drawn as it is.
 - No collapse, filter or per-group paging; the server's cap of 100 per group stands.
-- No failed-run marker on the board, and no run details in the card panel.
+- No run details in the card panel, and no run history on the board (only the current visit's run).
 - No saving of the overview between reloads.
 
 ## Risks / Trade-offs

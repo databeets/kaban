@@ -110,7 +110,7 @@ An entry in `Agents working` SHALL show the run's state as `Claimed` or `Running
 - **THEN** the entry of `<p>` shows `Claimed`, `No runner` and a time whose machine-readable value is `C`
 
 ### Requirement: Why a card is stuck
-An entry SHALL show, for each of its `reasons` in the answer's order, `Run failed` for `run-failed`, with a time whose machine-readable value is the failed run's `ended`; `Run open too long` for `run-aged`; and `In <lane name> too long` for `lane-aged`. An entry outside `Stuck` whose `reasons` is not empty SHALL also show `Stuck`.
+An entry SHALL show, for each of its `reasons` in the answer's order, `Run failed` for `run-failed` and `Waiting to be moved` for `outcome-not-moved`, each with a time whose machine-readable value is `card.run.ended`; `Run open too long` for `run-aged`; and `In <lane name> too long` for `lane-aged`. An entry outside `Stuck` whose `reasons` is not empty SHALL also show `Stuck`.
 
 #### Scenario: A failed run
 - **GIVEN** card `<r>` in `revising` on `docs` has a claim `r1`, on which `failed` was reported, ending at `E`
@@ -126,6 +126,11 @@ An entry SHALL show, for each of its `reasons` in the answer's order, `Run faile
 - **GIVEN** the API answers the page's `GET /api/v1/overview` with one entry in `stuck` for card `<p>` of `build`, `lane_name` `Propose`, with `reasons` `["run-aged", "lane-aged"]`
 - **WHEN** the user opens `/overview`
 - **THEN** the entry shows `Run open too long` and `In Propose too long`, in that order
+
+#### Scenario: An outcome nobody moved
+- **GIVEN** the API answers the page's `GET /api/v1/overview` with one entry in `stuck` for card `<p>` of `build`, `lane_name` `Propose`, with `reasons` `["outcome-not-moved"]` and `card.run` with `state` `"done"` and `ended` `E`
+- **WHEN** the user opens `/overview`
+- **THEN** the entry shows `Waiting to be moved` and a time whose machine-readable value is `E`, and does not show `Run failed`
 
 ### Requirement: Empty and cut groups
 A group whose `count` is 0 SHALL show `Nothing here` and no entry. A group whose `count` is larger than the number of its entries SHALL show `<n> more not shown` after its entries, `<n>` being the difference.

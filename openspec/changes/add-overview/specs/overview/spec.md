@@ -34,12 +34,12 @@ The answer SHALL have exactly the keys `at` (the server's time of the answer, in
 - **THEN** the body has exactly the keys `at`, `last_event` and `groups`, `at` matches `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`, and the `group` values of `groups` are, in order, `waiting-on-me`, `agents-working`, `waiting-outside`, `stuck` and `recently-done`, each element having exactly the keys `group`, `count` and `entries`
 
 ### Requirement: Shape of an entry
-Each entry SHALL be a JSON object with exactly the keys `card`, `lane_name`, `lane_entered`, `reasons` and `failed_run`. `card` SHALL equal the card's entry in `GET /api/v1/boards/<board>/cards` at that moment: every card field and no `body`. `lane_name` SHALL be the `name` of the card's lane in its board's workflow.
+Each entry SHALL be a JSON object with exactly the keys `card`, `lane_name`, `lane_entered` and `reasons`. `card` SHALL equal the card's entry in `GET /api/v1/boards/<board>/cards` at that moment: every card field and no `body`. `lane_name` SHALL be the `name` of the card's lane in its board's workflow.
 
 #### Scenario: Keys of an entry
 - **GIVEN** card `<a>` is in `approve` on `build`
 - **WHEN** a client sends `GET /api/v1/overview` and then `GET /api/v1/boards/build/cards`
-- **THEN** group `waiting-on-me` holds one entry with exactly the keys `card`, `lane_name`, `lane_entered`, `reasons` and `failed_run`
+- **THEN** group `waiting-on-me` holds one entry with exactly the keys `card`, `lane_name`, `lane_entered` and `reasons`
 - **AND** its `card` equals the entry for `<a>` in the card list, has no key `body`, and `lane_name` is `"Approve"`
 
 #### Scenario: Lane name of a board's own workflow
@@ -66,7 +66,7 @@ Group `waiting-on-me` SHALL hold every card, of every board, whose lane is of ki
 - **THEN** no group holds `<k>`
 
 ### Requirement: Agents working
-Group `agents-working` SHALL hold every card, of every board, that has an open run (`card-runs`), whatever its lane's kind, and no other card. The entry's `card.run` SHALL name the run's state, runner and times.
+Group `agents-working` SHALL hold every card, of every board, whose `run` (the run of its current visit to its lane, `card-runs`) has `state` `claimed` or `running`, whatever its lane's kind, and no other card. The entry's `card.run` names the run's state, runner and times.
 
 #### Scenario: Open runs on two boards
 - **GIVEN** card `<p>` is in `propose` on `build` with a claim on which `running` was reported, card `<r>` is in `revising` on `docs` with a claim and no report, and card `<q>` is in `propose` on `build` with no run
@@ -101,7 +101,7 @@ Group `recently-done` SHALL hold every card, of every board, whose lane is of ki
 - **THEN** group `recently-done` holds `<y>` and not `<x>`, and no other group holds `<x>`
 
 ### Requirement: Cards in no group and in several
-A card SHALL appear in every group whose rule it meets, at most once in each, and in no other. A card in a lane of kind `queue` or `agent` that has no open run and no stuck reason, and a card in a `done` lane that entered it more than 7 days before `at`, SHALL be in no group. Each group's `count` SHALL count that group only.
+A card SHALL appear in every group whose rule it meets, at most once in each, and in no other. A card in a lane of kind `queue` or `agent` whose `run` is `null` or ended and that has no stuck reason, and a card in a `done` lane that entered it more than 7 days before `at`, SHALL be in no group. Each group's `count` SHALL count that group only.
 
 #### Scenario: Queue lanes are in no group
 - **GIVEN** card `<i>` is in `inbox` on `build`, card `<d>` in `drafted` on `docs`, and neither board's workflow has aging limits
@@ -114,7 +114,7 @@ A card SHALL appear in every group whose rule it meets, at most once in each, an
 - **THEN** both group `waiting-on-me` and group `stuck` hold one entry for `<a>`, each with `reasons` `["lane-aged"]`, and each of the two groups has `count` 1
 
 ### Requirement: Stuck
-Group `stuck` SHALL hold every card, of every board, that has at least one stuck reason, and no other card. An entry's `reasons` SHALL list the card's stuck reasons, in every group, in the order `run-failed`, `run-aged`, `lane-aged`, and be `[]` for a card that has none.
+Group `stuck` SHALL hold every card, of every board, that has at least one stuck reason, and no other card. An entry's `reasons` SHALL list the card's stuck reasons, in every group, in the order `run-failed`, `run-aged`, `outcome-not-moved`, `lane-aged`, and be `[]` for a card that has none.
 
 #### Scenario: Not stuck
 - **GIVEN** card `<a>` is in `approve` on `build`, whose workflow has no aging limits
@@ -122,23 +122,28 @@ Group `stuck` SHALL hold every card, of every board, that has at least one stuck
 - **THEN** the entry for `<a>` in group `waiting-on-me` has `reasons` `[]` and group `stuck` has `count` 0
 
 ### Requirement: Stuck after a failed run
-A card SHALL have the stuck reason `run-failed` when its latest run (the one with the highest number) has `state` `failed`, and the run's `lane` and `lane_revision` equal the card's. For such a card, `failed_run` SHALL be an object with exactly the keys `id`, `ended` and `ended_by`, equal to the run's; for every other card it SHALL be `null`.
+A card SHALL have the stuck reason `run-failed` when its `run` has `state` `failed`. That run belongs to the card's current visit to its lane, so the card stays stuck until it leaves the lane; the entry's `card.run` says which run failed and when it ended.
 
 #### Scenario: A failed run in its lane
 - **GIVEN** card `<r>` is in `revising` on `docs` with a claim `r1`, on which `failed` was reported with actor `dispatcher`
 - **WHEN** a client sends `GET /api/v1/overview` and then `GET /api/v1/boards/docs/cards/<r>/runs/r1`
-- **THEN** group `stuck` holds `<r>` with `reasons` `["run-failed"]` and `failed_run` `{"id": "r1", "ended": <the run's ended>, "ended_by": "dispatcher"}`
+- **THEN** group `stuck` holds `<r>` with `reasons` `["run-failed"]`, `card.run.id` `"r1"`, `card.run.state` `"failed"` and `card.run.ended` equal to the run's `ended`
 - **AND** no entry of group `agents-working` holds `<r>`
 
-#### Scenario: A new claim clears it
+#### Scenario: A second claim is refused and changes nothing
 - **GIVEN** card `<r>` of the scenario above
-- **WHEN** a client claims `<r>` again with its `lane_revision` and then sends `GET /api/v1/overview`
-- **THEN** group `stuck` does not hold `<r>`, group `agents-working` holds it with `card.run.id` `"r2"`, and its entry has `failed_run` `null`
+- **WHEN** a client claims `<r>` again with its `lane_revision`, gets 409, and then sends `GET /api/v1/overview`
+- **THEN** group `stuck` still holds `<r>` with `reasons` `["run-failed"]` and no entry of group `agents-working` holds it
+
+#### Scenario: Leaving the lane clears it
+- **GIVEN** card `<r>` of "A failed run in its lane"
+- **WHEN** a client moves `<r>` to `awaiting-decision` with actor `dispatcher`, and then sends `GET /api/v1/overview`
+- **THEN** group `stuck` does not hold `<r>`, and its entry in group `waiting-on-me` has `reasons` `[]` and `card.run` `null`
 
 #### Scenario: A run ended by a move is not stuck
 - **GIVEN** card `<p>` is in `propose` on `build` with an open claim `r1`
 - **WHEN** a client moves `<p>` to `archive` with actor `owner` and then sends `GET /api/v1/overview`
-- **THEN** group `stuck` does not hold `<p>`, and the entry for `<p>` in group `recently-done` has `reasons` `[]` and `failed_run` `null`
+- **THEN** group `stuck` does not hold `<p>`, and the entry for `<p>` in group `recently-done` has `reasons` `[]` and `card.run` `null`
 
 #### Scenario: A failed run at an earlier visit
 - **GIVEN** card `<p>` on board `alpha`, which has the default workflow, had a claim `r1` in `propose` on which `failed` was reported, and was then moved to `inbox` and back to `propose` by `owner`
@@ -169,7 +174,7 @@ A card SHALL have the stuck reason `lane-aged` when its board's workflow names `
 - **THEN** group `stuck` does not hold `<a>`, and the entry for `<a>` in group `waiting-on-me` has `lane_entered` `U` and `reasons` `[]`
 
 ### Requirement: Stuck with a run open too long
-A card SHALL have the stuck reason `run-aged` when it has an open run, its board's workflow names `run_stuck_after` for its current lane, and `at` is at or after the run's `claimed` plus that duration. The card SHALL stay in group `agents-working`.
+A card SHALL have the stuck reason `run-aged` when its `run` has `state` `claimed` or `running`, its board's workflow names `run_stuck_after` for its current lane, and `at` is at or after the run's `claimed` plus that duration. The card SHALL stay in group `agents-working`.
 
 #### Scenario: A dispatcher that went away
 - **GIVEN** the server is stopped, board `build2` was created with the `factory` example plus `"aging": {"propose": {"run_stuck_after": "4h"}}`, card `<p>` on it is in `propose` with the open run `r1`, and its runs file was edited so that `r1` has `claimed` 5 hours before now
@@ -186,6 +191,39 @@ A card SHALL have the stuck reason `run-aged` when it has an open run, its board
 - **WHEN** the server is started and a client sends `GET /api/v1/overview`
 - **THEN** the entry for `<p>` in group `stuck` has `reasons` `["run-aged", "lane-aged"]`
 
+### Requirement: Stuck with an outcome nobody acted on
+A card SHALL have the stuck reason `outcome-not-moved` when its `run` has `state` `done` or `needs-input` and `at` is at least 60 seconds after the run's `ended`: the agent reported its outcome, and no dispatcher made the workflow's move. A move out of the lane clears it.
+
+#### Scenario: Done, and not moved
+- **GIVEN** the server is stopped, card `<p>` is in `propose` on `build` with the run `r1`, on which `done` was reported, and its runs file was edited so that `r1` has `ended` 2 minutes before now
+- **WHEN** the server is started and a client sends `GET /api/v1/overview`
+- **THEN** group `stuck` holds `<p>` with `reasons` `["outcome-not-moved"]` and `card.run.state` `"done"`, and no entry of group `agents-working` holds it
+
+#### Scenario: Needs input, and not moved
+- **GIVEN** the server is stopped, card `<r>` is in `revising` on `docs` with the run `r1`, on which `needs-input` was reported, and its runs file was edited so that `r1` has `ended` 5 minutes before now
+- **WHEN** the server is started and a client sends `GET /api/v1/overview`
+- **THEN** group `stuck` holds `<r>` with `reasons` `["outcome-not-moved"]`
+
+#### Scenario: Just reported
+- **GIVEN** card `<p>` is in `propose` on `build` with a claim `r1`
+- **WHEN** a client reports `done` on `r1` and at once sends `GET /api/v1/overview`
+- **THEN** no group holds `<p>`
+
+#### Scenario: Moved in time
+- **GIVEN** card `<p>` is in `propose` on `build` with a claim `r1`
+- **WHEN** a client reports `done` on `r1`, moves `<p>` to `approve` with actor `dispatcher`, and 65 seconds later sends `GET /api/v1/overview`
+- **THEN** group `stuck` does not hold `<p>`, and its entry in group `waiting-on-me` has `reasons` `[]`
+
+#### Scenario: Stuck after a minute
+- **GIVEN** card `<p>` is in `propose` on `build` with a claim `r1`, and a subscriber is connected to the stream
+- **WHEN** a client reports `done` on `r1`, and 65 seconds later, with no other request in between, sends `GET /api/v1/overview`
+- **THEN** group `stuck` holds `<p>` with `reasons` `["outcome-not-moved"]`, and the subscriber received no event after the report's `run.changed`
+
+#### Scenario: An outcome together with a lane limit
+- **GIVEN** the server is stopped, board `build2` was created with the `factory` example plus `"aging": {"propose": {"stuck_after": "1d"}}`, card `<p>` on it is in `propose` with the run `r1`, on which `needs-input` was reported, its card file holds `lane_entered` 2 days before now, and its runs file gives `r1` an `ended` 1 hour before now
+- **WHEN** the server is started and a client sends `GET /api/v1/overview`
+- **THEN** the entry for `<p>` in group `stuck` has `reasons` `["outcome-not-moved", "lane-aged"]`
+
 ### Requirement: Time in the lane
 An entry's `lane_entered` SHALL be the card's lane entry time (the `cards` spec, "Lane entry time"), in the timestamp form of the `cards` spec. Every rule of this spec that depends on time SHALL compare with `at`, in whole seconds, and a time after `at` SHALL count as no time passed.
 
@@ -200,7 +238,7 @@ An entry's `lane_entered` SHALL be the card's lane entry time (the `cards` spec,
 - **THEN** group `waiting-on-me` holds `<a>` with that `lane_entered`, and group `stuck` does not hold it
 
 ### Requirement: Order within a group
-Entries SHALL be ordered within each group: `waiting-on-me`, `waiting-outside` and `stuck` by `lane_entered`, oldest first; `agents-working` by the open run's `claimed`, oldest first; `recently-done` by `lane_entered`, newest first. Entries with the same time SHALL be ordered by board key, then by card number, both ascending.
+Entries SHALL be ordered within each group: `waiting-on-me`, `waiting-outside` and `stuck` by `lane_entered`, oldest first; `agents-working` by `card.run.claimed`, oldest first; `recently-done` by `lane_entered`, newest first. Entries with the same time SHALL be ordered by board key, then by card number, both ascending.
 
 #### Scenario: Longest waiting first
 - **GIVEN** the server is stopped, cards `<a>` in `approve` and `<v>` in `verify` on `build` and `<f>` in `awaiting-decision` on `docs` exist, and their card files were edited to hold `lane_entered` 1 day, 3 days and 2 days before now
@@ -324,7 +362,7 @@ Every answer SHALL reflect the state of the cards, runs and workflows as they ar
 - **THEN** group `waiting-on-me` holds that card with `card.board` `"gamma"`
 
 ### Requirement: Aging emits no event
-A card SHALL gain or lose the stuck reasons `lane-aged` and `run-aged`, and leave group `recently-done`, by time alone, as the next answer computed after the limit shows. The server SHALL emit no event when that happens.
+A card SHALL gain or lose the stuck reasons `lane-aged`, `run-aged` and `outcome-not-moved`, and leave group `recently-done`, by time alone, as the next answer computed after the limit shows. The server SHALL emit no event when that happens.
 
 #### Scenario: Stuck after a minute
 - **GIVEN** board `build2` was created with the `factory` example plus `"aging": {"approve": {"stuck_after": "1m"}}`, card `<a>` on it was moved to `approve` by `dispatcher` just now, and a subscriber is connected to the stream

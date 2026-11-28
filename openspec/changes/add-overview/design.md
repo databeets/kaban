@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` for why. The server already holds everything the overview needs in memory: every board, its workflow (`workflow.py`, with lane kinds), every card (`markdown_store.py`), and, once `add-runs` is built, each card's `RunHistory` with its open run. Writes run under one `asyncio.Lock` in `board_service.py`; reads such as the card list are plain synchronous calls that see the state between writes. Events are published by `EventHub.publish` inside each write, after the store has changed, with ids `<13-digit ms>-<6-digit sequence>` from `EventIdGenerator`. A card records `created`, `updated`, `revision` and `lane_revision`, but not when it entered its lane.
+See `proposal.md` for why. The server already holds everything the overview needs in memory: every board, its workflow (`workflow.py`, with lane kinds), every card (`markdown_store.py`), and, once `add-runs` (as amended) is built, each card's `run`: the run of its current visit to its lane, open or ended, `null` after a move. Writes run under one `asyncio.Lock` in `board_service.py`; reads such as the card list are plain synchronous calls that see the state between writes. Events are published by `EventHub.publish` inside each write, after the store has changed, with ids `<13-digit ms>-<6-digit sequence>` from `EventIdGenerator`. A card records `created`, `updated`, `revision` and `lane_revision`, but not when it entered its lane.
 
 The overview is a contract for three clients: the web page (`add-web-overview`), the command-line client (this change) and the macOS app (its own repo). It must stay free of anything Python-specific (`AGENTS.md`).
 
@@ -35,8 +35,7 @@ The overview is a contract for three clients: the web page (`add-web-overview`),
       {"card": {"id": "task-0004", "board": "build", "title": "Fix the login page", "lane": "approve", "...": "every card field of the list, no body"},
        "lane_name": "Approve",
        "lane_entered": "2026-11-26T09:12:00Z",
-       "reasons": ["lane-aged"],
-       "failed_run": null}
+       "reasons": ["lane-aged"]}
     ]},
     {"group": "agents-working", "count": 0, "entries": []},
     {"group": "waiting-outside", "count": 0, "entries": []},
@@ -48,9 +47,9 @@ The overview is a contract for three clients: the web page (`add-web-overview`),
 
 - **Top level:** exactly `at`, `last_event`, `groups`. `groups` is a list, not an object, so that its order is part of the contract and a single-group answer has the same shape.
 - **Group ids:** `waiting-on-me`, `agents-working`, `waiting-outside`, `stuck`, `recently-done`. Hyphenated, like lane slugs and run refusal reasons, so the client's forgiving lane-name rule turns `Waiting_On_Me` into an id.
-- **Entry:** exactly `card`, `lane_name`, `lane_entered`, `reasons`, `failed_run`.
-  - `card` is `card_json(card, with_body=False)` plus whatever later changes add to list entries (`comment_count`, `open_questions`, `run`). It is the card list's entry by definition, so the entry follows the card object without a change here. Who is working and since when is `card.run` (`state`, `runner`, `claimed`, `started`); open questions are `card.open_questions`.
-  - `failed_run` is `{"id", "ended", "ended_by"}` or `null`. `end_reason` is always `reported` when it applies (a move gives the card a new `lane_revision`), so it is left out.
+- **Entry:** exactly `card`, `lane_name`, `lane_entered`, `reasons`.
+  - `card` is `card_json(card, with_body=False)` plus whatever later changes add to list entries (`comment_count`, `open_questions`, `run`). It is the card list's entry by definition, so the entry follows the card object without a change here. Who is working and since when, and which run failed or ended when, is `card.run` (`id`, `state`, `runner`, `claimed_by`, `claimed`, `started`, `ended`); open questions are `card.open_questions`.
+  - There is no `failed_run`: `card.run` carries its `id` and `ended`. Only `ended_by` would be extra, and no overview client needs it; `GET .../runs/<run>` has it.
   - `reasons` is computed for every entry in every group, so a client can mark a waiting card as also stuck without matching ids across groups.
 - **Parameters:** `limit` matches `^(0|[1-9][0-9]*)$` and is at most 500, default 100. `group` is one of the five ids. Each at most once (FastAPI's `Query` with a list type, checked to length 1, so a repeat is a 400 and not "last one wins"). Other parameters are ignored, as on the card list.
 - **Errors:** 400 with the JSON error body, from the existing error handlers. No 404 or 409 can arise.
@@ -62,12 +61,12 @@ Alternatives considered: the five groups as top-level keys (`{"waiting_on_me": {
 
 ### 2. The groups, in one table
 
-For each card the board's card list holds, with its board's current workflow, its open run (if any) and its latest run:
+For each card the board's card list holds, with its board's current workflow and its `run` (`card.run`, the run of its current visit, or `null`):
 
 | Group | Rule |
 | --- | --- |
 | `waiting-on-me` | lane kind `gate` |
-| `agents-working` | has an open run (any lane kind) |
+| `agents-working` | `run.state` is `claimed` or `running` (any lane kind) |
 | `waiting-outside` | lane kind `waiting` |
 | `stuck` | `reasons` not empty |
 | `recently-done` | lane kind `done` and `lane_entered >= at - 604800 s` |
@@ -76,13 +75,14 @@ Reasons, in this order:
 
 | Reason | Rule |
 | --- | --- |
-| `run-failed` | latest run `state == failed`, `run.lane == card.lane`, `run.lane_revision == card.lane_revision` |
-| `run-aged` | open run, lane has `run_stuck_after`, `at >= run.claimed + limit` |
+| `run-failed` | `run.state == failed` |
+| `run-aged` | `run.state` is `claimed` or `running`, lane has `run_stuck_after`, `at >= run.claimed + limit` |
+| `outcome-not-moved` | `run.state` is `done` or `needs-input`, `at >= run.ended + 60 s` |
 | `lane-aged` | lane has `stuck_after`, `at >= lane_entered + limit` |
 
-A card is in every group whose rule holds. The groups are independent, so the code is five filters over one list of computed entries, and no precedence rule exists to get wrong. `run-failed` and `run-aged` cannot both hold: a card with an open run has it as its latest run.
+A card is in every group whose rule holds. The groups are independent, so the code is five filters over one list of computed entries, and no precedence rule exists to get wrong. The three run reasons depend on `run.state` and so exclude one another; each can combine with `lane-aged`. The run of the current visit is what `card_json` already puts into `run`, so the overview reads no runs of its own.
 
-The latest run is the last element of the card's `RunHistory` (ids increase). Cards a later change makes unavailable (`add-tolerant-card-files`) are not in the card list and so not in the overview.
+`outcome-not-moved` is fixed at 60 seconds (`OUTCOME_GRACE_S` in `overview.py`), not a workflow setting: it detects a missing dispatcher, not a slow step. Cards a later change makes unavailable (`add-tolerant-card-files`) are not in the card list and so not in the overview.
 
 ### 3. Time
 
@@ -133,11 +133,11 @@ Which events can change what:
 | Event | Can change |
 | --- | --- |
 | `card.moved` | every group (lane, lane kind, `lane_entered`), and `run-failed` (new `lane_revision`) |
-| `run.changed` | `agents-working`, `stuck` (`run-failed`, `run-aged`) |
+| `run.changed` | `agents-working`, `stuck` (`run-failed`, `run-aged`, `outcome-not-moved`) |
 | `workflow.replaced` | every group (kinds, names, limits) |
 | `card.updated` | no membership; the entries' card fields |
 | `card.commented` | no membership; `card.open_questions` and `card.comment_count` |
-| time alone | `stuck` (`lane-aged`, `run-aged`), `recently-done` (leaving after 7 days) |
+| time alone | `stuck` (`lane-aged`, `run-aged`, `outcome-not-moved` 60 seconds after the outcome), `recently-done` (leaving after 7 days) |
 
 Clients re-read on every event after `last_event` rather than reasoning per kind; the table is for people and for client-side shortcuts, not part of the contract.
 
@@ -147,9 +147,9 @@ Alternatives considered: a new `overview.changed` event, rejected by the orchest
 
 ### 7. Order, cap and cost
 
-- Each group is sorted with a key tuple: `(time, board key, card number)`, `time` being `lane_entered` or the open run's `claimed`, descending for `recently-done` (sort ascending on `-seconds`, with board and number still ascending).
+- Each group is sorted with a key tuple: `(time, board key, card number)`, `time` being `lane_entered` or `run.claimed`, descending for `recently-done` (sort ascending on `-seconds`, with board and number still ascending).
 - The cap is applied after sorting; `count` is `len` before the cap.
-- Cost: one pass over all held cards (a dictionary lookup each for the workflow lane, the run history and the limits), five filters and five sorts. With 2,000 cards this is a few milliseconds in the event loop, blocking writes for that long, which the writer lock already does for any write. No file is read. The answer at the default cap is at most 500 entries of about one kilobyte. The spec's one-second bound for 2,000 cards leaves a wide margin.
+- Cost: one pass over all held cards (a dictionary lookup each for the workflow lane, the card's run and the limits), five filters and five sorts. With 2,000 cards this is a few milliseconds in the event loop, blocking writes for that long, which the writer lock already does for any write. No file is read. The answer at the default cap is at most 500 entries of about one kilobyte. The spec's one-second bound for 2,000 cards leaves a wide margin.
 
 ### 8. Where it sits on the server
 
@@ -205,7 +205,7 @@ The builder must not build these:
 2. [A hand-written `stuck_after: 2d` stops the server from starting, because the plain scalar rule requires quotes for a value starting with a digit] → the error names `workflow.yaml` and the path; `README.md` shows the quoted form; the server always writes quotes. The alternative, an exception to the plain scalar rule, would reopen a rule `add-board-workflows` settled to keep every YAML reader in agreement.
 3. [`lane_entered` exists in files but not in the card object; a reader of the card file may wonder why it comes and goes] → `README.md` says it appears only when it differs from `updated`. A later change can expose it on the card object additively.
 4. [An old card file edited after its last move reads `lane_entered` as its `updated`, so its age is understated until it next moves] → only for files written before this change; it can only delay a stuck mark, never invent one.
-5. [A card whose run reported `done` or `needs-input` but that the dispatcher has not yet moved is in no group] → by design it waits for an automatic move; if that never comes, a `stuck_after` on the agent lane catches it. Stated in `README.md`.
+5. [A card whose run reported `done` or `needs-input` is in no group for its first 60 seconds, and a dispatcher slower than that makes it flicker into `stuck`] → 60 seconds is far above a dispatcher's reaction to the event; a card in an `agent` lane with `run` `null` (no dispatcher claimed it) is still caught only by a `stuck_after` on the lane. Both stated in `README.md`.
 6. [Clock steps on the server (a sleep, a manual change) shift every age at once] → ages are always recomputed from stored times and the current clock, so a corrected clock corrects the answer; nothing is stored from a wrong clock but `lane_entered` of moves made at that moment, the same as `updated` today.
 7. [The overview blocks the event loop for its computation] → a few milliseconds at the assumed size; the spec bounds it at one second for 2,000 cards, and decision 7 keeps it a single pass.
 8. [Event ids are time-based and restart from the clock, so after a restart `last_event` is `null` and a client compares later ids with nothing] → a `null` `last_event` makes every event a reason to re-read, which is safe; ids still sort after a restart unless the clock went back, which the stream has never promised against.
