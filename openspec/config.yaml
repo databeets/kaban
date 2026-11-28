@@ -1,0 +1,44 @@
+schema: spec-driven
+
+context: |
+  Kaban is a kanban board that is the system of record for a personal "AI factory".
+  Cards move through seven lanes: Inbox, Propose, Approve, Implement, Verify,
+  Needs input, Archive. Moving a card triggers AI agent work.
+  Version 1 is backend only: cards stored as Markdown files with YAML frontmatter,
+  an HTTP API over them, and a stream of card.moved events available live and by
+  polling. A web frontend comes later in this repo; a macOS app will be a
+  separate repo.
+  No code, assets or text from any earlier implementation of Kaban may be used.
+  The implementation is Python managed with uv, for now, and may be rewritten in another language later.
+  Requirements and scenarios stay language-neutral: no language, framework or library names.
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
