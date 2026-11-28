@@ -89,6 +89,7 @@ None.
 6. Edits use `PATCH` on the card's own address. The JSON-only and Origin checks extend from POST to PATCH.
 7. An edit that would make a card depend on itself or create a dependency cycle is refused.
 8. The card list stays without bodies; a body is read with the single-card endpoint.
+9. A hand-edited file blocks every move and edit of that card, including one that would change nothing (approved as remaining assumption 6, 2026-11-28, "0009 approved"). Two scenarios in `card-files` were added after the builder asked whether a same-lane move could answer 200.
 
 ## Remaining assumptions
 
@@ -99,5 +100,4 @@ These are precision points settled while writing the specs. Correct any at appro
 3. When an edit is both malformed and stale, the 400 for the body comes before the 409, so a client can fix a malformed edit without refreshing first.
 4. `card.updated` lists changed field names in alphabetical order, and its key is `<card>:updated:<revision>`.
 5. A file written before this change, without `lane_revision`, reads as `lane_revision` equal to `revision`, and is not rewritten until the card next changes.
-6. A hand-edited file blocks every move and edit of that card, including one that would change nothing.
-7. How the server detects a changed file is not part of the contract.
+6. How the server detects a changed file is not part of the contract.

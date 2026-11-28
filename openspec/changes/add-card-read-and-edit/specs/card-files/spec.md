@@ -11,7 +11,7 @@ When the server starts, a card file without `lane_revision`, as written before t
 - **THEN** the card has `revision` 3 and `lane_revision` 3, and the file is byte-for-byte unchanged
 
 ### Requirement: Hand-edited file is not overwritten
-When a card's file on disk differs from what the server last read or wrote for it, a move or an edit of that card SHALL be refused with 409 and the JSON error body, SHALL leave the file byte-for-byte unchanged, and SHALL emit no event. The server SHALL NOT pick up the hand edit in this version.
+When a card's file on disk differs from what the server last read or wrote for it, a move or an edit of that card, including one that would change nothing, SHALL be refused with 409 and the JSON error body, SHALL leave the file byte-for-byte unchanged, and SHALL emit no event. The server SHALL NOT pick up the hand edit in this version.
 
 #### Scenario: Edit after a hand edit
 - **GIVEN** the server is running, card `<id>` on `alpha` is at revision 1, and a person then changes the card file's body on disk
@@ -23,6 +23,18 @@ When a card's file on disk differs from what the server last read or wrote for i
 - **GIVEN** the server is running, card `<id>` on `alpha` is in `inbox`, and a person then changes the card file's title on disk
 - **WHEN** a client moves the card to `propose`
 - **THEN** the response status is 409
+- **AND** the card file still holds the person's change and no event is emitted
+
+#### Scenario: Move to the same lane after a hand edit
+- **GIVEN** the server is running, card `<id>` on `alpha` is in `inbox`, and a person then changes the card file's title on disk
+- **WHEN** a client moves the card to `inbox`
+- **THEN** the response status is 409 with a JSON `error` body
+- **AND** the card file still holds the person's change and no event is emitted
+
+#### Scenario: Edit that changes nothing after a hand edit
+- **GIVEN** the server is running, card `<id>` on `alpha` is at revision 1, and a person then changes the card file's body on disk
+- **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/<id>` with `revision` 1, an `actor`, and values that all equal the card's current ones
+- **THEN** the response status is 409 with a JSON `error` body
 - **AND** the card file still holds the person's change and no event is emitted
 
 ## MODIFIED Requirements
