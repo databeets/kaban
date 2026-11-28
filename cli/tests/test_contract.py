@@ -31,6 +31,8 @@ CALLS = [
     ("patch", "/api/v1/boards/{board}/cards/{card_id}"),
     ("post", "/api/v1/boards/{board}/cards/{card_id}/move"),
     ("get", "/api/v1/events/stream"),
+    ("get", "/api/v1/boards/{board}/workflow"),
+    ("put", "/api/v1/boards/{board}/workflow"),
     # add-card-comments
     ("get", "/api/v1/boards/{board}/cards/{card_id}/comments"),
     ("post", "/api/v1/boards/{board}/cards/{card_id}/comments"),
@@ -39,6 +41,7 @@ CREATE_CARD = ("post", "/api/v1/boards/{board}/cards")
 EDIT_CARD = ("patch", "/api/v1/boards/{board}/cards/{card_id}")
 MOVE_CARD = ("post", "/api/v1/boards/{board}/cards/{card_id}/move")
 CREATE_BOARD = ("post", "/api/v1/boards")
+REPLACE_WORKFLOW = ("put", "/api/v1/boards/{board}/workflow")
 LIST_COMMENTS = ("get", "/api/v1/boards/{board}/cards/{card_id}/comments")
 ADD_COMMENT = ("post", "/api/v1/boards/{board}/cards/{card_id}/comments")
 # What each write always sends. `actor` is left out with an access token, so a
@@ -48,6 +51,7 @@ ALWAYS_SENT = {
     CREATE_CARD: {"title"},
     EDIT_CARD: {"revision"},
     MOVE_CARD: {"lane"},
+    REPLACE_WORKFLOW: {"workflow"},
     ADD_COMMENT: {"text"},
 }
 
@@ -94,6 +98,13 @@ def problems(document: dict[str, Any]) -> list[str]:
     edit_sent = set(request_properties(document, EDIT_CARD))
     if edit_sent != edit_wanted:
         found.append(f"edit-card properties differ: {sorted(edit_sent ^ edit_wanted)}")
+    # The definition itself is not compared: the client does not know its keys.
+    created = set(request_properties(document, CREATE_BOARD))
+    if created != {"key", "name", "actor", "workflow"}:
+        found.append(f"create-board properties are {sorted(created)}")
+    replaced = set(request_properties(document, REPLACE_WORKFLOW))
+    if replaced != {"actor", "workflow"}:
+        found.append(f"replace-workflow properties are {sorted(replaced)}")
     move = request_properties(document, MOVE_CARD)
     if set(move) != {"lane", "actor", "revision"}:
         found.append(f"move properties are {sorted(move)}")
@@ -205,6 +216,24 @@ def test_a_lane_that_normalising_would_change_is_caught() -> None:
     lane = request_properties(document, MOVE_CARD)["lane"]
     lane.setdefault("enum", ["needs-input"]).append("Needs_Input")
     assert any("normalising" in problem for problem in problems(document))
+
+
+def test_an_extra_replace_workflow_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    request_properties(document, REPLACE_WORKFLOW)["colour"] = {"type": "string"}
+    assert any("replace-workflow" in problem for problem in problems(document))
+
+
+def test_a_missing_replace_workflow_method_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del document["paths"]["/api/v1/boards/{board}/workflow"]["put"]
+    assert problems(document) == ["missing: PUT /api/v1/boards/{board}/workflow"]
+
+
+def test_a_missing_board_workflow_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del request_properties(document, CREATE_BOARD)["workflow"]
+    assert any("create-board" in problem for problem in problems(document))
 
 
 def identity_snapshot() -> dict[str, Any]:

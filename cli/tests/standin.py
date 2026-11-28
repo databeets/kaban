@@ -90,7 +90,7 @@ class StandIn:
                 self.wfile.write(data)
                 self.wfile.flush()
 
-            do_GET = do_POST = do_PATCH = _answer
+            do_GET = do_POST = do_PATCH = do_PUT = _answer
 
             def log_message(self, format: str, *args: object) -> None:
                 pass

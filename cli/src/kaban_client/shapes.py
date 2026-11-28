@@ -73,6 +73,18 @@ def check_board(body: JsonObject) -> JsonObject:
     return body
 
 
+def check_workflow(body: JsonObject) -> JsonObject:
+    """A board's workflow as the API answers it. The client does not know its
+    keys, so only the lanes' slugs, which the one-line text output prints, are
+    looked at."""
+    lanes = body.get("lanes")
+    if not isinstance(lanes, list) or not all(
+        _record(lane, ("slug",)) for lane in lanes
+    ):
+        raise UnexpectedAnswer("the answer is not a workflow")
+    return body
+
+
 def check_card(body: JsonObject) -> JsonObject:
     if not _record(body, CARD, ("revision",)):
         raise UnexpectedAnswer("the answer is not a card")

@@ -10,6 +10,7 @@ def test_client_provides_only_kaban() -> None:
     assert set(project["scripts"]) == {"kaban"}
 
 
-def test_client_has_no_runtime_dependencies() -> None:
+def test_client_has_exactly_one_runtime_dependency() -> None:
+    # The YAML reader of the workflow file, pinned exactly (design decision 3).
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == []
+    assert project["dependencies"] == ["pyyaml==6.0.3"]
