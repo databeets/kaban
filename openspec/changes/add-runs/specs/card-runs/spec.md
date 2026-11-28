@@ -7,7 +7,7 @@ Records each agent attempt on a card as a run, so that a dispatcher can claim a 
 ## ADDED Requirements
 
 ### Requirement: Run object
-A run returned by the API SHALL be a JSON object with exactly the keys `id`, `board`, `card`, `lane`, `lane_revision`, `state`, `skill`, `runner`, `claimed_by`, `reporter`, `claimed`, `started`, `ended`, `end_reason`, `ended_by`, `cost_usd`, `question` and `note`. Timestamps SHALL be in the form of the `cards` spec, and a value that is not set SHALL be `null`.
+A run returned by the API SHALL be a JSON object with exactly the keys `id`, `board`, `card`, `lane`, `lane_revision`, `state`, `skill`, `runner`, `claimed_by`, `reporter`, `claimed`, `started`, `ended`, `end_reason`, `ended_by`, `cost_usd`, `question` and `note`. Timestamps SHALL be in the form of the `cards` spec, and a value that is not set SHALL be `null`. A run is open while its `state` is `claimed` or `running`.
 
 #### Scenario: Keys of a claimed run
 - **GIVEN** card `<id>` in `propose`
@@ -36,8 +36,8 @@ A run returned by the API SHALL be a JSON object with exactly the keys `id`, `bo
 Run ids SHALL be `r1` for a card's first run and one more for each later run of the same card (`r2`, `r3`, ...), counted per card and never reused.
 
 #### Scenario: Ids count per card
-- **GIVEN** card `<id>` in `propose` has run `r1`, which ended `failed`, and card `<c>` on `alpha` is in `implement` with no runs
-- **WHEN** a client claims `<id>` again with its `lane_revision`, and then claims `<c>` with its `lane_revision`
+- **GIVEN** card `<id>` in `propose` has run `r1`, which ended `failed`, and was then moved to `inbox` and back to `propose`; and card `<c>` on `alpha` is in `implement` with no runs
+- **WHEN** a client claims `<id>` with its new `lane_revision` 4, and then claims `<c>` with its `lane_revision`
 - **THEN** the first answer has `id` `"r2"` and the second `id` `"r1"`
 
 ### Requirement: Only a dispatcher claims
@@ -55,7 +55,7 @@ A claim whose actor does not count as `dispatcher` under the board's workflow (`
 - **THEN** the response status is 403 and the card has no runs
 
 ### Requirement: Claim refusals say why
-A claim refused because of the state of the card, its runs or its runs file SHALL answer 409 with a JSON body holding exactly `error` (a non-empty string) and `reason`, one of `not-agent-lane`, `lane-revision`, `open-run`, `outcome-reported`, `blocked`, `runs-full` and `file-changed`. It SHALL create no run, write no file and emit no event.
+A claim refused because of the state of the card, its runs or its runs file SHALL answer 409 with a JSON body holding `error` (a non-empty string) and `reason`, one of `not-agent-lane`, `lane-revision`, `run-exists`, `blocked`, `runs-full` and `file-changed`, and no other key except `run` for `run-exists`. It SHALL create no run, write no file and emit no event.
 
 #### Scenario: Shape of a refused claim
 - **GIVEN** card `<id>` is in `inbox` on `alpha`
@@ -84,33 +84,40 @@ A claim whose `lane_revision` differs from the card's `lane_revision` SHALL be r
 - **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/runs` with `{"actor": "dispatcher", "lane_revision": 2}`
 - **THEN** the response status is 409 with `reason` `"lane-revision"` and the card has no runs
 
-### Requirement: One open run per card
-A run is open while its `state` is `claimed` or `running`. A claim for a card that has an open run SHALL be refused with 409 and `reason` `open-run`. Of any number of claims for the same card and lane revision, sent one after another or at the same time, while no run of it ends, exactly one SHALL succeed.
+### Requirement: One run per visit to a lane
+A card SHALL have at most one run for each `lane_revision`. A claim for a card that has a run with the card's current `lane_revision`, open or ended, SHALL be refused with 409, `reason` `run-exists`, and `run`, that run in the form of the card's `run` ("The card shows the run of its current visit"). Of any number of claims for one card and lane revision, exactly one SHALL succeed.
 
 #### Scenario: Two claims one after the other
 - **GIVEN** card `<id>` in `propose`
 - **WHEN** a client claims `<id>` with actor `dispatcher` and, after that response, another client sends the same claim with actor `dispatcher`
-- **THEN** the first response status is 201 and the second is 409 with `reason` `"open-run"`
+- **THEN** the first response status is 201 and the second is 409 with exactly the keys `error`, `reason` and `run`, `reason` `"run-exists"`, and `run` equal to `{"id": "r1", "state": "claimed", "runner": null, "claimed_by": "dispatcher", "claimed": <the first response's claimed>, "started": null, "ended": null}`
 - **AND** `GET /api/v1/boards/alpha/cards/<id>/runs` lists exactly one run
 
 #### Scenario: Ten claims at once
 - **GIVEN** card `<id>` in `propose`
 - **WHEN** ten clients each send the same claim for `<id>`, all started before any of them has received an answer
-- **THEN** exactly one response status is 201 and the other nine are 409 with `reason` `"open-run"`
+- **THEN** exactly one response status is 201 and the other nine are 409 with `reason` `"run-exists"` and a `run` whose `id` is `"r1"`
 - **AND** `GET /api/v1/boards/alpha/cards/<id>/runs` lists exactly one run, and a subscriber connected before the claims received exactly one `run.changed` event for `<id>`
 
-### Requirement: One outcome per lane revision
-A claim SHALL be refused with 409 and `reason` `outcome-reported` when a run of the card at the stated lane revision ended `done` or `needs-input`. A run that ended `failed` SHALL NOT block a new claim.
+#### Scenario: A lost claim answer is recognised
+- **GIVEN** card `<id>` in `propose` was claimed by `dispatcher`, and that claim's answer was not read
+- **WHEN** a client sends the same claim again with actor `dispatcher`
+- **THEN** the response status is 409 with `reason` `"run-exists"`, and its `run` has `id` `"r1"`, `state` `"claimed"` and `claimed_by` `"dispatcher"`
 
 #### Scenario: Claim after done before the move
 - **GIVEN** card `<id>` in `propose` has run `r1`, on which `done` was reported, and the card has not been moved since
 - **WHEN** a client claims `<id>`
-- **THEN** the response status is 409 with `reason` `"outcome-reported"` and the card has exactly one run
+- **THEN** the response status is 409 with `reason` `"run-exists"`, its `run` has `id` `"r1"` and `state` `"done"`, and the card has exactly one run
 
-#### Scenario: A failed attempt may be tried again
+#### Scenario: A failed run blocks the rest of its visit
 - **GIVEN** card `<id>` in `propose` has run `r1`, on which `failed` was reported
 - **WHEN** a client claims `<id>`
-- **THEN** the response status is 201 with `id` `"r2"` and `lane_revision` 2
+- **THEN** the response status is 409 with `reason` `"run-exists"`, and its `run` has `id` `"r1"` and `state` `"failed"`
+
+#### Scenario: A new visit allows a new attempt
+- **GIVEN** card `<id>` in `propose` has run `r1`, on which `failed` was reported, and was then moved to `inbox` and back to `propose`, so its `lane_revision` is 4
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/runs` with `{"actor": "dispatcher", "lane_revision": 4}`
+- **THEN** the response status is 201 with `id` `"r2"` and `lane_revision` 4
 
 ### Requirement: A blocked card is not claimed
 A claim for a card that depends on at least one card that is not in a lane of kind `done` SHALL be refused with 409 and `reason` `blocked`. A card whose dependencies are all in `done` lanes SHALL NOT be refused for them.
@@ -129,8 +136,8 @@ A claim for a card that depends on at least one card that is not in a lane of ki
 A card SHALL hold at most 200 runs. A claim for a card that holds 200 SHALL be refused with 409 and `reason` `runs-full`.
 
 #### Scenario: The 201st claim
-- **GIVEN** card `<id>` in `propose` has 200 runs, each claimed and then ended `failed` through the API
-- **WHEN** a client claims `<id>`
+- **GIVEN** card `<id>` on `alpha` has 200 runs, each claimed through the API in a visit of its own to `propose` and ended `failed`, and the card was then moved to `inbox` and back to `propose`
+- **WHEN** a client claims `<id>` with its current `lane_revision`
 - **THEN** the response status is 409 with `reason` `"runs-full"` and `GET /api/v1/boards/alpha/cards/<id>/runs` lists 200 runs
 
 ### Requirement: Invalid claim is refused without effect
@@ -199,8 +206,8 @@ Reporting an outcome SHALL leave the card in its lane. The lane the card goes to
 
 #### Scenario: Done, then the dispatcher's move
 - **GIVEN** board `build` was created with the `factory` example plus `"outcomes": {"propose": {"done": "approve", "needs-input": "needs-input"}}`, and card `<b>` on it is in `propose` with the open run `r1`
-- **WHEN** a client reports `done` on `r1`, reads `GET /api/v1/boards/build/cards/<b>`, reads `GET /api/v1/boards/build/workflow`, and then moves `<b>` to the lane under `outcomes.propose.done` with actor `dispatcher`
-- **THEN** the card read shows `lane` `"propose"`, the workflow's `outcomes.propose.done` is `"approve"`, and the move answers 200 with `lane` `"approve"`
+- **WHEN** a client reports `done` on `r1`, reads `GET /api/v1/boards/build/cards/<b>`, reads `GET /api/v1/boards/build/workflow`, and then moves `<b>` to the lane under `outcomes.propose.done` with actor `dispatcher` and `"lane_revision": 2`
+- **THEN** the card read shows `lane` `"propose"` and `run` with `state` `"done"`, the workflow's `outcomes.propose.done` is `"approve"`, and the move answers 200 with `lane` `"approve"`
 
 ### Requirement: Who may report
 A report SHALL be accepted only from the run's `claimed_by` or, when set, its `reporter`, compared exactly, or, for `failed`, also from any actor of kind `owner` or `dispatcher` under the board's workflow. Any other report SHALL be refused with 403 and change nothing. With identity off this guards against mistakes; with identity on, the names are those the tokens prove.
@@ -231,12 +238,17 @@ A report SHALL be accepted only from the run's `claimed_by` or, when set, its `r
 - **THEN** the first response status is 200 and the second is 403, and `<c>`'s `r1` is still `claimed`
 
 ### Requirement: An ended run stays ended
-A report on a run that has ended SHALL be refused with 409 and a JSON body holding `error` and `reason` `run-ended`, and SHALL change nothing. A run SHALL never be reopened; a later attempt is a new run.
+A report on a run that has ended SHALL be refused with 409 and a JSON body holding `error` and `reason` `run-ended`, and SHALL change nothing. A run SHALL never be reopened. However it ended, a stuck run cleared by the owner included, a later attempt is a new run in a new visit to the lane.
 
 #### Scenario: Report after the end
 - **GIVEN** card `<id>` in `propose` has run `r1`, on which `failed` was reported
 - **WHEN** a client reports `done` on `r1`
 - **THEN** the response status is 409 with `reason` `"run-ended"`, and the run still has `state` `"failed"`
+
+#### Scenario: Clearing a stuck run does not free the visit
+- **GIVEN** card `<id>` in `propose` has run `r1`, on which `running` was reported by `dispatcher` and then `failed` by `owner`
+- **WHEN** a client claims `<id>` with its `lane_revision` 2
+- **THEN** the response status is 409 with `reason` `"run-exists"`, and the card's runs are still only `r1`
 
 ### Requirement: Note of a report
 A report MAY give `note`: a string of 1 to 4,000 code points, holding at least one character that is not whitespace, with the character rules of the card body. `note` SHALL be refused with 400 on a `running` report. `null` SHALL count as not given.
@@ -314,7 +326,7 @@ A report SHALL answer 404 when the board has no card with that id or the card ha
 `GET /api/v1/boards/<board>/cards/<id>/runs` SHALL answer 200 with `{"runs": [...]}`, every run of the card, newest first. `GET /api/v1/boards/<board>/cards/<id>/runs/<run>` SHALL answer 200 with that run. Either SHALL answer 404 for an unknown board, card or run, including a card on another board, and SHALL change nothing.
 
 #### Scenario: Newest first
-- **GIVEN** card `<id>` in `propose` has run `r1`, ended `failed`, and run `r2`, open
+- **GIVEN** card `<id>` in `propose` had run `r1`, ended `failed`, was then moved to `inbox` and back to `propose`, and has the open run `r2`
 - **WHEN** a client sends `GET /api/v1/boards/alpha/cards/<id>/runs`
 - **THEN** the response status is 200 and `runs` holds exactly two runs, `r2` first and then `r1`, each with the eighteen keys of a run
 
@@ -332,7 +344,7 @@ A report SHALL answer 404 when the board has no card with that id or the card ha
 `GET /api/v1/boards/<board>/open-runs` SHALL answer 200 with `{"runs": [...]}`, every open run of the board's cards, in ascending order of card number. An unknown board SHALL answer 404.
 
 #### Scenario: Only open runs, by card
-- **GIVEN** on `alpha`, the older card `<a>` in `propose` has the open run `r1`, the newer card `<c>` in `implement` has the open run `r2` after `r1` ended `failed`, and card `<e>` in `propose` has only a run ended `failed`
+- **GIVEN** on `alpha`, the older card `<a>` in `propose` has the open run `r1`, the newer card `<c>` in `implement` has the open run `r2` (its `r1` ended `failed` in an earlier visit to `implement`), and card `<e>` in `propose` has only a run ended `failed`
 - **WHEN** a client sends `GET /api/v1/boards/alpha/open-runs`
 - **THEN** the response status is 200 and `runs` holds exactly two runs: `<a>`'s `r1`, then `<c>`'s `r2`
 
@@ -340,18 +352,23 @@ A report SHALL answer 404 when the board has no card with that id or the card ha
 - **WHEN** a client sends `GET /api/v1/boards/nosuch/open-runs` and no board `nosuch` exists
 - **THEN** the response status is 404
 
-### Requirement: The card shows its open run
-Every card object the API returns SHALL hold `run`: `null` when the card has no open run, or else an object with exactly `id`, `state`, `runner`, `claimed` and `started`, equal to those of the open run.
+### Requirement: The card shows the run of its current visit
+Every card object the API returns SHALL hold `run`: `null` when the card has no run with its current `lane_revision`, or else that run, open or ended, as an object with exactly `id`, `state`, `runner`, `claimed_by`, `claimed`, `started` and `ended`, equal to the run's. An agent is working on the card exactly when `run.state` is `claimed` or `running`.
 
 #### Scenario: An agent is working on the card
-- **GIVEN** board `build` was created with the `factory` example, and card `<b>` on it is in `propose` with run `r1`, on which `running` was reported
+- **GIVEN** board `build` was created with the `factory` example, and card `<b>` on it is in `propose` with run `r1`, claimed by `dispatcher`, on which `running` was reported
 - **WHEN** a client sends `GET /api/v1/boards/build/cards`
-- **THEN** the entry for `<b>` has `run` with exactly the keys `id`, `state`, `runner`, `claimed` and `started`: `id` `"r1"`, `state` `"running"`, `runner` `"planner"`, and `claimed` and `started` equal to the run's
+- **THEN** the entry for `<b>` has `run` with exactly the keys `id`, `state`, `runner`, `claimed_by`, `claimed`, `started` and `ended`: `id` `"r1"`, `state` `"running"`, `runner` `"planner"`, `claimed_by` `"dispatcher"`, `claimed` and `started` equal to the run's, and `ended` `null`
 
-#### Scenario: No open run
+#### Scenario: An ended attempt stays on the card for its visit
 - **GIVEN** card `<id>` in `propose` has run `r1`, on which `failed` was reported
 - **WHEN** a client sends `GET /api/v1/boards/alpha/cards/<id>`
-- **THEN** `run` is `null`
+- **THEN** `run` has `id` `"r1"`, `state` `"failed"`, `started` `null`, and `ended` equal to the run's `ended`
+
+#### Scenario: Never tried in this visit
+- **GIVEN** card `<id>` in `propose` has run `r1`, ended `failed`, and was then moved to `inbox` and back to `propose`
+- **WHEN** a client sends `GET /api/v1/boards/alpha/cards?lane=propose`
+- **THEN** the entry for `<id>` has `run` `null`
 
 ### Requirement: A move out of the lane ends the open run
 A move that changes the lane of a card with an open run SHALL, in the same step, end that run with `state` `failed`, `end_reason` `card-moved`, `ended_by` the move's actor and `ended` the time of the move. A move to the card's current lane SHALL NOT change its runs.

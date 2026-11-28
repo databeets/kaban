@@ -36,7 +36,7 @@ In "Order of checks", an unknown run SHALL count as an unknown card (404, before
 - **THEN** the response status is 415 and the run is still `claimed`
 
 ### Requirement: Order of the claim's conflicts
-When a claim fails more than one of the conflicts of the `card-runs` spec, the server SHALL answer with the first in this order: `not-agent-lane`, `lane-revision`, `open-run`, `outcome-reported`, `blocked`, `runs-full`, `file-changed`.
+When a claim fails more than one of the conflicts of the `card-runs` spec, the server SHALL answer with the first in this order: `not-agent-lane`, `lane-revision`, `run-exists`, `blocked`, `runs-full`, `file-changed`.
 
 #### Scenario: Wrong lane revision while another holds the card
 - **GIVEN** card `<id>` on `alpha` is in `propose` at `lane_revision` 2 with the claimed run `r1`
@@ -46,7 +46,20 @@ When a claim fails more than one of the conflicts of the `card-runs` spec, the s
 #### Scenario: Held and blocked
 - **GIVEN** card `<a>` on `alpha` is in `archive`; card `<id>` was created on `alpha` with `"depends_on": ["<a>"]`, moved to `propose` and claimed, so it has the open run `r1`; and `<a>` was then moved to `inbox`
 - **WHEN** a client claims `<id>` again with its `lane_revision`
-- **THEN** the response status is 409 with `reason` `"open-run"`
+- **THEN** the response status is 409 with `reason` `"run-exists"`
+
+### Requirement: A stale lane revision in the order of checks
+In "Order of checks", a move's `lane_revision` that is not a positive JSON integer SHALL count as body validation (400), and a `lane_revision` that differs from the card's as a conflict (409), like a stale `revision`: after the workflow's rules and before a hand-edited file.
+
+#### Scenario: Workflow's rules before a stale lane revision
+- **GIVEN** board `docs` was created with the `document-review` example of the `board-workflows` spec and card `<id>` is in `drafted` at `lane_revision` 1
+- **WHEN** a client sends `POST /api/v1/boards/docs/cards/<id>/move` with `{"lane": "open-for-comment", "actor": "agent:writer", "lane_revision": 7}`
+- **THEN** the response status is 403
+
+#### Scenario: Stale lane revision before a hand-edited file
+- **GIVEN** the server is running, card `<id>` on `alpha` is in `propose` at `lane_revision` 2, and a person then changes the card file's title on disk
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/move` with `{"lane": "approve", "actor": "owner", "lane_revision": 1}`
+- **THEN** the response status is 409 with a JSON body holding `card`, and the card file still holds the person's change
 
 ### Requirement: Line breaks in a run's note
 As an exception to "Characters in text" and "Single-line strings", a report's `note` SHALL be judged as the card `body` is: it MAY contain U+0009, U+000A, U+000D, U+2028 and U+2029, and every other control character in it SHALL be refused with 400. Every other string of a claim or report SHALL be single-line.

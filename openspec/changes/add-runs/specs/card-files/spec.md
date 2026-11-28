@@ -19,8 +19,8 @@ A runs file SHALL be UTF-8 text holding one line per run, oldest first, and noth
 
 #### Scenario: File matches the runs
 - **GIVEN** card `<id>` on `alpha` is in `propose` with no runs
-- **WHEN** a client claims it, reports `failed` on `r1`, and claims it again, receiving the three responses
-- **THEN** `boards/alpha/cards/<id>.runs.jsonl` ends with a line feed and holds exactly two lines, the first parsing as JSON equal to the second response and the second equal to the third response
+- **WHEN** a client claims it, reports `failed` on `r1`, moves it to `inbox` and back to `propose`, and claims it again with its new `lane_revision` 4, receiving the responses
+- **THEN** `boards/alpha/cards/<id>.runs.jsonl` ends with a line feed and holds exactly two lines, the first parsing as JSON equal to the report's response and the second equal to the second claim's response
 - **AND** in each line the keys appear in the order `id`, `board`, `card`, `lane`, `lane_revision`, `state`, `skill`, `runner`, `claimed_by`, `reporter`, `claimed`, `started`, `ended`, `end_reason`, `ended_by`, `cost_usd`, `question`, `note`
 
 ### Requirement: One run per line
@@ -48,26 +48,26 @@ When the server answers a claim, a report or a move that ends a run with success
 On start, the server SHALL serve every card's runs from its runs file with the same values, open runs still open and the card's `run` the same, and SHALL give the card's next run the id one above the highest id in the file.
 
 #### Scenario: Restart with an open run
-- **GIVEN** card `<id>` on `alpha` is in `propose` with run `r1`, ended `failed`, and run `r2`, on which `running` was reported, and the server was then stopped
+- **GIVEN** card `<id>` on `alpha` in `propose` had run `r1`, ended `failed`, was moved to `inbox` and back to `propose`, and has run `r2`, on which `running` was reported, and the server was then stopped
 - **WHEN** the server is started again on the same data directory
 - **THEN** `GET /api/v1/boards/alpha/cards/<id>/runs` answers the same two runs as before, `GET /api/v1/boards/alpha/open-runs` lists `r2`, and the card's `run` has `id` `"r2"` and `state` `"running"`
-- **AND** after `failed` is reported on `r2`, the next claim gets the id `r3`
+- **AND** a claim of `<id>` now is refused with `reason` `"run-exists"`, and after `failed` is reported on `r2` and the card leaves `propose` and comes back, the next claim gets the id `r3`
 
 #### Scenario: A line written by hand is read at start
 - **GIVEN** card `<id>` on `alpha` is in `propose` at `lane_revision` 2 with no runs, the server is stopped, and a person writes its runs file holding one line, a valid run `r1` of that card with `state` `"failed"`, `lane` `"propose"` and `lane_revision` 2, and a line feed
 - **WHEN** the server is started again
-- **THEN** the card's runs are exactly that `r1`, and the runs file is byte-for-byte as the person left it
+- **THEN** the card's runs are exactly that `r1`, the card's `run` has `id` `"r1"` and `state` `"failed"`, and the runs file is byte-for-byte as the person left it
 
 ### Requirement: Valid runs file
-A runs file SHALL be valid when every line is a JSON object with exactly the run keys, each value follows the `card-runs` spec, `board` and `card` name the file's board and card, ids increase from line to line, at most one run is open and its `lane` and `lane_revision` equal the card's, the file has at most 200 lines, and it ends with a line feed. An empty file SHALL be valid.
+A runs file SHALL be valid when every line is a JSON object with exactly the run keys, each value follows the `card-runs` spec, `board` and `card` name the file's board and card, ids increase from line to line, no two runs have the same `lane_revision`, every open run's `lane` and `lane_revision` equal the card's, the file has at most 200 lines, and it ends with a line feed. An empty file SHALL be valid.
 
 #### Scenario: Empty runs file
 - **GIVEN** the server is stopped and a person creates an empty file `boards/alpha/cards/<id>.runs.jsonl` for an existing card `<id>` in `propose`
 - **WHEN** the server is started and a client claims `<id>`
 - **THEN** the server starts, and the claim answers 201 with `id` `"r1"`
 
-#### Scenario: Two open runs
-- **GIVEN** the server is stopped, and the runs file of card `<id>` on `alpha`, in `propose` at `lane_revision` 2, holds two lines `r1` and `r2`, both otherwise valid, each with `state` `"claimed"`, `lane` `"propose"` and `lane_revision` 2
+#### Scenario: Two runs for one visit
+- **GIVEN** the server is stopped, and the runs file of card `<id>` on `alpha`, in `propose` at `lane_revision` 2, holds two lines, `r1` with `state` `"failed"` and `r2` with `state` `"claimed"`, both otherwise valid, each with `lane` `"propose"` and `lane_revision` 2
 - **WHEN** the server is started on that data directory
 - **THEN** the process exits with a non-zero status without listening, and its standard error names that runs file
 
@@ -120,4 +120,4 @@ While the server runs, it SHALL answer a card's runs, its `run` and the board's 
 #### Scenario: Reads after a hand edit
 - **GIVEN** the server is running, card `<id>` on `alpha` is in `propose` with the claimed run `r1`, and a person then changes that line's `state` to `"done"` in its runs file
 - **WHEN** a client sends `GET /api/v1/boards/alpha/cards/<id>/runs/r1` and `GET /api/v1/boards/alpha/cards/<id>`
-- **THEN** the run has `state` `"claimed"` and the card's `run` has `id` `"r1"`
+- **THEN** the run has `state` `"claimed"` and the card's `run` has `id` `"r1"` and `state` `"claimed"`

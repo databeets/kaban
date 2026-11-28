@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` for why and what, and the nine delta specs for behaviour. This design is written against the code as it will stand once `add-board-workflows`, `add-actor-identity` and `add-card-comments` are built (proposal, "Order with the changes in flight"). What shapes the approach:
+See `proposal.md` for why and what, and the eleven delta specs for behaviour. The first amendment (proposal, items 39 to 48) is folded into the decisions below. This design is written against the code as it will stand once `add-board-workflows` (archived), `add-actor-identity` and `add-card-comments` are built (proposal, "Order with the changes in flight"). What shapes the approach:
 
 - **The server** (`server/src/kaban/`) has one writer:
   - `BoardService` checks, builds, saves and publishes under one `asyncio.Lock`, and every write path goes through it.
@@ -19,7 +19,8 @@ See `proposal.md` for why and what, and the nine delta specs for behaviour. This
 
 **Goals:**
 
-- Claims that can never both succeed for one card and lane visit, by construction, not by timing.
+- Claims that can never both succeed for one card and lane visit, by construction, not by timing: at most one run per visit, ever.
+- A dispatcher that can make every step conditional on the visit it acted on: the claim by `lane_revision`, the outcome move by `lane_revision`, and a lost claim answer recognised from the refusal.
 - A run record any program can read from the API, the stream or the file, in the same shape everywhere.
 - The card list says which cards have an agent working on them, at no extra cost per request.
 - A move that takes a card out of its lane leaves no run open, in the same step.
@@ -77,6 +78,8 @@ These become part of the contract and a rewrite must keep them:
 | `GET /api/v1/boards/{board}/cards/{id}/runs/{run}` | | 200, the run |
 | `POST /api/v1/boards/{board}/cards/{id}/runs/{run}/report` | `{"actor", "state", "note"?, "cost_usd"?, "question"?}` | 200, the run |
 | `GET /api/v1/boards/{board}/open-runs` | | 200, `{"runs": [...]}` by card number |
+| `GET /api/v1/whoami` | | 200, `{"identity", "actor"}` |
+| `POST /api/v1/boards/{board}/cards/{id}/move` | adds optional `"lane_revision"` | as before |
 
 Bodies are strict: unknown keys are 400, and `null` for an optional key means not given. With identity on, `actor` may be left out as for every write (`actor-identity`).
 
@@ -86,11 +89,14 @@ Bodies are strict: unknown keys are 400, and `null` for an optional key means no
 - 400: body, including `question` naming no question comment of the card, and `note`, `cost_usd` or `question` where the state does not take them.
 - 403: a claim by a non-dispatcher, or a report by an actor the run does not allow.
 - 409 with `reason`:
-  - claim: `not-agent-lane`, `lane-revision`, `open-run`, `outcome-reported`, `blocked`, `runs-full`, `file-changed`, in that order;
+  - claim: `not-agent-lane`, `lane-revision`, `run-exists`, `blocked`, `runs-full`, `file-changed`, in that order; `run-exists` also carries `run`, the card-object summary of the visit's run, so the body is `{"error", "reason", "run"}`;
   - report: `run-ended`, `file-changed`.
-- 409 without `reason`: a move refused because the card has an open run and its runs file was changed by hand.
+- 409 without `reason`: a move refused because the card has an open run and its runs file was changed by hand; and a move whose `lane_revision` is stale, with `{"error", "card"}` exactly as for a stale `revision`.
+- `whoami`, identity on: 401 (no valid token, the same body and header as a write's) or 503 (tokens file unusable).
 
-**Card object:** one more derived, read-only key, `run`: `null` or `{"id", "state", "runner", "claimed", "started"}`. It is never in a card file and never accepted in a request.
+**Card object:** one more derived, read-only key, `run`: `null` when the card has no run with its current `lane_revision`, else `{"id", "state", "runner", "claimed_by", "claimed", "started", "ended"}` of that run, open or ended. It is never in a card file and never accepted in a request. The same seven-key object is the `run` of a `run-exists` refusal.
+
+**Events are unchanged by the visit rules.** `card.moved` keeps its eleven keys; after a move its `revision` equals the card's new `lane_revision`, which is what a dispatcher passes to a claim and to its outcome move. `run.changed` keeps its nineteen keys.
 
 **Event `run.changed`:** nineteen keys:
 
@@ -121,6 +127,8 @@ A rewrite may change freely: error wording (`reason` values are exact), key orde
 - *Separate event kinds* (`run.claimed`, `run.started`, `run.ended`). Rejected: one kind with `state` filters just as well, and keeps one shape and one rule in every client.
 - *A board-wide run id* (`run-0042`) so commands take one argument. Rejected: it needs a second counter with its own "never reuse" rule across files, and a run is always read under its card anyway, like a comment.
 - *An optional `lane` in the claim body* for a second check. Rejected: `lane_revision` already names one visit to one lane.
+- *Allowing a new claim after `failed` in the same visit* (this change's first plan, with `open-run` and `outcome-reported`). Replaced by one run per visit (proposal, item 39): one rule instead of two, a refusal that always names the run, and the card's `run` that tells a sweep everything about the visit.
+- *An open-run-only `run` on the card.* Replaced by the visit's run (item 40), so "never tried", "working" and "ended how" are all visible from the card list.
 
 ### 2. States and who may change them
 
@@ -164,23 +172,24 @@ Under the writer lock, after the route's 404 and the request model's 400:
 3. Then the conflicts, each `RunConflict(reason)`, a `ConflictError`:
    1. the card's lane, looked up in the workflow, is not of kind `agent`;
    2. `lane_revision` is not the card's;
-   3. the card's `RunHistory` has an open run;
-   4. a run with this `lane_revision` ended `done` or `needs-input`;
-   5. a card in `depends_on` is in a lane whose kind is not `done`;
-   6. the history holds 200 runs;
-   7. the store's fingerprint check of the runs file fails (`RunsFileChanged`, mapped to `file-changed`).
+   3. the card's `RunHistory` has a run with the card's `lane_revision`, whatever its state (`run-exists`, carrying that run's summary);
+   4. a card in `depends_on` is in a lane whose kind is not `done`;
+   5. the history holds 200 runs;
+   6. the store's fingerprint check of the runs file fails (`RunsFileChanged`, mapped to `file-changed`).
 4. Build the run: the next id, `skill` and `runner` from the lane definition, `claimed` the current time.
 5. Write the file, update the history, publish `run.changed`.
 
-`api.py` maps `RunConflict` to 409 with `{"error", "reason"}`, and lists that body in the OpenAPI document for the four write paths that can raise it.
+`api.py` maps `RunConflict` to 409 with `{"error", "reason"}`, plus `run` when the conflict carries one, and lists that body in the OpenAPI document for the four write paths that can raise it.
 
-The order runs from what a dispatcher most likely got wrong (it acted on an old event) to what only a person can fix (a full card, a hand-edited file). `outcome-reported` (proposal, assumption 20) comes after `open-run`, because an open run is the common race, and before `blocked`, because a card that already has a reported outcome is waiting for its move, not for its dependencies.
+The order runs from what a dispatcher most likely got wrong (it acted on an old event) to what only a person can fix (a full card, a hand-edited file). `run-exists` comes before `blocked`, because a visit that already has a run is decided, whatever its dependencies do now.
+
+Since a move to another lane always ends an open run, an open run always belongs to the current visit, so "one run per visit" implies "at most one open run per card".
 
 ### 4. Why two claims can never both succeed
 
 Every claim runs steps 1 to 5 of decision 3 inside `async with self._lock`, as every write does, and the store's write is synchronous inside it. So two claims for the same card are serialised:
 
-- The second one finds the first's run in the in-memory history, which is updated before the lock is released, and stops at `open-run`.
+- The second one finds the first's run in the in-memory history, which is updated before the lock is released, and stops at `run-exists`.
 - If the first one's write failed, nothing was added to the history, and the second may succeed. That is still exactly one.
 
 This holds for any number of requests arriving at once; the "Ten claims at once" scenario checks it.
@@ -199,7 +208,7 @@ Rejected: a file lock or an exclusive create per claim (`O_EXCL` on a marker fil
   2. the card file;
   3. publish `run.changed`, then `card.moved`.
 
-Both fingerprints are checked before either file is written, so a refused move writes nothing. Writing the runs file first means a crash between the two writes leaves the run `failed` while the card is still in its lane. That is safe: the card shows no open run, a dispatcher may claim it again (a failed run does not block), nothing runs twice, and the next start loads both files without complaint.
+Both fingerprints are checked before either file is written, so a refused move writes nothing. Writing the runs file first means a crash between the two writes leaves the run `failed` while the card is still in its lane. That is safe: the card shows that visit's run as `failed`, nothing runs twice (a claim in the same visit is `run-exists`), the move can be repeated, and the next start loads both files without complaint.
 
 The other order would leave an open run for a card that has moved, which the start rule would then refuse, stopping the server until a person edits a file. The run is ended in memory only after both writes succeed. If the card write fails after the runs write, the in-memory run is set from what was written (failed) and the move answers 500 as today. The two files then agree with memory.
 
@@ -230,7 +239,7 @@ Rejected: appending with `O_APPEND`. A state change rewrites an existing line, s
 
 - **The file itself:** no card with that id in the same folder; not a regular file; unreadable; not UTF-8; not ending in `\n` (unless empty); or more than 200 lines.
 - **Each line:** not a JSON object with exactly the eighteen keys; a value that `parse_run` refuses (the same function the request path uses for values); `board` or `card` not the file's; ids not increasing; or the consistency table of decision 1 broken.
-- **The whole:** more than one open run, or an open run whose `lane` or `lane_revision` is not the card's.
+- **The whole:** two runs with the same `lane_revision`, or an open run whose `lane` or `lane_revision` is not the card's. (Two open runs are then impossible: both would need the card's `lane_revision`.)
 
 Any of these fails the start through the existing load-error path: one line on standard error naming the file and the line number, a non-zero exit, nothing listening, nothing written. The `question` of a loaded run is checked for its form only, not against the comments file. A person may have edited either file, and the start must not depend on reading them in a particular order.
 
@@ -243,11 +252,11 @@ The store keeps, per card, a `RunHistory`:
 - the list of runs in id order;
 - the next number;
 - the index of the open run, or none;
-- the set of `(lane_revision, state)` pairs of runs ended `done` or `needs-input`, for `outcome-reported`.
+- a map from `lane_revision` to the run of that visit, for `run-exists` and the card's `run`.
 
 It is built once at load and changed only under the writer lock, by the claim, the report and the move. Nothing about runs is recomputed per request, and no request reads a runs file.
 
-`card_json(card, thread, history)` adds `run` from the open run's index, so the card list costs one lookup per card. `open-runs` walks the board's cards in number order and takes each open run, at most one per card.
+`card_json(card, thread, history)` adds `run` from the map entry for the card's current `lane_revision`, so the card list costs one lookup per card. A move changes the card's `lane_revision`, so the entry is absent and `run` is `null` without any extra bookkeeping. `open-runs` walks the board's cards in number order and takes each open run, at most one per card.
 
 `Card` and the card file do not change. A claim or report never touches the card's fingerprint, revision or `updated`, so it never makes an edit stale.
 
@@ -280,14 +289,14 @@ A card is blocked when any id in its `depends_on` names a card whose lane, in th
 
 | Module | Change |
 | --- | --- |
-| `runs.py` (new) | The domain of runs, importing no web code: `Run` dataclass; `RUN_STATES`, `OPEN_STATES` and `OUTCOMES`; `MAX_RUNS = 200`, `MAX_NOTE = 4000`, `MAX_COST_USD = 100_000` and `MAX_REPORTER = 100`; `parse_run` and `run_json`; `check_note`, using the body rules plus not blank; `RunHistory`, with `next_id`, `open_run`, `outcome_reported(lane_revision)`, `claim`, `report` and `end_for_move`, which return new runs and never change the list in place. |
+| `runs.py` (new) | The domain of runs, importing no web code: `Run` dataclass; `RUN_STATES`, `OPEN_STATES` and `OUTCOMES`; `MAX_RUNS = 200`, `MAX_NOTE = 4000`, `MAX_COST_USD = 100_000` and `MAX_REPORTER = 100`; `parse_run` and `run_json`; `check_note`, using the body rules plus not blank; `RunHistory`, with `next_id`, `open_run`, `run_for(lane_revision)`, `claim`, `report` and `end_for_move`, which return new runs and never change the list in place. |
 | `workflow.py` | `outcomes` in `Workflow`, `parse_workflow`, `workflow_json` and `workflow_data` (decision 9); `Workflow.lane(slug)` returns the lane definition. |
 | `store.py` | The protocol gains `get_runs(board, card_id)`, `check_runs_file(board, card_id)` and `save_runs(board, card_id, history)`, documented to raise `RunsFileChanged`. |
 | `markdown_store.py` | Runs loading, fingerprint and write (decision 6). |
-| `requests.py` | Strict `RunClaimIn` and `RunReportIn`; `OutcomesIn` in the workflow models. |
-| `board_service.py` | `claim_run`, `report_run`, `list_runs`, `get_run` and `open_runs`; `move_card` gains decision 5's steps. |
+| `requests.py` | Strict `RunClaimIn` and `RunReportIn`; `OutcomesIn` in the workflow models; `CardMove` gains the optional positive `lane_revision`. |
+| `board_service.py` | `claim_run`, `report_run`, `list_runs`, `get_run` and `open_runs`; `move_card` gains the `lane_revision` check (decision 14) and decision 5's steps. |
 | `events.py` | `RunChanged` with `to_json` and `key`. |
-| `api.py` | Five routes; `RunConflict` to 409 with `reason`; `run` in `card_json`; OpenAPI descriptions of the run object, the two bodies, the list answers and the 409 body. |
+| `api.py` | Five run routes and `GET /api/v1/whoami` (decision 15); `RunConflict` to 409 with `reason` and, for `run-exists`, `run`; `run` in `card_json`; OpenAPI descriptions of the run object, the two bodies, the list answers and the 409 body. |
 | `text.py` | The body rule reused for `note`. The request-safety character checks that exempt `body` and a comment's `text` also exempt a report's `note`. |
 
 Dependency order is unchanged in shape: `runs.py` sits beside `models.py`, using `text.py` only. The import test that loads the domain and storage modules without Pydantic or FastAPI gains `runs.py`. **No new dependency:** JSON, hashing and atomic replace are in use already.
@@ -296,6 +305,7 @@ Dependency order is unchanged in shape: `runs.py` sits beside `models.py`, using
 
 - **`kaban_client/client.py`:** `claim_run(board, card, lane_revision, actor, reporter=None)`, `report_run(board, card, run, actor, state, note=None, cost_usd=None, question=None)`, `list_runs(board, card)`, `get_run(board, card, run)` and `open_runs(board)`. The token header on the two POSTs comes from the existing write path (`add-actor-identity`).
 - **`shapes.py`:** checks a run object only as far as text output uses it (`id`, `card`, `state` strings; the other printed keys strings, numbers or `null`), and the list answers. A malformed answer is exit 6, as for other answers.
+- **`whoami` and `card move --lane-revision`:** `client.whoami()` sends `GET /api/v1/whoami` through the write path's token handling (decision 15); `card move` takes `--lane-revision`, parsed like `--revision` and sent only when given.
 - **`kaban_cli/parser.py`:** a `run` command group with `claim`, `start`, `report`, `list`, `show` and `open`. Details:
   - `--lane-revision` is required and positive, read with the same integer parser as `--revision`.
   - `--reporter` is optional.
@@ -311,7 +321,7 @@ Dependency order is unchanged in shape: `runs.py` sits beside `models.py`, using
 
   Columns are separated by tabs, as `card list` does, and every value from the answer goes through the existing escaping.
 - **`kaban_client/stream.py` and `watch`:** `run.changed` is accepted. Its text line is `at  board  card  run  r2  done  propose  actor`. JSON lines are passed through. `wait.py` keeps matching `card.moved` only, and already drops other kinds before reading their data.
-- **Errors:** a 409's `reason` is not copied into the JSON error object (proposal, assumption 35). The server's `error` text, which names the rule, is printed as for every refusal.
+- **Errors:** a 409's `reason` is not copied into the JSON error object (proposal, assumption 35). The server's `error` text, which names the rule, is printed as for every refusal. For `run claim`, a 409 body holding a `run` object puts `run` into the JSON error object, and the text line ends with `(run r1 is failed, claimed by dispatcher)` (proposal, item 46). `ApiRefused` gains an optional `run`, set only for a 409 with a `run` object, as `card` was.
 - **Snapshot:** `cli/tests/openapi.snapshot.json` is refreshed from a server with this change (`uv run python scripts/snapshot_openapi.py`). The contract test covers the five paths, the run object's keys, both request bodies' properties, and the card's `run` key.
 
 No new dependency.
@@ -329,8 +339,8 @@ The web app's code does not change, so its gate is not part of this change. Its 
 
 The builder must not build these:
 
-- No timeouts, heartbeats or leases on a run. A stuck run is ended by a `failed` report from the owner or a dispatcher.
-- No retry counts, back-off or "next attempt" fields. A dispatcher decides whether to claim again after `failed`.
+- No timeouts, heartbeats or leases on a run. A stuck run is ended by a `failed` report from the owner or a dispatcher; the visit then keeps that failed run, and another attempt needs the card to leave the lane and come back.
+- No retry counts, back-off or "next attempt" fields. A dispatcher decides whether to send a failed card round again.
 - No running cost while `running`; cost comes once, with the outcome.
 - No change of `reporter` after the claim, no hand-over between dispatchers, and no deleting runs.
 - No paging or filters on run lists, beyond the board's open runs.
@@ -338,16 +348,31 @@ The builder must not build these:
 - No budget check against `ai_budget_usd`.
 - No `card show` lines for `run`, `comment_count` or `open_questions`: `--json` carries them, and `run open` and `run list` show runs. The 18 lines stay as `add-cli-card-show-and-edit` fixed them.
 
+### 14. A move conditional on the visit
+
+`move_card` takes `lane_revision: int | None`. It is checked right after `revision` (workflows design, decision 6, step 5), before the hand-edited card file and before the "same lane" no-op, with the same `StaleRevisionError(card)`, so the 409 body is `{"error", "card"}` and nothing differs for a client except the message. Edits raise `revision` but never `lane_revision` (cards spec, "Lane revision"), which is why the dispatcher's outcome move uses this and not `revision`.
+
+Rejected: a separate status or `reason` for a stale `lane_revision`. The stale-`revision` form is what clients already handle, and the card in it shows the new `lane_revision`.
+
+### 15. Who am I
+
+`GET /api/v1/whoami` is a route of the API space. With identity off it answers `{"identity": false, "actor": null}` and ignores `Authorization`, like every request. With identity on, it runs the same token check the request-safety layer runs for writes, in the same place (after Host; a GET has no Origin, content-type or size check), and so gives the same 401 or 503 byte for byte. On success it answers the token's actor. It reads the tokens file as every write does and writes nothing.
+
+This is the one GET that needs a token, an exception to "Reads stay open" stated as an ADDED requirement in `actor-identity`, so that change's texts stay as they are. In the client, `whoami` is the one read command that sends the token, through the write path's token handling, so the token's form check, the two-settings check and the plain-`http://` refusal hold for it too.
+
+Rejected: answering 200 with `"actor": null` for a bad token. A probe that answers differently from the next write would not tell a dispatcher whether its writes will pass.
+
 ## Risks / Trade-offs
 
 1. [Exact-key checks fail on the card's `run` and the workflow's `outcomes`] → listed in the proposal for the verifier. The web app, the macOS app and `watch` scripts ignore unknown keys and types.
-2. [`outcome-reported` goes beyond the orchestrator's list of claim refusals] → it is the brief's own rule ("a second claim for the same card and `lane_revision` is refused") applied where a run ended well, and it is flagged in the proposal (assumption 20). Without it, a dispatcher restarting between an agent's `done` and its own move would start the agent again. A `failed` run does not block, so a dispatcher can retry.
+2. [One run per visit means a failed attempt, or a stuck run the owner cleared, can only be retried by moving the card out of the lane and back] → decided by the orchestrator (proposal, item 39). The move is one request, it raises `lane_revision` so every claim and outcome move made for the old visit is refused, and the card's `run` turning `null` shows the new visit as untried. On a strict workflow there must be a way out of the agent lane and back. In the `factory` example it is the dispatcher's move to `needs-input` (for instance as the lane's `failed` outcome) and the owner's `"@previous"` back; the owner alone can only send the card to `archive` from `propose`, so a stuck run the owner clears there is retried after the dispatcher's move, or by adopting a workflow that lets the owner pull the card back.
 3. [A card's runs file changed by hand blocks moves of that card while it has an open run] → the same rule as every file the server writes: it never overwrites a hand edit. The error says so. Restarting reads the file, and the start refuses an open run that does not match the card, so the state is always visible. A card without an open run moves as before.
 4. [Two server processes on one data directory could both claim the same card] → not supported for any file today; stated in the README beside runs (decision 4).
 5. [A card that reaches 200 runs can never be claimed again] → 200 attempts in one card's life means something else is wrong. The refusal (`runs-full`) says so, and a person can trim the runs file while the server is stopped.
 6. [The note rules are an exception stated in an ADDED requirement, while "Characters in text" still says "only the card body and a comment's text"] → the exception names both requirements it overrides. At the archive of this change, the archived `request-safety` spec holds both texts, and a later clean-up change may fold the exception into "Characters in text".
 7. [`actor` is self-declared with identity off, so any client can claim as `dispatcher` or report as the reporter] → stated in the spec ("Who may report"). Identity on makes the names proven. The rules here still catch an agent that claims, or reports on another run, by mistake.
-8. [A crash between the runs file write and the card file write of a move] → leaves the run `failed` and the card in its lane, which is safe (decision 5). A dispatcher may then claim it again, which is the same as after any failed run.
+8. [A crash between the runs file write and the card file write of a move] → leaves the run `failed` and the card in its lane, which is safe (decision 5): the visit holds a failed run, so nothing runs again until the card moves, and the move can simply be repeated.
+11. [`whoami` with identity on is the one GET that needs a token] → stated as an exception in `actor-identity`, and the client sends the token only for writes and `whoami`. Reads that a page or the macOS app makes stay open.
 9. [Rolling back to a server without this change] → an older server ignores `*.runs.jsonl` (its loader reads `*.md` and `*.comments.jsonl` only), but refuses to start on a `workflow.yaml` holding `outcomes`. See the Migration Plan.
 10. [The client sends `--cost-usd` as typed, so `0.10` and `0.1` arrive as different JSON texts of the same number] → the server compares and stores numbers, not texts. The file and the answer hold the server's own rendering of the number.
 
@@ -359,7 +384,7 @@ The builder must not build these:
   - every existing `workflow.yaml` loads unchanged and returns `outcomes` `{}`.
 
   The owner's background service is redeployed after the merge as for any server change.
-- **The owner's board** keeps working unchanged. With the default workflow, `propose` and `implement` are `agent` lanes, so a dispatcher could claim cards there once one exists. Nothing claims on its own: Kaban stays passive.
+- **The owner's board** keeps working unchanged. With the default workflow, `propose` and `implement` are `agent` lanes, so a dispatcher could claim cards there once one exists. Cards already in those lanes have no run for their current visit (`run` `null`), so a dispatcher's first sweep sees them as never tried. Nothing claims on its own: Kaban stays passive.
 - **Adding outcomes** to a board is one `PUT` of its workflow with an `outcomes` block. The README shows the block for the `factory` example: `propose` to `approve` or `needs-input`, and `implement` to `verify` or `needs-input`.
 - **Rollback of the server across this change:**
   1. Remove `outcomes` from every `workflow.yaml`, with one `PUT` per board while the new server runs, or by hand while it is stopped.
