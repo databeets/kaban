@@ -11,7 +11,8 @@ Stack: Python managed with `uv` (for now).
 - The backend, and a web board in `web/` (the app is described under "Web app" below).
 - Cards stored as Markdown files with YAML frontmatter.
 - An HTTP API over those cards.
-- A stream of `card.moved` events (create and move), `card.updated` events (edits) and `workflow.replaced` events, available live and by polling.
+- A stream of `card.moved` events (create and move), `card.updated` events (edits), `card.commented` events (comments) and `workflow.replaced` events, available live and by polling.
+- Comments on each card, with questions and their answers, kept in a file beside the card's file.
 - Lanes come from each board's workflow. A board without one has the default: seven lanes (Inbox, Propose, Approve, Implement, Verify, Needs input, Archive) and every move allowed to everyone.
 
 ## Planned layout
@@ -62,7 +63,7 @@ Create the `factory` board:
 curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"factory","name":"Factory","actor":"owner"}'
 ```
 
-Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST, PATCH or PUT with an `Origin` header needs a loopback origin (403); with actor identity on, a POST, PATCH or PUT in the API space needs a valid access token (401, or 503 when the tokens file cannot be used); a POST, PATCH or PUT must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400). With identity on, an `actor` in the body that is not the token's actor is refused next (403). After that come the board workflow's rules (see "Board workflows": for a move, 409 when no transition allows it, then 403 for the wrong kind of actor; for a replacement, 403 for an actor who is not an owner, then 409 for lanes that hold cards), and last the other conflicts (409 for a stale `revision` or a file changed by hand).
+Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST, PATCH or PUT with an `Origin` header needs a loopback origin (403); with actor identity on, a POST, PATCH or PUT in the API space needs a valid access token (401, or 503 when the tokens file cannot be used); a POST, PATCH or PUT must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400; for a comment, that includes an answer naming no question of the card). With identity on, an `actor` in the body that is not the token's actor is refused next (403). After that come the board workflow's rules (see "Board workflows": for a move, 409 when no transition allows it, then 403 for the wrong kind of actor; for a replacement, 403 for an actor who is not an owner, then 409 for lanes that hold cards), and last the other conflicts (409 for a stale `revision`, a file changed by hand, or for a comment a question already answered or a card whose comments are full).
 
 The generated API description is at `http://127.0.0.1:4100/api/openapi.json` and a page to try it at `http://127.0.0.1:4100/api/docs`.
 
@@ -94,6 +95,41 @@ An edit that changes nothing answers 200 and writes nothing. An edit that change
 If someone edits a card's file by hand while the server runs (or deletes it, or it stops being a readable regular file), a move or edit of that card answers `409` with an error and leaves the file alone. The server does not pick the change up while it runs. A restart loads it, but only if the file is still a valid card file: if the edit made it invalid, for example by adding a frontmatter key the server does not know (such as `colour: red`), the server refuses to start and names the file. Fix or remove that file, then start again. Reading a tolerant file is a later change.
 
 A card file made by hand for the id the server would use next is never overwritten: a create skips every id whose file exists in any board's `cards` folder, leaves that file unchanged, and does not use the skipped id later.
+
+### Comments, questions and answers
+
+Every card has a thread of comments, kept apart from the card's own fields. A comment is only ever added: it is never edited or removed. A question is a comment of kind `question`; an answer is a comment of kind `answer` that names the one question it answers. Comments are allowed on a card in any lane and from any actor; nothing is checked against the board's workflow, and asking a question moves nothing.
+
+Ask a question on `task-0001`, answer it, and list the card's comments:
+
+```
+curl -X POST localhost:4100/api/v1/boards/factory/cards/task-0001/comments -H 'Content-Type: application/json' -d '{"actor":"agent:writer","kind":"question","text":"Which store should it use?"}'
+curl -X POST localhost:4100/api/v1/boards/factory/cards/task-0001/comments -H 'Content-Type: application/json' -d '{"actor":"owner","kind":"answer","answers":"c1","text":"Use files."}'
+curl localhost:4100/api/v1/boards/factory/cards/task-0001/comments
+```
+
+Each answer is `201` with the comment, and the list is `{"comments": [...]}`, oldest first:
+
+```
+{"id":"c1","kind":"question","answers":null,"author":"agent:writer","created":"2026-11-28T10:00:00Z","text":"Which store should it use?"}
+```
+
+A comment without `kind` is a plain `comment`. Ids are `c1`, `c2`, ... per card, in the order added. `author` is the request's `actor` (with identity on, the token's actor) and `text` is kept exactly, with the card body's rules: tabs and line breaks are allowed, other control characters are not, and it must hold something other than white space. A comment does not change the card: its fields, `revision`, `updated` and its file stay as they were, so a comment never makes someone's edit stale.
+
+Every card the API returns carries `comment_count` and `open_questions`, the ids of its questions that have no answer yet, in the order they were asked:
+
+```
+curl localhost:4100/api/v1/boards/factory/cards/task-0001
+{"id":"task-0001", ..., "comment_count":2,"open_questions":[],"body":"..."}
+```
+
+Each added comment emits one `card.commented` event naming the card, its lane, the new comment's id and kind (`comment_kind`), the question it `answers`, the card's new `comment_count` and `open_questions`, and the actor. It carries no text: read the comments for that.
+
+Refusals: `404` for an unknown board or card; `400` for an invalid body or an answer that names no question of the card; `409` for a question that already has an answer, a card whose comments are full (500 comments, or 10,485,760 bytes of text in all), or a comments file changed by hand. A refused comment writes nothing and emits nothing.
+
+A card's comments live in `boards/<board>/cards/<id>.comments.jsonl`, beside the card's file, created with its first comment. It holds one JSON object per line, each exactly the comment as the API returns it, with the keys in the order `id`, `kind`, `answers`, `author`, `created`, `text`, and a line feed after each line. The server writes the whole file anew in one step for each comment and never touches the card's file for one.
+
+The same rule as for card files protects a comments file edited by hand: while the server runs, a comment on a card whose comments file was changed, deleted, replaced, or created by hand is refused with `409` and the file is left alone, and reads answer the comments the server already holds. The change is read at the next start. An invalid comments file (a line that is not a valid comment, ids that do not increase, a second answer to a question, more than 500 lines, a last line without its line feed), or a comments file for a card id that has no card file in the same folder, stops the server from starting with a message naming the file and the line; fix or remove it, then start again. An empty comments file is valid and holds no comments.
 
 ### Board workflows
 

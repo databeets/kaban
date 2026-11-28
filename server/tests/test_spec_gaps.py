@@ -23,6 +23,8 @@ CARD_KEYS = {
     "id", "board", "title", "lane", "type", "goal", "impact", "urgency", "source",
     "repo", "change", "depends_on", "ai_budget_usd", "external_ref", "revision",
     "lane_revision", "previous_lane", "created", "updated",
+    # add-card-comments: the two comment keys on every card.
+    "comment_count", "open_questions",
 }  # fmt: skip
 EVERY_FIELD: dict[str, Any] = {
     "body": "text",

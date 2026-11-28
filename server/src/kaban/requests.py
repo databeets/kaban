@@ -1,6 +1,6 @@
 """Strict Pydantic models for request bodies. Strict mode refuses coercion."""
 
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self, cast
 
 from pydantic import (
     AfterValidator,
@@ -309,3 +309,62 @@ class CardEdit(CardEditWithToken):
 
     model_config = ConfigDict(title="CardEdit")
     actor: Actor
+
+
+# --- Comments ---------------------------------------------------------------
+
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("must not be blank")
+    return value
+
+
+# A comment's text: the card body's character rules, and not blank.
+CommentText = Annotated[Body, AfterValidator(_not_blank)]
+CommentKind = Literal["comment", "question", "answer"]
+
+
+class CommentAddWithToken(StrictModel):
+    """A comment, a question (`kind` `question`) or an answer (`kind` `answer`
+    with `answers`, the id of the question it answers). Null means not given."""
+
+    model_config = ConfigDict(title="CommentAdd")
+    actor: Actor | None = None
+    text: CommentText
+    kind: CommentKind | None = None
+    answers: Line | None = None
+
+    @model_validator(mode="after")
+    def _kind_and_answers_agree(self) -> Self:
+        if self.kind == "answer" and self.answers is None:
+            raise ValueError("answers is required when kind is answer")
+        if self.kind != "answer" and self.answers is not None:
+            raise ValueError("answers is allowed only when kind is answer")
+        return self
+
+    @property
+    def comment_kind(self) -> str:
+        return self.kind or "comment"
+
+
+class CommentAdd(CommentAddWithToken):
+    model_config = ConfigDict(title="CommentAdd")
+    actor: Actor
+
+
+class CommentOut(BaseModel):
+    """A comment as the API answers it, every key present."""
+
+    id: str
+    kind: CommentKind
+    answers: str | None
+    author: str
+    created: str
+    text: str
+
+
+class CommentsOut(BaseModel):
+    """A card's comments, oldest first."""
+
+    comments: list[CommentOut]
