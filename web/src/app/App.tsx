@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AccessTokenRefused, ApiResult } from "../api/client";
 import { forgetToken, getToken, saveToken } from "../api/token";
@@ -53,6 +53,18 @@ function Shell() {
   const [hasToken, setHasToken] = useState(() => getToken() !== null);
   const [askedForToken, setAskedForToken] = useState(false);
   const [tokenDialog, setTokenDialog] = useState(false);
+  // While the token dialog is open, everything behind it is inert: the board (through `.app`)
+  // and the card panel, which is drawn into its own root outside `.app`. A layout effect, so the
+  // panel is usable again before the dialog's own clean-up gives the focus back to it.
+  useLayoutEffect(() => {
+    const panelRoot = document.getElementById("panel-root");
+    if (panelRoot === null) return;
+    if (!tokenDialog) return;
+    panelRoot.setAttribute("inert", "");
+    return () => {
+      panelRoot.removeAttribute("inert");
+    };
+  }, [tokenDialog]);
   const onTokenRefused = useCallback(
     (refusal: AccessTokenRefused) => {
       notify(refusal.hadToken ? TOKEN_REFUSED : TOKEN_NEEDED);
@@ -438,7 +450,10 @@ function Shell() {
   const showingBoard = load === "ready" && currentBoard !== undefined;
   return (
     <DepsContext.Provider value={watchedDeps}>
-      <div className="app" inert={openCardId !== null && currentBoard !== undefined}>
+      <div
+        className="app"
+        inert={(openCardId !== null && currentBoard !== undefined) || tokenDialog}
+      >
         <TopBar
           boards={load === "ready" ? boards : []}
           recent={recent}

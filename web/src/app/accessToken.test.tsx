@@ -591,3 +591,63 @@ describe("the card panel with identity", () => {
     expect(panelField("Goal").value).toBe("Draft");
   });
 });
+
+describe("the token dialog over the card panel", () => {
+  async function refusedPanelSave() {
+    const opened = await openBoard([O], `/boards/alpha/cards/${A}`);
+    await opened.user.type(panelField("Goal"), "Draft");
+    await opened.user.click(panelSave());
+    await afterAnswer();
+    expect(tokenDialog()).toBeTruthy();
+    return opened;
+  }
+
+  const panelControls = () =>
+    Array.from(panel().querySelectorAll<HTMLElement>("button, input, textarea, select, a[href]"));
+
+  test("everything behind the dialog is inert, the panel's root included", async () => {
+    await refusedPanelSave();
+    expect(panelControls().length).toBeGreaterThan(0);
+    for (const control of panelControls()) expect(control.closest("[inert]")).not.toBeNull();
+    expect(document.getElementById("panel-root")?.hasAttribute("inert")).toBe(true);
+    expect(document.querySelector(".app")?.hasAttribute("inert")).toBe(true);
+    expect((tokenDialog() as HTMLElement).closest("[inert]")).toBeNull();
+    expect(screen.getByRole("region", { name: "Notices" }).closest("[inert]")).toBeNull();
+  });
+
+  test("Escape in the dialog closes the dialog only", async () => {
+    const { user } = await refusedPanelSave();
+    await user.keyboard("{Escape}");
+    expect(tokenDialog()).toBeNull();
+    expect(panel()).toBeTruthy();
+    expect(window.location.pathname).toBe(`/boards/alpha/cards/${A}`);
+    expect(panelField("Goal").value).toBe("Draft");
+    expect(document.getElementById("panel-root")?.hasAttribute("inert")).toBe(false);
+    expect(panel().contains(document.activeElement)).toBe(true);
+  });
+
+  test("Escape on a notice's control closes the dialog only, not the panel", async () => {
+    const { user } = await refusedPanelSave();
+    const close = within(screen.getByRole("region", { name: "Notices" })).getAllByRole("button", {
+      name: "Close notice",
+    })[0];
+    close?.focus();
+    expect(document.activeElement).toBe(close);
+    await user.keyboard("{Escape}");
+    expect(tokenDialog()).toBeNull();
+    expect(panel()).toBeTruthy();
+    expect(window.location.pathname).toBe(`/boards/alpha/cards/${A}`);
+    expect(panelField("Goal").value).toBe("Draft");
+    // The panel did not take the Escape: it did not ask about closing with unsaved changes.
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("Tab stays inside the dialog while the panel is behind it", async () => {
+    const { user } = await refusedPanelSave();
+    const dialog = tokenDialog() as HTMLElement;
+    for (let step = 0; step < 6; step += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+  });
+});

@@ -42,6 +42,11 @@ const TABBABLE =
 /** A message that is news to the person, said at once, or a status that waits to be read. */
 const URGENT: ReadonlySet<Notice["kind"]> = new Set(["unreachable", "gone", "refused", "hand"]);
 
+/** True while the access token dialog is open; it then holds the keyboard, Escape included. */
+function tokenDialogOpen(): boolean {
+  return document.querySelector("dialog.token-dialog") !== null;
+}
+
 /**
  * The card panel: a modal dialog over the board that shows one card, edits it and saves. It is
  * drawn into `root`, outside the part of the page made inert while it is open.
@@ -145,6 +150,8 @@ export function CardPanel({
   useEffect(() => {
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // The access token dialog lies above the panel: Escape is that dialog's while it is open.
+      if (tokenDialogOpen()) return;
       if (!(event.target instanceof Element) || event.target.closest(".notices") === null) return;
       event.preventDefault();
       escapeRef.current();
@@ -195,7 +202,7 @@ export function CardPanel({
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.key !== "Escape" || event.defaultPrevented || tokenDialogOpen()) return;
     event.preventDefault();
     event.stopPropagation();
     if (asking) keepEditing();

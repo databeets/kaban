@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import stat
+import time
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -34,6 +35,8 @@ MAX_FILE_BYTES = 1_048_576
 TEMP_PREFIX = ".tokens-"
 TEMP_SUFFIX = ".tmp"
 LOCK_SUFFIX = ".lock"
+LOCK_WAIT_SECONDS = 10.0
+LOCK_RETRY_SECONDS = 0.02
 # As for the actor names of a workflow's `actors` lists.
 MAX_ACTOR_LENGTH = 100
 
@@ -268,28 +271,59 @@ def lies_inside(path: TokensPath, folder: str | os.PathLike[str]) -> bool:
 
 
 @contextmanager
-def tokens_file_lock(path: TokensPath) -> Iterator[None]:
+def tokens_file_lock(
+    path: TokensPath, wait_seconds: float = LOCK_WAIT_SECONDS
+) -> Iterator[None]:
     """Hold the lock that serialises changes to the tokens file.
 
-    It is `<file>.lock` beside the file (mode 600), held with `flock`, so two
-    token commands run at the same moment change the file one after the other.
-    The server never takes it: it only reads, and the file is replaced whole.
+    It is `<file>.lock` beside the file (mode 600, holding no data), held with
+    `flock`, so two token commands run at the same moment change the file one
+    after the other. The lock is tried without blocking, again and again, for at
+    most `wait_seconds`; a holder that never lets go makes this give up rather
+    than wait for ever. Any failure, also a lock file that cannot be locked at
+    all (a named pipe, a file system without `flock`), is a `TokensFileError`
+    naming the lock file by the path the setting gave. The server never takes
+    the lock: it only reads, and the file is replaced whole.
     """
-    given = Path(path)
-    lock = given.parent / f"{given.name}{LOCK_SUFFIX}"
+    lock = f"{os.fspath(path)}{LOCK_SUFFIX}"
     try:
         descriptor = os.open(
-            lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600
+            lock,
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+            0o600,
         )
     except OSError as error:
-        raise _fault(
-            path, f"its lock file cannot be opened ({error.strerror})"
+        raise TokensFileError(
+            f"lock file {lock}: cannot be opened ({error.strerror})"
         ) from None
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        _acquire(descriptor, lock, wait_seconds)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    try:
         yield
     finally:
         os.close(descriptor)  # closing releases the lock
+
+
+def _acquire(descriptor: int, lock: str, wait_seconds: float) -> None:
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise TokensFileError(
+                    f"lock file {lock}: another token command has held it for "
+                    f"{wait_seconds:g} seconds; nothing was changed"
+                ) from None
+            time.sleep(LOCK_RETRY_SECONDS)
+        except OSError as error:
+            raise TokensFileError(
+                f"lock file {lock}: cannot be locked ({error.strerror})"
+            ) from None
 
 
 def write_tokens_file(path: TokensPath, entries: Sequence[Entry]) -> None:

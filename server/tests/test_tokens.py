@@ -356,3 +356,36 @@ def test_an_actor_name_of_more_than_100_code_points_is_refused(tmp_path: Path) -
     assert long_name not in refusal(path)
     write_json(tmp_path / "ok.json", valid_document(entry(actor="a" * 100)))
     assert read_tokens_file(tmp_path / "ok.json")[0].actor == "a" * 100
+
+
+def test_the_lock_gives_up_after_the_stated_time(tmp_path: Path) -> None:
+    import fcntl
+    import time
+
+    path = tmp_path / "t.json"
+    with tokens.tokens_file_lock(path):
+        started = time.monotonic()
+        with (
+            pytest.raises(TokensFileError) as caught,
+            tokens.tokens_file_lock(path, wait_seconds=0.3),
+        ):
+            pass
+        assert 0.3 <= time.monotonic() - started < 3
+    assert f"{path}.lock" in str(caught.value)
+    holder = os.open(f"{path}.lock", os.O_RDWR)
+    try:
+        fcntl.flock(
+            holder, fcntl.LOCK_EX | fcntl.LOCK_NB
+        )  # released by the block above
+    finally:
+        os.close(holder)
+
+
+def test_a_lock_on_a_named_pipe_is_a_tokens_file_error(tmp_path: Path) -> None:
+    path = tmp_path / "t.json"
+    os.mkfifo(f"{path}.lock", 0o600)
+    with (
+        pytest.raises(TokensFileError, match="cannot be locked"),
+        tokens.tokens_file_lock(path),
+    ):
+        pass

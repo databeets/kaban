@@ -167,12 +167,14 @@ uv run --project server kaban-server token list
 uv run --project server kaban-server token remove 0a1b2c3d
 ```
 
-- `token add <actor>` creates the tokens file if needed (mode 600), prints the new token alone on standard output, and its `id` on standard error. The token is shown only then, so save it at once: `>` writes exactly the token and a line break to a file, and `umask 077` in the same subshell makes that file private from the moment it exists. Concurrent `token add` and `token remove` commands take turns, through a lock file beside the tokens file (`tokens.json.lock`). An actor name is at most 100 characters. An actor may have several tokens, each with its own `id`.
+- `token add <actor>` creates the tokens file if needed (mode 600), prints the new token alone on standard output, and its `id` on standard error. The token is shown only then, so save it at once: `>` writes exactly the token and a line break to a file, and `umask 077` in the same subshell makes that file private from the moment it exists. Concurrent `token add` and `token remove` commands take turns, through a lock file beside the tokens file (`tokens.json.lock`); it holds no data, and a command that cannot get it within 10 seconds changes nothing and exits 2. An actor name is at most 100 characters. An actor may have several tokens, each with its own `id`.
 - `token list` prints one line per token: `id`, `actor` and `created`, separated by tabs. It never prints a token or a hash.
 - `token remove <id>` removes one token; exit code 1 when no token has that `id`.
 - Exit code 2 for a usage error, an unset `KABAN_TOKENS_FILE`, a folder that does not exist, or a tokens file that cannot be used. `kaban-server` with any argument other than `token ...` is a usage error and starts nothing.
 
 A token added or removed takes effect at the next write, without a restart: the server reads the tokens file again for every write. Prefer the commands to editing the file by hand.
+
+Over plain HTTP a token goes only to `127.0.0.1`: the client connects there for `localhost`, and the web board takes a token only at `127.0.0.1`. HTTPS to `localhost` is not pinned to `127.0.0.1`; there the certificate check is what protects the token.
 
 With identity on:
 

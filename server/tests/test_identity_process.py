@@ -796,3 +796,48 @@ def test_a_tokens_path_that_is_no_regular_file(tmp_path: Path, kind: str) -> Non
         base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=path)
     )
     assert result.status != 0 and time.monotonic() - started < 5
+
+
+# Review round 2: the lock file
+
+
+def test_a_lock_file_that_cannot_be_locked_is_one_line_and_exit_2(
+    tmp_path: Path,
+) -> None:
+    path = keys_folder(tmp_path) / "tokens.json"
+    lock = f"{path}.lock"
+    os.mkfifo(lock, 0o600)
+    for arguments in (["add", "owner"], ["remove", "0a1b2c3d"]):
+        result = token_command(path, *arguments)
+        assert result.status == 2 and result.stdout == ""
+        assert len(result.stderr.splitlines()) == 1 and lock in result.stderr
+        assert "Traceback" not in result.stderr
+    assert not path.exists()
+
+
+def test_a_held_lock_is_given_up_after_10_seconds(tmp_path: Path) -> None:
+    import fcntl
+
+    path = keys_folder(tmp_path) / "tokens.json"
+    add_token(path, "owner")
+    before = path.read_bytes()
+    lock = f"{path}.lock"
+    holder = os.open(lock, os.O_RDWR)
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        started = time.monotonic()
+        done = subprocess.run(
+            [*SERVER_COMMAND, "token", "add", "dispatcher"],
+            env=base_env(KABAN_TOKENS_FILE=path),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        waited = time.monotonic() - started
+    finally:
+        os.close(holder)
+    assert done.returncode == 2 and done.stdout == ""
+    assert len(done.stderr.splitlines()) == 1 and lock in done.stderr
+    assert 9 <= waited < 20
+    assert path.read_bytes() == before
