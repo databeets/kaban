@@ -34,6 +34,8 @@ REQUEST_TIMEOUT = 10.0
 # Three keep-alive periods of today's server (15 s). The period is not part of
 # the API spec, so this is the client's own choice.
 STREAM_TIMEOUT = 45.0
+# The methods that change something; only they carry the access token.
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
 
 
 def _user_agent() -> str:
@@ -49,23 +51,32 @@ def _segment(value: str) -> str:
 
 
 class Client:
+    """The API's calls. With `token`, every POST, PATCH and PUT carries
+    `Authorization: Bearer <token>`; reads and the event stream never do."""
+
     def __init__(
         self,
         base_url: str,
         timeout: float = REQUEST_TIMEOUT,
         stream_timeout: float = STREAM_TIMEOUT,
+        token: str | None = None,
     ) -> None:
         self.address = base_url.rstrip("/")
         self._timeout = timeout
         self._stream_timeout = stream_timeout
+        self._token = token
+
+    def __repr__(self) -> str:
+        return f"Client({self.address!r})"  # never the token
 
     # Boards and cards
 
     def list_boards(self) -> JsonObject:
         return self._call("GET", "/boards", None, check_boards)
 
-    def create_board(self, key: str, name: str, actor: str) -> JsonObject:
-        body = {"key": key, "name": name, "actor": actor}
+    def create_board(self, key: str, name: str, actor: str | None) -> JsonObject:
+        """`actor` None leaves it out, for a server that takes the token's."""
+        body: JsonObject = {"key": key, "name": name, **_actor(actor)}
         return self._call("POST", "/boards", body, check_board)
 
     def list_cards(self, board: str, lane: str | None = None) -> JsonObject:
@@ -87,7 +98,7 @@ class Client:
         card_id: str,
         revision: int,
         changes: JsonObject,
-        actor: str,
+        actor: str | None,
     ) -> JsonObject:
         """Change some fields of a card that is still at `revision`.
 
@@ -95,7 +106,7 @@ class Client:
         field (sent as JSON `null`). The server refuses the edit with a 409 if
         the card has moved on from `revision`.
         """
-        body: JsonObject = {"revision": revision, "actor": actor, **changes}
+        body: JsonObject = {"revision": revision, **_actor(actor), **changes}
         return self._call("PATCH", self._card_path(board, card_id), body, check_card)
 
     def move_card(
@@ -103,13 +114,13 @@ class Client:
         board: str,
         card_id: str,
         lane: str,
-        actor: str,
+        actor: str | None,
         revision: int | None = None,
     ) -> JsonObject:
         """Move a card. `revision` is sent only when given, so a move without
         it is exactly the move of before."""
         path = f"{self._card_path(board, card_id)}/move"
-        body: JsonObject = {"lane": lane, "actor": actor}
+        body: JsonObject = {"lane": lane, **_actor(actor)}
         if revision is not None:
             body["revision"] = revision
         return self._call("POST", path, body, check_card)
@@ -214,6 +225,8 @@ class Client:
                 "User-Agent": _user_agent(),
                 "Connection": "close",
             }
+            if self._token is not None and method in WRITE_METHODS:
+                headers["Authorization"] = f"Bearer {self._token}"
             payload = None
             if body is not None:
                 payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -261,6 +274,11 @@ class Client:
         except UnexpectedAnswer as error:
             error.status = status  # there was an HTTP answer, of the wrong shape
             raise
+
+
+def _actor(actor: str | None) -> JsonObject:
+    """The `actor` key of a write body, or nothing when no actor is given."""
+    return {} if actor is None else {"actor": actor}
 
 
 @dataclass

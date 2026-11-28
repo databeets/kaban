@@ -44,6 +44,17 @@ exit codes: 0 success, 1 refused, 2 usage, 3 server unreachable,
 Start a server with kaban-server; this command is only its client.
 """
 
+SETTINGS = """\
+settings (each also an environment variable; a flag wins):
+  KABAN_URL         server address, http://host[:port] (or --url)
+  KABAN_PORT        port of a server on this machine, if KABAN_URL is unset
+  KABAN_BOARD       board key (or --board)
+  KABAN_ACTOR       who is acting (or --actor); not needed with a token
+  KABAN_TOKEN       access token for a server with identity on, sent on writes
+  KABAN_TOKEN_FILE  file holding the access token instead (keep it private)
+There is no option for the token, so it never shows in the process list.
+"""
+
 # Hand-wrapped, because the help of `card edit` has to keep one phrase on one line.
 EDIT_DESCRIPTION = """\
 Change the fields named on the command line and leave the others alone.
@@ -279,7 +290,7 @@ def build_parser() -> Parser:
     root = Parser(
         prog="kaban",
         description="Work a Kaban board through its HTTP API.",
-        epilog=COMMAND_LIST,
+        epilog=COMMAND_LIST + "\n" + SETTINGS,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_settings(root, before_command=True)

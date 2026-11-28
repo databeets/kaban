@@ -9,6 +9,7 @@ from kaban.store import BACKENDS
 DEFAULT_DATA_DIR = "./data"
 DEFAULT_STORAGE = "markdown"
 DEFAULT_PORT = 4100
+TOKENS_FILE_SETTING = "KABAN_TOKENS_FILE"
 
 
 class ConfigError(Exception):
@@ -21,10 +22,13 @@ class Settings:
     storage: str
     port: int
     web_dir: Path | None = None
+    # Set: identity is on, with this tokens file (absolute). Unset: identity is off.
+    tokens_file: Path | None = None
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
-    """Read `KABAN_DATA_DIR`, `KABAN_STORAGE`, `KABAN_PORT` and `KABAN_WEB_DIR`."""
+    """Read `KABAN_DATA_DIR`, `KABAN_STORAGE`, `KABAN_PORT`, `KABAN_WEB_DIR` and
+    `KABAN_TOKENS_FILE`."""
     data_dir = env.get("KABAN_DATA_DIR", DEFAULT_DATA_DIR)
     if not data_dir:
         raise ConfigError("KABAN_DATA_DIR is set but empty")
@@ -42,8 +46,25 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     web_dir = None if web_dir_text is None else Path(web_dir_text)
 
     return Settings(
-        data_dir=Path(data_dir), storage=storage, port=port, web_dir=web_dir
+        data_dir=Path(data_dir),
+        storage=storage,
+        port=port,
+        web_dir=web_dir,
+        tokens_file=tokens_file_setting(env),
     )
+
+
+def tokens_file_setting(env: Mapping[str, str]) -> Path | None:
+    """`KABAN_TOKENS_FILE`, made absolute against the working directory.
+
+    None when it is not set. Set but empty is a configuration error.
+    """
+    text = env.get(TOKENS_FILE_SETTING)
+    if text is None:
+        return None
+    if not text:
+        raise ConfigError(f"{TOKENS_FILE_SETTING} is set but empty")
+    return Path(text).absolute()
 
 
 def _parse_port(text: str) -> int:

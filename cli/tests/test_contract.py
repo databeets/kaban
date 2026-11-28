@@ -30,6 +30,15 @@ CALLS = [
 CREATE_CARD = ("post", "/api/v1/boards/{board}/cards")
 EDIT_CARD = ("patch", "/api/v1/boards/{board}/cards/{card_id}")
 MOVE_CARD = ("post", "/api/v1/boards/{board}/cards/{card_id}/move")
+CREATE_BOARD = ("post", "/api/v1/boards")
+# What each write always sends. `actor` is left out with an access token, so a
+# document may require it (a server with identity off) or not (identity on).
+ALWAYS_SENT = {
+    CREATE_BOARD: {"key", "name"},
+    CREATE_CARD: {"title"},
+    EDIT_CARD: {"revision"},
+    MOVE_CARD: {"lane"},
+}
 
 
 def request_properties(
@@ -39,6 +48,24 @@ def request_properties(
     content = document["paths"][path][method]["requestBody"]["content"]
     properties: dict[str, Any] = content["application/json"]["schema"]["properties"]
     return properties
+
+
+def request_required(document: dict[str, Any], call: tuple[str, str]) -> set[str]:
+    method, path = call
+    content = document["paths"][path][method]["requestBody"]["content"]
+    return set(content["application/json"]["schema"].get("required", []))
+
+
+def required_problems(document: dict[str, Any]) -> list[str]:
+    """A write that needs a key the client does not always send, `actor` apart."""
+    found: list[str] = []
+    for call, sent in ALWAYS_SENT.items():
+        extra = request_required(document, call) - sent - {"actor"}
+        if extra:
+            found.append(f"{call[1]} requires {sorted(extra)}")
+        if "actor" not in request_properties(document, call):
+            found.append(f"{call[1]} does not accept actor")
+    return found
 
 
 def problems(document: dict[str, Any]) -> list[str]:
@@ -62,7 +89,7 @@ def problems(document: dict[str, Any]) -> list[str]:
     for lane in move.get("lane", {}).get("enum", []):
         if normalise_lane(lane) != lane:
             found.append(f"normalising the lane {lane!r} changes it")
-    return found
+    return found + required_problems(document)
 
 
 def snapshot() -> dict[str, Any]:
@@ -74,9 +101,11 @@ def test_the_client_matches_the_saved_document() -> None:
     assert problems(snapshot()) == []
 
 
-def test_the_lane_enum_is_there_to_be_checked() -> None:
-    lanes = request_properties(snapshot(), MOVE_CARD)["lane"]["enum"]
-    assert "needs-input" in lanes and len(lanes) >= 7
+def test_the_lane_is_any_string_since_lanes_are_per_board() -> None:
+    # Since board workflows, each board names its own lanes, so the document
+    # has no lane enum; the server judges the lane (400 for one it lacks).
+    lane = request_properties(snapshot(), MOVE_CARD)["lane"]
+    assert lane == {"title": "Lane", "type": "string"}
 
 
 def test_the_list_and_stream_parameters_are_the_ones_the_client_sends() -> None:
@@ -131,5 +160,31 @@ def test_an_extra_move_property_is_caught() -> None:
 
 def test_a_lane_that_normalising_would_change_is_caught() -> None:
     document = copy.deepcopy(snapshot())
-    request_properties(document, MOVE_CARD)["lane"]["enum"].append("Needs_Input")
+    lane = request_properties(document, MOVE_CARD)["lane"]
+    lane.setdefault("enum", ["needs-input"]).append("Needs_Input")
     assert any("normalising" in problem for problem in problems(document))
+
+
+def without_required_actor(document: dict[str, Any]) -> dict[str, Any]:
+    """The document as a server with identity on describes the write bodies."""
+    copied = copy.deepcopy(document)
+    for method, path in ALWAYS_SENT:
+        schema = copied["paths"][path][method]["requestBody"]["content"][
+            "application/json"
+        ]["schema"]
+        schema["required"] = [k for k in schema.get("required", []) if k != "actor"]
+    return copied
+
+
+def test_the_optional_actor_of_identity_on_is_accepted() -> None:
+    assert problems(without_required_actor(snapshot())) == []
+
+
+def test_a_write_that_needs_more_than_the_client_sends_is_caught() -> None:
+    document = without_required_actor(snapshot())
+    method, path = CREATE_CARD
+    schema = document["paths"][path][method]["requestBody"]["content"][
+        "application/json"
+    ]["schema"]
+    schema["required"].append("goal")
+    assert problems(document) == [f"{path} requires ['goal']"]

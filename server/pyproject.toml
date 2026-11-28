@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.scripts]
-kaban-server = "kaban.__main__:main"
+kaban-server = "kaban.__main__:command"
 
 [dependency-groups]
 dev = [

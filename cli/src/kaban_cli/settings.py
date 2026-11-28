@@ -1,16 +1,27 @@
-"""Where the server is, which board to work on and who is acting.
+"""Where the server is, which board to work on, who is acting, and the token.
 
 Each answer comes from a flag, else from the environment, else (for the
 address only) from a default. There is no config file: environment variables
-are what every agent harness can set.
+are what every agent harness can set. The access token comes from the
+environment only, never from an option, so it never shows in the process list.
 """
 
+import re
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from kaban_cli.errors import UsageError
 
 DEFAULT_ADDRESS = "http://127.0.0.1:4100"
+TOKEN_SETTING = "KABAN_TOKEN"
+TOKEN_FILE_SETTING = "KABAN_TOKEN_FILE"
+TOKEN_PATTERN = re.compile(r"kaban_[0-9a-f]{64}")
+TOKEN_FORM = "kaban_ and 64 lowercase hexadecimal characters"
+# A token file holds 70 characters and a line break; anything much longer is not
+# one, and is not read whole.
+MAX_TOKEN_FILE_BYTES = 4096
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def _setting(env: Mapping[str, str], name: str) -> str | None:
@@ -79,3 +90,84 @@ def actor_name(flag: str | None, env: Mapping[str, str]) -> str:
     if not actor:
         raise UsageError("no actor: give --actor or set KABAN_ACTOR")
     return actor
+
+
+def optional_actor(flag: str | None, env: Mapping[str, str]) -> str | None:
+    """`--actor`, else `KABAN_ACTOR`, else none: with a token, the server takes
+    the token's actor when none is sent."""
+    actor = flag if flag is not None else env.get("KABAN_ACTOR")
+    return actor or None
+
+
+@dataclass(frozen=True)
+class Token:
+    """An access token and the name of the setting it came from.
+
+    The value is left out of `repr`, so it cannot leak into a traceback.
+    """
+
+    value: str = field(repr=False)
+    source: str
+
+
+def token_from(env: Mapping[str, str]) -> Token | None:
+    """`KABAN_TOKEN`, else the file named by `KABAN_TOKEN_FILE`, else none.
+
+    Only write commands call this. An empty setting counts as unset. Both set,
+    an unreadable file and a value without the token form are usage errors,
+    whose messages name the setting or the file but never hold the value.
+    """
+    direct = _setting(env, TOKEN_SETTING)
+    path = _setting(env, TOKEN_FILE_SETTING)
+    if direct is not None and path is not None:
+        raise UsageError(
+            f"set only one of {TOKEN_SETTING} and {TOKEN_FILE_SETTING}, not both"
+        )
+    if direct is not None:
+        return _checked_token(direct, TOKEN_SETTING)
+    if path is not None:
+        return _checked_token(_read_token_file(path), TOKEN_FILE_SETTING)
+    return None
+
+
+def _checked_token(value: str, source: str) -> Token:
+    if TOKEN_PATTERN.fullmatch(value) is None:
+        raise UsageError(f"{source} does not hold an access token ({TOKEN_FORM})")
+    return Token(value=value, source=source)
+
+
+def _read_token_file(path: str) -> str:
+    """The file's text, without one line break at its end."""
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        raise UsageError(f"{TOKEN_FILE_SETTING} is not valid UTF-8 text") from None
+    try:
+        with open(path, "rb") as file:
+            raw = file.read(MAX_TOKEN_FILE_BYTES + 1)
+    except OSError as error:
+        raise UsageError(
+            f"{TOKEN_FILE_SETTING}: cannot read {path}: {error.strerror}"
+        ) from None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = ""  # refused by the form check, without echoing anything
+    if text.endswith("\r\n"):
+        return text[:-2]
+    return text.removesuffix("\n")
+
+
+def check_token_transport(address: str, token: Token | None) -> None:
+    """Refuse to send a token in clear text to another machine.
+
+    Plain `http://` is allowed only to `127.0.0.1`, `localhost` and `[::1]`.
+    """
+    if token is None:
+        return
+    parts = urlsplit(address)
+    if parts.scheme == "http" and parts.hostname not in LOOPBACK_HOSTS:
+        raise UsageError(
+            f"will not send the access token from {token.source} over plain http "
+            "to a host other than 127.0.0.1, localhost or [::1]; use https"
+        )

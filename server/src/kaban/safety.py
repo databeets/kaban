@@ -1,16 +1,20 @@
 """Checks made on every request before routing, in a fixed order.
 
-Host 421, then Origin 403 and content type 415 (POST, PATCH and PUT only), then body
-size 413. They run before the app, so a refused request reaches no route.
+Host 421, then for POST, PATCH and PUT: Origin 403, the access token 401 or 503 (in
+the API space, with identity on only), and content type 415; then body size 413.
+They run before the app, so a refused request reaches no route.
 """
 
 import asyncio
 import re
 from collections import deque
+from pathlib import Path
 
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from kaban.access import check_access, refusal_response, set_actor
 
 MAX_BODY_BYTES = 1_048_576
 # After refusing a request whose body is still arriving, the rest of the body is
@@ -32,6 +36,12 @@ _LOOPBACK = r"(127\.0\.0\.1|localhost)(:[0-9]{1,5})?"
 WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
 HOST_PATTERN = re.compile(_LOOPBACK, re.IGNORECASE)
 ORIGIN_PATTERN = re.compile(rf"http://{_LOOPBACK}", re.IGNORECASE)
+API_PATH = "/api"
+
+
+def in_api_space(path: str) -> bool:
+    """`/api` and every path under `/api/`, as the router and the web app see it."""
+    return path == API_PATH or path.startswith(API_PATH + "/")
 
 
 def _refuse(status: int, message: str) -> JSONResponse:
@@ -39,18 +49,28 @@ def _refuse(status: int, message: str) -> JSONResponse:
 
 
 class RequestGuard:
-    """Pure ASGI middleware; it passes non-HTTP scopes through."""
+    """Pure ASGI middleware; it passes non-HTTP scopes through.
 
-    def __init__(self, app: ASGIApp, max_body_bytes: int = MAX_BODY_BYTES) -> None:
+    With `tokens_file` set, identity is on: a write in the API space needs a
+    token found in that file, which is read again for every such write.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_body_bytes: int = MAX_BODY_BYTES,
+        tokens_file: Path | None = None,
+    ) -> None:
         self._app = app
         self._max_body_bytes = max_body_bytes
+        self._tokens_file = tokens_file
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
         headers = Headers(scope=scope)
-        refusal = self._refusal_from_headers(scope["method"], headers)
+        refusal = self._refusal_from_headers(scope, headers)
         if refusal is not None:
             await _answer(refusal, scope, receive, send)
             return
@@ -63,14 +83,22 @@ class RequestGuard:
         await self._app(scope, _replay(messages, receive), send)
 
     def _refusal_from_headers(
-        self, method: str, headers: Headers
+        self, scope: Scope, headers: Headers
     ) -> JSONResponse | None:
         if HOST_PATTERN.fullmatch(headers.get("host", "")) is None:
             return _refuse(BAD_HOST_STATUS, "Host must be localhost or 127.0.0.1")
-        if method in WRITE_METHODS:
+        if scope["method"] in WRITE_METHODS:
             origin = headers.get("origin")
             if origin is not None and ORIGIN_PATTERN.fullmatch(origin) is None:
                 return _refuse(BAD_ORIGIN_STATUS, "Origin is not allowed")
+            if self._tokens_file is not None and in_api_space(scope["path"]):
+                verdict = check_access(headers, self._tokens_file)
+                refused = refusal_response(scope, verdict)
+                if refused is not None:
+                    return refused
+                if verdict.actor is None:  # cannot happen; fail closed if it does
+                    raise RuntimeError("an access check found neither actor nor fault")
+                set_actor(scope, verdict.actor)
             media_type = headers.get("content-type", "").split(";")[0].strip().lower()
             if media_type != "application/json":
                 return _refuse(

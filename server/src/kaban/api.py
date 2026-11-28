@@ -15,6 +15,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
+from kaban.access import (
+    UNAUTHORIZED_STATUS,
+    UNAVAILABLE_STATUS,
+    proven_actor,
+)
 from kaban.board_service import (
     BoardService,
     ConflictError,
@@ -25,14 +30,20 @@ from kaban.board_service import (
     StaleRevisionError,
 )
 from kaban.events import AnyEvent, EventHub, Subscription
+from kaban.identity import ActorClaim, ActorMismatchError
 from kaban.models import InvalidValue, board_json, card_json
 from kaban.requests import (
     BoardCreate,
+    BoardCreateWithToken,
     CardCreate,
+    CardCreateWithToken,
     CardEdit,
+    CardEditWithToken,
     CardMove,
+    CardMoveWithToken,
     WorkflowOut,
     WorkflowReplace,
+    WorkflowReplaceWithToken,
 )
 from kaban.safety import (
     ABORT_CONNECTION_KEY,
@@ -128,7 +139,7 @@ STALE_RESPONSES: dict[int | str, dict[str, Any]] = {
             "`card`, the card as it is now), or the card's file was changed on "
             "the disk (the body then holds only `error`)."
         ),
-    }
+    },
 }
 
 
@@ -152,8 +163,75 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
+# The answers only a server with identity on gives to a write. They are listed
+# in its API description only: a server with identity off describes its API
+# exactly as before.
+BEARER_SCHEME = "bearer"
+MISMATCH_NOTE = (
+    "With identity on, also when the body names an `actor` other than the "
+    "access token's."
+)
+IDENTITY_RESPONSES: dict[int | str, dict[str, Any]] = {
+    UNAUTHORIZED_STATUS: {
+        "model": ErrorBody,
+        "description": (
+            "The request has no valid access token. The answer has the header "
+            '`WWW-Authenticate: Bearer realm="kaban"`.'
+        ),
+    },
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The body names an `actor` other than the access token's (or the "
+            "Origin is not loopback)."
+        ),
+    },
+    UNAVAILABLE_STATUS: {
+        "model": ErrorBody,
+        "description": "The server cannot use its tokens file.",
+    },
+}
+SECURITY_SCHEMES: dict[str, Any] = {
+    BEARER_SCHEME: {
+        "type": "http",
+        "scheme": "bearer",
+        "description": (
+            "An access token from `kaban-server token add`, needed on every write. "
+            "Reads never need one."
+        ),
+    }
+}
+
+
+def write_responses(
+    route: dict[int | str, dict[str, Any]], identity_on: bool
+) -> dict[int | str, dict[str, Any]]:
+    """A write route's own responses, with identity's answers when it is on."""
+    if not identity_on:
+        return route
+    merged = {**IDENTITY_RESPONSES, **route}
+    if 403 in route:
+        own = route[403]
+        merged[403] = {**own, "description": f"{own['description']} {MISMATCH_NOTE}"}
+    return merged
+
+
+def write_operation(model: type[BaseModel], identity_on: bool) -> dict[str, Any]:
+    """The OpenAPI extras of a write: its body, and with identity on its token."""
+    extra = body_schema(model)
+    if identity_on:
+        extra["security"] = [{BEARER_SCHEME: []}]
+    return extra
+
+
 class KabanApp(FastAPI):
-    """FastAPI with its default 422 validation entries left out of the OpenAPI."""
+    """FastAPI with its default 422 validation entries left out of the OpenAPI.
+
+    With identity on, the description also declares the bearer token scheme
+    (for the description only: the safety layer enforces it).
+    """
+
+    identity_on: bool = False
 
     def openapi(self) -> dict[str, Any]:
         schema = super().openapi()
@@ -163,6 +241,8 @@ class KabanApp(FastAPI):
         components = schema.get("components", {}).get("schemas", {})
         components.pop("HTTPValidationError", None)
         components.pop("ValidationError", None)
+        if self.identity_on:
+            schema.setdefault("components", {})["securitySchemes"] = SECURITY_SCHEMES
         return schema
 
 
@@ -215,7 +295,9 @@ def create_app(
     hub: EventHub,
     keepalive_seconds: float = KEEPALIVE_SECONDS,
     web_dir: Path | None = None,
+    tokens_file: Path | None = None,
 ) -> FastAPI:
+    """The app. With `tokens_file` set, identity is on for every write."""
     app = KabanApp(
         title="Kaban",
         version="0.1.0",
@@ -225,8 +307,32 @@ def create_app(
         redoc_url=None,
         redirect_slashes=False,
     )
-    app.add_middleware(RequestGuard)
+    identity_on = tokens_file is not None
+    app.identity_on = identity_on
+    app.add_middleware(RequestGuard, tokens_file=tokens_file)
     _add_error_handlers(app)
+    # The body forms: with identity off, exactly the ones that require `actor`.
+    board_create: type[BoardCreateWithToken] = (
+        BoardCreateWithToken if identity_on else BoardCreate
+    )
+    card_create: type[CardCreateWithToken] = (
+        CardCreateWithToken if identity_on else CardCreate
+    )
+    card_edit: type[CardEditWithToken] = CardEditWithToken if identity_on else CardEdit
+    card_move: type[CardMoveWithToken] = CardMoveWithToken if identity_on else CardMove
+    workflow_replace: type[WorkflowReplaceWithToken] = (
+        WorkflowReplaceWithToken if identity_on else WorkflowReplace
+    )
+
+    def claim(request: Request, declared: str | None) -> ActorClaim:
+        """The write's actor claim: the token's actor, found by the safety layer,
+        and the body's `actor`."""
+        if not identity_on:
+            return ActorClaim(proven=None, declared=declared)
+        proven = proven_actor(request.scope)
+        if proven is None:  # a write that escaped the token check: fail closed
+            raise RuntimeError("a write reached a route without a checked token")
+        return ActorClaim(proven=proven, declared=declared)
 
     async def known_board(board: str) -> str:
         """Answer 404 for an unknown board before the body is looked at.
@@ -247,11 +353,18 @@ def create_app(
     BoardKeyInPath = Annotated[str, Depends(known_board)]
     api = APIRouter(prefix=API_PREFIX)
 
-    @api.post("/boards", status_code=201, openapi_extra=body_schema(BoardCreate))
+    @api.post(
+        "/boards",
+        status_code=201,
+        openapi_extra=write_operation(board_create, identity_on),
+        responses=write_responses({}, identity_on),
+    )
     async def create_board(request: Request) -> dict[str, Any]:
-        body = await read_body(request, BoardCreate)
+        body = await read_body(request, board_create)
         workflow = _workflow(body.workflow) if body.has_workflow else None
-        board = await service.create_board(body.key, body.name, workflow)
+        board = await service.create_board(
+            body.key, body.name, workflow, claim(request, body.actor)
+        )
         return board_json(board)
 
     @api.get("/boards")
@@ -261,11 +374,14 @@ def create_app(
     @api.post(
         "/boards/{board}/cards",
         status_code=201,
-        openapi_extra=body_schema(CardCreate),
+        openapi_extra=write_operation(card_create, identity_on),
+        responses=write_responses({}, identity_on),
     )
     async def create_card(board: BoardKeyInPath, request: Request) -> dict[str, Any]:
-        body = await read_body(request, CardCreate)
-        card = await service.create_card(board, body.to_new_card(), body.actor)
+        body = await read_body(request, card_create)
+        card = await service.create_card(
+            board, body.to_new_card(), claim(request, body.actor)
+        )
         return card_json(card, with_body=True)
 
     @api.get("/boards/{board}/cards")
@@ -281,15 +397,19 @@ def create_app(
 
     @api.patch(
         "/boards/{board}/cards/{card_id}",
-        openapi_extra=body_schema(CardEdit),
-        responses=STALE_RESPONSES,
+        openapi_extra=write_operation(card_edit, identity_on),
+        responses=write_responses(STALE_RESPONSES, identity_on),
     )
     async def edit_card(
         board: BoardKeyInPath, card_id: CardIdInPath, request: Request
     ) -> dict[str, Any]:
-        body = await read_body(request, CardEdit)
+        body = await read_body(request, card_edit)
         card = await service.edit_card(
-            board, card_id, body.to_changes(), body.revision, body.actor
+            board,
+            card_id,
+            body.to_changes(),
+            body.revision,
+            claim(request, body.actor),
         )
         return card_json(card, with_body=True)
 
@@ -299,30 +419,33 @@ def create_app(
 
     @api.put(
         "/boards/{board}/workflow",
-        openapi_extra=body_schema(WorkflowReplace),
-        responses={**WORKFLOW_ANSWER, **WORKFLOW_RESPONSES},
+        openapi_extra=write_operation(workflow_replace, identity_on),
+        responses={
+            **WORKFLOW_ANSWER,
+            **write_responses(WORKFLOW_RESPONSES, identity_on),
+        },
         response_model=None,
     )
     async def replace_workflow(
         board: BoardKeyInPath, request: Request
     ) -> dict[str, Any]:
-        body = await read_body(request, WorkflowReplace)
+        body = await read_body(request, workflow_replace)
         workflow = await service.replace_workflow(
-            board, _workflow(body.workflow), body.actor
+            board, _workflow(body.workflow), claim(request, body.actor)
         )
         return workflow_json(workflow)
 
     @api.post(
         "/boards/{board}/cards/{card_id}/move",
-        openapi_extra=body_schema(CardMove),
-        responses=MOVE_RESPONSES,
+        openapi_extra=write_operation(card_move, identity_on),
+        responses=write_responses(MOVE_RESPONSES, identity_on),
     )
     async def move_card(
         board: BoardKeyInPath, card_id: CardIdInPath, request: Request
     ) -> dict[str, Any]:
-        body = await read_body(request, CardMove)
+        body = await read_body(request, card_move)
         card = await service.move_card(
-            board, card_id, body.lane, body.actor, body.revision
+            board, card_id, body.lane, claim(request, body.actor), body.revision
         )
         return card_json(card, with_body=False)
 
@@ -515,6 +638,10 @@ def _add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(LanesInUseError)
     async def lanes_in_use(request: Request, exc: LanesInUseError) -> Any:
         return JSONResponse({"error": str(exc), "lanes": exc.lanes}, status_code=409)
+
+    @app.exception_handler(ActorMismatchError)
+    async def not_the_tokens_actor(request: Request, exc: ActorMismatchError) -> Any:
+        return _error(403, str(exc))
 
     @app.exception_handler(ForbiddenError)
     async def forbidden(request: Request, exc: ForbiddenError) -> Any:

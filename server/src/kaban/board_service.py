@@ -12,6 +12,7 @@ from kaban.events import (
     UpdatedEvent,
     WorkflowReplaced,
 )
+from kaban.identity import ActorClaim, as_claim
 from kaban.models import (
     EDITABLE_FIELDS,
     Board,
@@ -23,7 +24,6 @@ from kaban.models import (
     InvalidValue,
     NewCard,
     WorkflowFileChanged,
-    check_actor,
     format_timestamp,
     utc_now,
 )
@@ -86,7 +86,13 @@ class InvalidError(ServiceError):
 
 
 class BoardService:
-    """One writer: check, build the new value, save, then publish, all under a lock."""
+    """One writer: check, build the new value, save, then publish, all under a lock.
+
+    Every write names its actor with an `ActorClaim` (a plain name counts as a
+    claim without proof). The claim is resolved after the write's own 400
+    checks and before the workflow's rules, and the resolved name is the one
+    the workflow judges and the event carries.
+    """
 
     def __init__(
         self,
@@ -128,10 +134,20 @@ class BoardService:
         return self._store.get_workflow(board)
 
     async def create_board(
-        self, key: str, name: str, workflow: Workflow | None = None
+        self,
+        key: str,
+        name: str,
+        workflow: Workflow | None = None,
+        actor: ActorClaim | str | None = None,
     ) -> Board:
-        """Create a board, with its own workflow or (without one) the default."""
+        """Create a board, with its own workflow or (without one) the default.
+
+        The HTTP layer always passes the request's claim. A creation records no
+        actor, so a direct caller may leave it out.
+        """
         async with self._lock:
+            if actor is not None:
+                self._resolve(actor)
             if self._store.get_board(key) is not None:
                 raise ConflictError("a board with that key already exists")
             board = self._build(
@@ -140,11 +156,13 @@ class BoardService:
             await self._save_board(board, workflow)
             return board
 
-    async def create_card(self, board: str, new: NewCard, actor: str) -> Card:
+    async def create_card(
+        self, board: str, new: NewCard, actor: ActorClaim | str
+    ) -> Card:
         async with self._lock:
-            self._build(lambda: check_actor(actor))
             self.get_board(board)
             self._check_dependencies(board, new.depends_on)
+            name = self._resolve(actor)
             stamp = format_timestamp(self._now())
             while True:
                 card = self._new_card(board, new, stamp)
@@ -153,7 +171,7 @@ class BoardService:
                     break
                 except CardIdTaken:
                     continue  # a file appeared for that id; the store skips it now
-            self._publish(card, from_lane=None, actor=actor)
+            self._publish(card, from_lane=None, actor=name)
             return card
 
     def _new_card(self, board: str, new: NewCard, stamp: str) -> Card:
@@ -187,7 +205,7 @@ class BoardService:
         card_id: str,
         changes: CardChanges,
         revision: int,
-        actor: str,
+        actor: ActorClaim | str,
     ) -> Card:
         """Replace the named fields of a card, if `revision` is still current.
 
@@ -196,7 +214,6 @@ class BoardService:
         without first refreshing.
         """
         async with self._lock:
-            self._build(lambda: check_actor(actor))
             card = self.get_card(board, card_id)
             self._check_changes(changes)
             # Building the edited card runs every field rule a create applies.
@@ -210,6 +227,7 @@ class BoardService:
             )
             if "depends_on" in changes:
                 self._check_dependencies(board, edited.depends_on, edited_card=card_id)
+            name = self._resolve(actor)
             self._check_revision(card, revision)
             self._check_card_file(board, card_id)
             changed = sorted(
@@ -227,7 +245,7 @@ class BoardService:
                     lane=edited.lane,
                     revision=edited.revision,
                     fields=tuple(changed),
-                    actor=actor,
+                    actor=name,
                 )
             )
             return edited
@@ -237,7 +255,7 @@ class BoardService:
         board: str,
         card_id: str,
         lane: str,
-        actor: str,
+        actor: ActorClaim | str,
         revision: int | None = None,
     ) -> Card:
         """Move a card, if the board's workflow allows it to this actor.
@@ -248,12 +266,12 @@ class BoardService:
         hand-edited file).
         """
         async with self._lock:
-            self._build(lambda: check_actor(actor))
             card = self.get_card(board, card_id)
             self._check_lane(board, lane)
+            name = self._resolve(actor)
             # A move to the current lane is not a transition: no rules apply.
             if card.lane != lane:
-                self._check_transition(board, card, lane, actor)
+                self._check_transition(board, card, lane, name)
             if revision is not None:
                 self._check_revision(card, revision)
             # Before the no-op: a hand-edited card blocks every move, even one
@@ -272,11 +290,11 @@ class BoardService:
                 )
             )
             await self._save_card(moved)
-            self._publish(moved, from_lane=card.lane, actor=actor)
+            self._publish(moved, from_lane=card.lane, actor=name)
             return moved
 
     async def replace_workflow(
-        self, board: str, workflow: Workflow, actor: str
+        self, board: str, workflow: Workflow, actor: ActorClaim | str
     ) -> Workflow:
         """Make `workflow` the board's workflow; only an owner may.
 
@@ -285,13 +303,13 @@ class BoardService:
         for a workflow file changed by hand, then the no-op, then the write.
         """
         async with self._lock:
-            self._build(lambda: check_actor(actor))
             self.get_board(board)
+            name = self._resolve(actor)
             current = self._store.get_workflow(board)
-            if current.actor_kind(actor) != "owner":
+            if current.actor_kind(name) != "owner":
                 raise ForbiddenError(
                     f"only an owner of board {board} may replace its workflow, and "
-                    f"{actor} does not count as one"
+                    f"{name} does not count as one"
                 )
             occupied = {card.lane for card in self._store.list_cards(board)}
             missing = [
@@ -319,10 +337,15 @@ class BoardService:
                     id=self._event_ids.next_id(),
                     at=format_timestamp(self._now()),
                     board=board,
-                    actor=actor,
+                    actor=name,
                 )
             )
             return workflow
+
+    def _resolve(self, actor: ActorClaim | str) -> str:
+        """The name a write is made as: 400 when missing or invalid with identity
+        off, `ActorMismatchError` (403) when it is not the token's actor."""
+        return self._build(as_claim(actor).resolve)
 
     def _check_lane(self, board: str, lane: str) -> None:
         """A 400 for a lane the board's workflow does not have."""
