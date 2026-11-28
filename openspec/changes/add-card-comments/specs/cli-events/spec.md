@@ -10,6 +10,11 @@ Without `--json`, `watch` SHALL print a `card.commented` event as one line holdi
 - **WHEN** the question is answered through the API with actor `owner`
 - **THEN** within two seconds of the response the command has printed one more line, holding `<id>`, `commented`, `c2`, `answer`, `answers c1` and `owner`
 
+#### Scenario: Every part of a comment line
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/events/stream` with 200, `Content-Type: text/event-stream` and a comment line, then a `card.commented` message whose data is `{"id": "e5", "at": "2026-01-02T03:04:05Z", "source": "board", "kind": "card.commented", "board": "alpha", "card": "task-0001", "lane": "needs-input", "comment": "c2", "comment_kind": "answer", "answers": "c1", "comment_count": 2, "open_questions": [], "key": "task-0001:comment:c2", "actor": "owner"}`, and then keeps the connection open
+- **WHEN** the checker runs `kaban watch --all-boards --url http://127.0.0.1:Q`
+- **THEN** within two seconds the command has printed exactly one line, holding `2026-01-02T03:04:05Z`, `alpha`, `task-0001`, `commented`, `c2`, `answer`, `answers c1` and `owner`, and it is still running
+
 ### Requirement: Comment events as JSON
 With `--json`, `watch` SHALL print a `card.commented` event as one line holding the event's JSON object, equal as parsed JSON to the `data` of the stream message, in the order the stream sent it among the other events it prints.
 
@@ -18,12 +23,17 @@ With `--json`, `watch` SHALL print a `card.commented` event as one line holding 
 - **WHEN** the owner answers `c1` through the API
 - **THEN** within two seconds of the response the command has printed one more line, parsing as a JSON object with `kind` `"card.commented"`, `card` `"<id>"`, `comment_kind` `"answer"`, `answers` `"c1"` and `open_questions` `[]`
 
+#### Scenario: A comment among other events
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/events/stream` with 200, `Content-Type: text/event-stream` and a comment line, then the `card.moved` message of "Extra keys in events", then the `card.commented` message of "Every part of a comment line", then the `card.updated` message of "Extra keys in events", and then keeps the connection open
+- **WHEN** the checker runs `kaban watch --all-boards --json --url http://127.0.0.1:Q`
+- **THEN** within two seconds the command has printed exactly three lines, parsing as JSON equal to the three messages' data, in that order, and it is still running
+
 ### Requirement: Wait ignores comments
 `card wait` SHALL end only on the card reaching the lane, as "Wait for a lane" says; a `card.commented` event, for the awaited card or another, SHALL NOT end it, with any exit code.
 
 #### Scenario: A comment while waiting
-- **GIVEN** a card `<id>` in `inbox` on board `alpha`, and `kaban card wait <id> propose --board alpha` has been running for two seconds
-- **WHEN** a comment is added to the card through the API, and two seconds later the card is moved to `propose`
+- **GIVEN** cards `<id>` and `<c>` in `inbox` on board `alpha`, and `kaban card wait <id> propose --board alpha` has been running for two seconds
+- **WHEN** a comment is added through the API to `<c>` and then to `<id>`, and two seconds later `<id>` is moved to `propose`
 - **THEN** the command is still running just before the move, and exits 0 within two seconds of the move's response
 
 ## MODIFIED Requirements
