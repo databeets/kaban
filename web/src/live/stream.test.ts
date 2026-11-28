@@ -20,7 +20,7 @@ class FakeSource implements EventSourceLike {
   fail() {
     this.onerror?.(new Event("error"));
   }
-  send(data: string, type: "card.moved" | "card.updated" = "card.moved") {
+  send(data: string, type: string = "card.moved") {
     for (const entry of this.listeners) {
       if (entry.type === type) entry.listener(new MessageEvent(type, { data }));
     }
@@ -369,5 +369,66 @@ describe("a hidden page", () => {
     // The gap it saw while hidden is not counted again once visible.
     vi.advanceTimersByTime(5_000);
     expect(sources).toHaveLength(2);
+  });
+});
+
+const runJson = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    id: "e7",
+    at: "2026-01-02T00:00:00Z",
+    source: "board",
+    kind: "run.changed",
+    board: "alpha",
+    card: "task-0001",
+    run: "r1",
+    lane: "propose",
+    lane_revision: 2,
+    state: "claimed",
+    skill: null,
+    runner: null,
+    claimed_by: "dispatcher",
+    reporter: null,
+    end_reason: null,
+    cost_usd: null,
+    question: null,
+    key: "task-0001:run:r1:claimed",
+    actor: "dispatcher",
+    ...overrides,
+  });
+
+describe("run.changed", () => {
+  test("is parsed with its board, card, run and state", () => {
+    expect(parseEvent(runJson())).toEqual({
+      id: "e7",
+      at: "2026-01-02T00:00:00Z",
+      source: "board",
+      kind: "run.changed",
+      board: "alpha",
+      card: "task-0001",
+      run: "r1",
+      state: "claimed",
+      key: "task-0001:run:r1:claimed",
+      actor: "dispatcher",
+    });
+  });
+
+  test("without a board or a well-formed card id it is no event", () => {
+    expect(parseEvent(runJson({ board: 3 }))).toBeNull();
+    expect(parseEvent(runJson({ card: "nope" }))).toBeNull();
+  });
+
+  test("is listened for and delivered in the stream's order; a stream.ping is not an event", () => {
+    const { stream, sources, events } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(runJson({ state: "failed" }), "run.changed");
+    sources[0]?.send(
+      JSON.stringify({ kind: "stream.ping", at: "2026-01-02T00:00:05Z" }),
+      "stream.ping",
+    );
+    sources[0]?.send(eventJson({ id: "e8" }));
+    expect(events.map((event) => (event as { kind: string; id: string }).id)).toEqual(["e7", "e8"]);
+    expect(sources[0]?.listeners.some((entry) => entry.type === "stream.ping")).toBe(false);
+    expect(parseEvent(JSON.stringify({ kind: "stream.ping", at: "x" }))).toBeNull();
   });
 });

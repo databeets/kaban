@@ -1,4 +1,4 @@
-import type { CardCommentedEvent, StreamEvent } from "../api/types";
+import type { CardCommentedEvent, RunChangedEvent, StreamEvent } from "../api/types";
 import { isLaneSlug } from "../workflow/types";
 
 export const STREAM_URL = "/api/v1/events/stream";
@@ -61,11 +61,18 @@ export interface Stream {
 }
 
 /** The kinds of event the stream carries that the page reads. */
-const EVENT_KINDS = ["card.moved", "card.updated", "workflow.replaced", "card.commented"] as const;
+const EVENT_KINDS = [
+  "card.moved",
+  "card.updated",
+  "workflow.replaced",
+  "card.commented",
+  "run.changed",
+] as const;
 
 /**
  * Parses an event defensively; anything that is not a well-formed `card.moved`, `card.updated`,
- * `workflow.replaced` or `card.commented` is null.
+ * `workflow.replaced`, `card.commented` or `run.changed` is null. A `stream.ping` (add-stream-ping)
+ * is no event: it is never listened for, and its data parses as null.
  */
 export function parseEvent(data: string): StreamEvent | null {
   let value: unknown;
@@ -78,6 +85,7 @@ export function parseEvent(data: string): StreamEvent | null {
   const record = value as Record<string, unknown>;
   const { kind, board, card, lane, from, revision, at, fields } = record;
   if (kind === "card.commented") return parseCommented(record);
+  if (kind === "run.changed") return parseRunChanged(record);
   if (kind !== "card.moved" && kind !== "card.updated" && kind !== "workflow.replaced") {
     return null;
   }
@@ -125,6 +133,26 @@ export function parseEvent(data: string): StreamEvent | null {
     revision,
     key: typeof record["key"] === "string" ? record["key"] : "",
     actor: typeof record["actor"] === "string" ? record["actor"] : "",
+  };
+}
+
+/** A `run.changed` event: the page reads which card of which board it is about. */
+function parseRunChanged(record: Record<string, unknown>): RunChangedEvent | null {
+  const text = (key: string) => (typeof record[key] === "string" ? record[key] : "");
+  const { board, card } = record;
+  if (typeof board !== "string" || typeof card !== "string") return null;
+  if (!/^[a-z]{4}-[0-9]{4,}$/.test(card)) return null;
+  return {
+    id: text("id"),
+    at: text("at"),
+    source: text("source"),
+    kind: "run.changed",
+    board,
+    card,
+    run: text("run"),
+    state: text("state"),
+    key: text("key"),
+    actor: text("actor"),
   };
 }
 

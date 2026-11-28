@@ -8,9 +8,14 @@ import type {
   CardEdit,
   CardMovedEvent,
   CardCommentedEvent,
+  CardRun,
   CardUpdatedEvent,
   Comment,
   CommentKind,
+  Overview,
+  OverviewEntry,
+  OverviewGroupId,
+  RunChangedEvent,
   StreamEvent,
   WorkflowReplacedEvent,
 } from "../api/types";
@@ -59,7 +64,8 @@ type Kind =
   | "editCard"
   | "getWorkflow"
   | "listComments"
-  | "addComment";
+  | "addComment"
+  | "getOverview";
 
 export interface Call {
   kind: Kind;
@@ -242,7 +248,85 @@ export class FakeServer {
     };
   }
 
+  /** The `last_event` the overview answers with; tests set it as the stream's events go by. */
+  lastEventId: string | null = null;
+
+  /**
+   * The overview as a server would compute it from the cards and workflows held here, without
+   * aging: gate, waiting and done lanes, open runs, and failed or unmoved runs as stuck.
+   */
+  overview(): Overview {
+    const groups: Record<OverviewGroupId, OverviewEntry[]> = {
+      "waiting-on-me": [],
+      "agents-working": [],
+      "waiting-outside": [],
+      stuck: [],
+      "recently-done": [],
+    };
+    const boards = [...this.boards].sort((a, b) => (a.key < b.key ? -1 : 1));
+    for (const info of boards) {
+      const workflow = this.workflowOf(info.key);
+      for (const card of this.cardsOf(info.key)) {
+        const lane = workflow.lanes.find((candidate) => candidate.slug === card.lane);
+        const run = card.run ?? null;
+        const reasons: OverviewEntry["reasons"] = [];
+        if (run?.state === "failed") reasons.push("run-failed");
+        if (run?.state === "done" || run?.state === "needs-input") {
+          reasons.push("outcome-not-moved");
+        }
+        const entry: OverviewEntry = {
+          card: { ...card, depends_on: [...card.depends_on] },
+          board_name: info.name,
+          lane_name: lane?.name ?? card.lane,
+          lane_entered: card.updated,
+          reasons,
+        };
+        if (lane?.kind === "gate") groups["waiting-on-me"].push(entry);
+        if (run?.state === "claimed" || run?.state === "running") {
+          groups["agents-working"].push(entry);
+        }
+        if (lane?.kind === "waiting") groups["waiting-outside"].push(entry);
+        if (reasons.length > 0) groups.stuck.push(entry);
+        if (lane?.kind === "done") groups["recently-done"].push(entry);
+      }
+    }
+    return {
+      at: iso(0),
+      last_event: this.lastEventId,
+      groups: Object.entries(groups).map(([group, entries]) => ({
+        group: group as OverviewGroupId,
+        count: entries.length,
+        entries,
+      })),
+    };
+  }
+
+  /** Changes a card's run as a dispatcher would, returning the `run.changed` event. */
+  runElsewhere(id: string, run: CardRun | null): RunChangedEvent {
+    const card = this.cards.find((candidate) => candidate.id === id);
+    if (card === undefined) throw new Error(`no card ${id}`);
+    card.run = run;
+    this.runSeq += 1;
+    return {
+      id: `evt-${id}-run-${String(this.runSeq)}`,
+      at: iso(0),
+      source: "board",
+      kind: "run.changed",
+      board: card.board,
+      card: id,
+      run: run?.id ?? "r1",
+      state: run?.state ?? "failed",
+      key: `${id}:run:${run?.id ?? "r1"}:${run?.state ?? "failed"}`,
+      actor: "dispatcher",
+    };
+  }
+  private runSeq = 0;
+
   client: Client = {
+    getOverview: () => {
+      this.calls.push({ kind: "getOverview" });
+      return this.answer("getOverview", () => ({ ok: true, value: this.overview() }));
+    },
     listBoards: () => {
       this.calls.push({ kind: "listBoards" });
       return this.answer("listBoards", () => ({

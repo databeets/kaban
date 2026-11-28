@@ -44,7 +44,8 @@ export interface Card {
   open_questions?: string[];
   /**
    * The run of the card's current visit to its lane, open or ended, or `null`. Read as optional
-   * and not checked, so that an older server's answers still count as cards; nothing here uses it.
+   * (absent is no run), so that an older server's answers still count as cards; a malformed one
+   * counts as no run.
    */
   run?: CardRun | null;
 }
@@ -122,8 +123,26 @@ export interface CardCommentedEvent {
   actor: string;
 }
 
+/**
+ * A card's run was claimed, reported on, or ended by a move (add-runs). The page reads only which
+ * card it is about; the card read says what the run is now.
+ */
+export interface RunChangedEvent {
+  id: string;
+  at: string;
+  source: string;
+  kind: "run.changed";
+  board: string;
+  card: string;
+  /** The run's id. */
+  run: string;
+  state: string;
+  key: string;
+  actor: string;
+}
+
 export type CardEvent = CardMovedEvent | CardUpdatedEvent;
-export type StreamEvent = CardEvent | WorkflowReplacedEvent | CardCommentedEvent;
+export type StreamEvent = CardEvent | WorkflowReplacedEvent | CardCommentedEvent | RunChangedEvent;
 
 export interface BoardCreate {
   key: string;
@@ -261,8 +280,8 @@ export const cardMoveRequired: readonly (keyof CardMove)[] = ["lane", "actor"];
 export const cardMoveUnused: readonly string[] = ["lane_revision"];
 
 /**
- * API routes this page does not call: agent runs, `whoami` and the overview. Listed so that the
- * contract test notices any route it does not know.
+ * API routes this page does not call: agent runs and `whoami`. Listed so that the contract test
+ * notices any route it does not know.
  */
 export const unusedRoutes: readonly [string, string][] = [
   ["/api/v1/boards/{board}/cards/{card_id}/runs", "post"],
@@ -271,7 +290,6 @@ export const unusedRoutes: readonly [string, string][] = [
   ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report", "post"],
   ["/api/v1/boards/{board}/open-runs", "get"],
   ["/api/v1/whoami", "get"],
-  ["/api/v1/overview", "get"],
 ];
 
 /** As the server's schema declares them: `null` is allowed by the schema, and checked at run time. */
@@ -333,3 +351,80 @@ export const commentAddFields: Record<keyof CommentAdd, readonly JsonType[]> = {
   answers: ["string", "null"],
 };
 export const commentAddRequired: readonly (keyof CommentAdd)[] = ["actor", "text"];
+
+export const cardRunFields: Record<keyof CardRun, readonly JsonType[]> = {
+  id: ["string"],
+  state: ["string"],
+  runner: ["string", "null"],
+  claimed_by: ["string"],
+  claimed: ["string"],
+  started: ["string", "null"],
+  ended: ["string", "null"],
+};
+
+export const RUN_STATES: readonly CardRun["state"][] = [
+  "claimed",
+  "running",
+  "done",
+  "needs-input",
+  "failed",
+];
+
+// The overview (add-overview, add-web-overview)
+
+/** The groups of the overview, in the server's order. */
+export const OVERVIEW_GROUPS = [
+  "waiting-on-me",
+  "agents-working",
+  "waiting-outside",
+  "stuck",
+  "recently-done",
+] as const;
+export type OverviewGroupId = (typeof OVERVIEW_GROUPS)[number];
+
+/** Why a card is stuck, in the server's order. */
+export const STUCK_REASONS = ["run-failed", "run-aged", "outcome-not-moved", "lane-aged"] as const;
+export type StuckReason = (typeof STUCK_REASONS)[number];
+
+/** One card in a group of the overview. */
+export interface OverviewEntry {
+  /** The card as the board's card list holds it. */
+  card: Card;
+  board_name: string;
+  lane_name: string;
+  lane_entered: string;
+  reasons: StuckReason[];
+}
+
+export interface OverviewGroup {
+  group: OverviewGroupId;
+  /** Every card of the group, also those the answer leaves out. */
+  count: number;
+  entries: OverviewEntry[];
+}
+
+/** The answer of `GET /api/v1/overview`. */
+export interface Overview {
+  at: string;
+  /** The id of the latest event the answer reflects, or `null` when the server has emitted none. */
+  last_event: string | null;
+  groups: OverviewGroup[];
+}
+
+export const overviewFields: Record<keyof Overview, readonly JsonType[]> = {
+  at: ["string"],
+  last_event: ["string", "null"],
+  groups: ["array"],
+};
+export const overviewGroupFields: Record<keyof OverviewGroup, readonly JsonType[]> = {
+  group: ["string"],
+  count: ["integer"],
+  entries: ["array"],
+};
+export const overviewEntryFields: Record<keyof OverviewEntry, readonly JsonType[]> = {
+  card: ["object"],
+  board_name: ["string"],
+  lane_name: ["string"],
+  lane_entered: ["string"],
+  reasons: ["array"],
+};
