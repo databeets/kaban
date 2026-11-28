@@ -165,7 +165,7 @@ Rejected:
 
 ### 9. Request safety for `PATCH`
 
-The JSON-only (415) and Origin (403) checks apply to POST and PATCH, as one set of write methods in `safety.py`. Everything else in request safety is method-independent. PATCH from another origin already needs a CORS preflight, which the server never grants, so the Origin check is defence in depth. The content-type check keeps one rule for every write.
+The JSON-only (415) and Origin (403) checks apply to POST and PATCH, as one set of write methods in `safety.py`. The checks are the same on every path, so a PATCH outside the API space (for example `PATCH /`) also meets the content-type and Origin checks before its method is refused, and the standing `web-app-serving` spec is amended to match. Everything else in request safety is method-independent. PATCH from another origin already needs a CORS preflight, which the server never grants, so the Origin check is defence in depth. The content-type check keeps one rule for every write.
 
 ### 10. The card list stays without bodies
 

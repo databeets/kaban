@@ -39,7 +39,7 @@ The change is done when, from outside the server, one can:
 - **Create never overwrites a file.** A create skips any number whose card file already exists on disk and takes the next free one.
 - **Hand edits are protected.** If a card's file on disk was changed by hand since the server last read or wrote it, a move or an edit of that card is refused with 409 and the file is left as it is. The server still does not pick up hand edits; that stays with its own card.
 - **The card list stays without bodies,** as today, so a board of many long cards stays light. A body is read with the single-card endpoint.
-- **Request safety covers `PATCH`:** the JSON-only and Origin checks now apply to POST and PATCH. A conflict (409) comes after body validation in the order of checks.
+- **Request safety covers `PATCH`:** the JSON-only and Origin checks now apply to POST and PATCH, on every path, including outside the API space. A conflict (409) comes after body validation in the order of checks.
 
 Everything else the first slice settled applies unchanged and is not restated: Host, size, character and repeated-key rules, strict refusal of unknown fields, UTC timestamps, the file format, and dependencies only within one board.
 
@@ -62,6 +62,7 @@ None.
 - `card-files`:
   - Changed requirements: "File format" (adds `lane_revision`) and "File is current when the response is sent" (covers edits).
   - Added requirements: files without `lane_revision`, hand-edited files are not overwritten, a missing or unreadable file counts as changed.
+- `web-app-serving`: changed requirements "Request safety still applies" (Origin and content type on POST and PATCH) and "Only GET and HEAD outside the API" (its PATCH example now carries a JSON content type, so it reaches the 405).
 - `request-safety`: changed requirements "Accepted requests", "JSON content type only", "Origin check on writes" (POST and PATCH) and "Order of checks" (409 last).
 
 ## Impact
@@ -107,3 +108,4 @@ These are precision points settled while writing the specs. Correct any at appro
 7. A card file that cannot be read, is missing, or is no longer a regular file counts as changed on disk: a move or an edit of that card is refused with 409 and nothing is written.
 8. The service that carries out edits checks the names of the fields it is given, so every entry point gets the same refusals. No contract change.
 9. Card files are written by writing a new file and replacing the old one in one step, so a crash cannot leave half a file. No contract change.
+10. The safety checks are the same on every path: a PATCH outside the API space goes through the Origin and content-type checks exactly as a POST does, before its method is refused (415 or 403, else 405). `web-app-serving` follows.
