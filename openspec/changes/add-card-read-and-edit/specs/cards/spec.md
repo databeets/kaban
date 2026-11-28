@@ -267,3 +267,33 @@ A move SHALL answer 404 when the board has no card with the given id (including 
 - **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/move` with `{"lane": "propose", "actor": "owner", "revision": "1"}`
 - **THEN** the response status is 400
 - **AND** the card file is byte-for-byte unchanged and no event is emitted
+
+### Requirement: Card numbers are never reused
+Each new card's number SHALL be one more than that of the last card created on the server, including across restarts, except that a number for which a card file already exists on disk, in any board's cards directory, SHALL be skipped: the create takes the next number whose file does not exist. An existing file SHALL be left byte-for-byte unchanged, and a skipped number SHALL NOT be used later. A refused create SHALL NOT use up a number.
+
+#### Scenario: Ids are not reused after a restart
+- **GIVEN** the last card created on the server has number `n`, and the server was stopped and started again on the same data directory
+- **WHEN** a client creates a card
+- **THEN** the card's number is `n+1`
+
+#### Scenario: Refused create uses no number
+- **GIVEN** the last card created on the server has number `n`
+- **WHEN** a create on `alpha` is refused with 400 and then a valid create on `alpha` succeeds
+- **THEN** the new card's number is `n+1`
+
+#### Scenario: Create skips a hand-made file
+- **GIVEN** the server is running, the last card created on the server has number `n`, and a person writes a file `boards/alpha/cards/task-<n+1>.md` (the number zero-padded to four digits) with the text `Mine`
+- **WHEN** a client creates a card on `alpha`
+- **THEN** the response status is 201 and the card's number is `n+2`
+- **AND** the file `task-<n+1>.md` still holds exactly the text `Mine`, and the file for the new card exists
+
+#### Scenario: Create skips a hand-made file on another board
+- **GIVEN** boards `alpha` and `beta` exist, the last card created on the server has number `n`, and a person writes a file `boards/beta/cards/task-<n+1>.md` with the text `Mine`
+- **WHEN** a client creates a card on `alpha`
+- **THEN** the card's number is `n+2`, and the file on `beta` still holds exactly the text `Mine`
+
+#### Scenario: Skipped number is not used later
+- **GIVEN** a person wrote a file for number `n+1` as in the scenario above, and a client then created a card, which got `n+2`
+- **WHEN** the person deletes the hand-made file and a client creates another card
+- **THEN** the new card's number is `n+3`
+

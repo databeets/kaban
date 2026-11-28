@@ -36,6 +36,7 @@ The change is done when, from outside the server, one can:
   - Listeners that know only `card.moved` ignore it.
 - **A new read-only card field, `lane_revision`:** the revision at which the card entered its current lane. A move sets it; an edit does not. It is stored in the card file. A file written before this change, without the key, reads as `lane_revision` equal to `revision`.
   - It lets a client tell "moved again" from "edited" after missing events. The macOS app's outage rule for question banners needs exactly that (see `design.md`).
+- **Create never overwrites a file.** A create skips any number whose card file already exists on disk and takes the next free one.
 - **Hand edits are protected.** If a card's file on disk was changed by hand since the server last read or wrote it, a move or an edit of that card is refused with 409 and the file is left as it is. The server still does not pick up hand edits; that stays with its own card.
 - **The card list stays without bodies,** as today, so a board of many long cards stays light. A body is read with the single-card endpoint.
 - **Request safety covers `PATCH`:** the JSON-only and Origin checks now apply to POST and PATCH. A conflict (409) comes after body validation in the order of checks.
@@ -53,14 +54,14 @@ None.
 ### Modified Capabilities
 
 - `cards`:
-  - Changed requirements: "Card fields" (adds `lane_revision`, and `body` on read and edit), "Move a card" (sets `lane_revision`) and "Invalid move is refused without effect" (optional `revision`).
+  - Changed requirements: "Card numbers are never reused" (a create skips numbers whose file exists), "Card fields" (adds `lane_revision`, and `body` on read and edit), "Move a card" (sets `lane_revision`) and "Invalid move is refused without effect" (optional `revision`).
   - Added requirements: read one card, edit a card, what an edit changes, stale edits, invalid edits, `null` in an edit, editing dependencies, lane revision, optional revision on a move.
 - `card-events`:
   - Changed requirement: "Live stream" (event type equals the event's kind).
   - Added requirements: `card.updated` emission and shape, board filter for edits, one id order for both kinds.
 - `card-files`:
   - Changed requirements: "File format" (adds `lane_revision`) and "File is current when the response is sent" (covers edits).
-  - Added requirements: files without `lane_revision`, hand-edited files are not overwritten.
+  - Added requirements: files without `lane_revision`, hand-edited files are not overwritten, a missing or unreadable file counts as changed.
 - `request-safety`: changed requirements "Accepted requests", "JSON content type only", "Origin check on writes" (POST and PATCH) and "Order of checks" (409 last).
 
 ## Impact
@@ -81,7 +82,7 @@ None.
 
 ## Confirmed at review (2026-11-28)
 
-1. A card file edited by hand while the server runs: the next move or edit of that card is refused with 409 and the file is left alone; a restart picks the edit up. The server still does not ingest hand edits while running.
+1. A card file edited by hand while the server runs: the next move or edit of that card is refused with 409 and the file is left alone; a restart picks the edit up if the file is still a valid card file. The server still does not ingest hand edits while running.
 2. An edit must state the revision it was based on, as a required `revision` in the JSON body. A stale or future revision is refused with 409 and the current card.
 3. A move may state `revision` too, so a gate decision is refused if the card changed meanwhile. A move without it behaves as before.
 4. An edit that changes something emits one `card.updated` event naming the changed fields, without their values.
@@ -90,6 +91,8 @@ None.
 7. An edit that would make a card depend on itself or create a dependency cycle is refused.
 8. The card list stays without bodies; a body is read with the single-card endpoint.
 9. A hand-edited file blocks every move and edit of that card, including one that would change nothing (approved as remaining assumption 6, 2026-11-28, "0009 approved"). Two scenarios in `card-files` were added after the builder asked whether a same-lane move could answer 200.
+10. A create never overwrites an existing file. Owner's choice (2026-11-28): "Skip to the next free id (Recommended)". When the file for the number the server would use next already exists (a person made it by hand while the server ran), the create takes the next number whose file does not exist; the existing file is left byte-for-byte unchanged and is read at the next start, like any other hand edit. Numbers still only increase and are never reused. Before this, the create overwrote the file and the person's text was lost.
+11. The hand-edit refusal stays as specified, and its advice becomes honest. Owner's choice (2026-11-28): "Honest message now, fix later (Recommended)". No behaviour changes. The refusal's message and the README say that a restart picks the hand edit up only if the file is still a valid card file, and that an invalid card file (for example one with a frontmatter key the server does not know) stops the server from starting. A tolerant loader and picking up hand edits without a restart are a later change.
 
 ## Remaining assumptions
 
@@ -101,3 +104,6 @@ These are precision points settled while writing the specs. Correct any at appro
 4. `card.updated` lists changed field names in alphabetical order, and its key is `<card>:updated:<revision>`.
 5. A file written before this change, without `lane_revision`, reads as `lane_revision` equal to `revision`, and is not rewritten until the card next changes.
 6. How the server detects a changed file is not part of the contract.
+7. A card file that cannot be read, is missing, or is no longer a regular file counts as changed on disk: a move or an edit of that card is refused with 409 and nothing is written.
+8. The service that carries out edits checks the names of the fields it is given, so every entry point gets the same refusals. No contract change.
+9. Card files are written by writing a new file and replacing the old one in one step, so a crash cannot leave half a file. No contract change.

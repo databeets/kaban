@@ -109,14 +109,25 @@ The server still reads card files only at start (first design, decision 15). Wit
 
 So `MarkdownStore` remembers, for each card, a fingerprint of the bytes it last read or wrote: their length and SHA-256. Before writing a card, it reads the file and compares.
 
-- **If they differ, or the file is gone,** the write is refused with 409 (`error` says the file changed on disk and a restart picks the change up), and nothing is written or published. The card stays refused for moves and edits until a restart loads the file as it now is. Reads keep answering the server's copy.
+- **If they differ, or the file is gone,** the write is refused with 409 (`error` says the file changed on disk and a restart picks the change up if the file is still a valid card file; an invalid one stops the server from starting), and nothing is written or published. The card stays refused for moves and edits until a restart loads the file as it now is. Reads keep answering the server's copy.
 - **The remaining race:** between the comparison and the write, the window is a few milliseconds, and a hand save in it is lost. That is accepted until the hand-edits card brings watching and ingestion.
+- **A missing, unreadable or non-regular file** counts as changed, the same refusal (409), never a 500.
 - **Hidden files** are not involved (first slice, "Hidden entries are ignored").
+
+**Honest advice (owner's decision, 2026-11-28).** The loader is strict (first design, decision 13): a file with a frontmatter key it does not know, or that is otherwise not a valid card file, stops the server from starting. So "restart" is only safe advice for a hand edit that keeps the file valid. The message and the README say so. A tolerant loader and picking up edits without a restart are a later change, with its own card. No behaviour changes here.
 
 Rejected:
 
 - Comparing modification times alone, because editors and sync tools can keep or reset them.
 - Ingesting the hand edit as a new revision, which is the hand-edits card's whole design.
+
+**Same service, same refusals.** `BoardService.edit_card` checks the names of the fields it is given (unknown, bookkeeping and lane names are refused), not only the HTTP model, so every entry point gets the same refusals. No contract change.
+
+**Atomic writes.** A card file is written to a new file in the same folder and then renamed over the old one in one step, so a crash leaves either the old file or the new one, never half a file. The fingerprint is taken from the bytes written.
+
+### 7a. A create never overwrites a file
+
+Ids come from one counter (first design). Before using a number the create checks, under the writer lock, whether a card file for it exists in any board's cards directory, and if so takes the next number, repeating until none exists. The existing file is not touched and is read at the next start like any hand edit (valid files load; an invalid one stops the start, see decision 7). The counter moves past the skipped number, so numbers only increase. Rejected: refusing the create with 409 (a client can do nothing about it), and overwriting (the reviewer lost a person's text that way).
 
 ### 8. Telling listeners: `card.updated`, and compatibility with the two stream clients
 
@@ -188,6 +199,7 @@ The fingerprint method (length plus SHA-256) is not part of the contract. Any me
 - [The macOS app re-announces a question for a waiting card edited during an outage] → until it switches to `lane_revision` (decision 8); the effect is an extra banner, never a missed one.
 - [The web board shows stale titles and fields after edits made elsewhere, until its next list read] → within its current spec; the card-panel change handles `card.updated`.
 - [A card stays unwritable after a hand edit until a restart] → deliberate (decision 7): losing the owner's text is worse. The 409 message says what to do, and the hand-edits card removes the need for a restart.
+- [Advice to restart can end in a server that will not start, if the hand edit made the file invalid] → the message and README say a restart works only for a valid card file; a tolerant loader and edit pickup without restart are a later change (owner's decision, 2026-11-28).
 - [A hand save in the milliseconds between the fingerprint check and the write is lost] → accepted until watching arrives.
 - [Exact-key black-box checks fail on `lane_revision`] → they are updated with this change; both clients ignore unknown keys.
 - [Required `revision` makes a one-line `curl` edit two steps] → intended; the command-line client wraps it.

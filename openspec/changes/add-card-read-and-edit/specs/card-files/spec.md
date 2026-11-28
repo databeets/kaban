@@ -37,6 +37,21 @@ When a card's file on disk differs from what the server last read or wrote for i
 - **THEN** the response status is 409 with a JSON `error` body
 - **AND** the card file still holds the person's change and no event is emitted
 
+### Requirement: Missing or unreadable card file counts as changed
+A card file that is missing, cannot be read, or is no longer a regular file SHALL count as differing from what the server last read or wrote for it. A move or an edit of that card SHALL then be refused with 409 and the JSON error body, SHALL write nothing, and SHALL emit no event.
+
+#### Scenario: Card file replaced by a directory
+- **GIVEN** the server is running, card `<id>` on `alpha` is in `inbox`, and a person replaces the card's file with a directory of the same name
+- **WHEN** a client moves the card to `propose`
+- **THEN** the response status is 409 with a JSON `error` body
+- **AND** the directory is still there, no file was written in its place, and no event is emitted
+
+#### Scenario: Card file deleted
+- **GIVEN** the server is running, card `<id>` on `alpha` is at revision 1, and a person deletes the card's file
+- **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/<id>` with `{"revision": 1, "actor": "owner", "title": "X"}`
+- **THEN** the response status is 409 with a JSON `error` body
+- **AND** the file was not recreated and no event is emitted
+
 ## MODIFIED Requirements
 
 ### Requirement: File format
