@@ -28,14 +28,14 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 
 ## 4. Client
 
-- [ ] 4.1 Add `list_comments` and `add_comment` to `kaban_client/client.py` and the comment shapes to `shapes.py`; verify unit tests against a stand-in server for both requests, the exact JSON sent (no `kind` for a plain comment), and exit 6 for a malformed answer
-- [ ] 4.2 Add `card comments <id>` and `card comment <id>` to the parser and help, with `--question`, `--answers`, `--text` and `--text-file` (exactly one text source, `-` for standard input, empty file contents refused, `--question` with `--answers` refused), the board and actor settings; verify unit tests for each usage error exiting 2 without a request
-- [ ] 4.3 Add the text output of both commands to `output.py` (design decision 7): the add line, header lines with `answers <id>` and `open`, two-space indented text keeping line feeds and tabs and escaping everything else; verify unit tests for the scenarios of "Comment headers as text", "Comment text as text" and "Comment text in text output"
-- [ ] 4.4 Make `watch` print `card.commented` as text and JSON and keep `card wait` on moves only; verify unit tests with a stand-in stream for a comment line, an answer line with `answers c1`, JSON passed through unchanged, an unknown kind still skipped, and a wait that a comment does not end
-- [ ] 4.5 Refresh `cli/tests/openapi.snapshot.json` from a server with group 3 built (`uv run python scripts/snapshot_openapi.py`) and extend the contract test to the two comment paths and the new card keys; verify the contract test passes and fails when a comment route is removed from the snapshot
-- [ ] 4.6 Extend the end-to-end test that starts the real server: ask a question with `card comment --question --json`, answer it as `owner`, and see `watch --json` print the answer's event and `card comments --json` list both; verify the test passes
-- [ ] 4.7 Document `card comments`, `card comment` and the new `watch` lines in the README's client section; verify each example runs as written against a running server
-- [ ] 4.8 Run the client gate; verify all four commands exit 0
+- [x] 4.1 Add `list_comments` and `add_comment` to `kaban_client/client.py` and the comment shapes to `shapes.py`; verify unit tests against a stand-in server for both requests, the exact JSON sent (no `kind` for a plain comment), and exit 6 for a malformed answer
+- [x] 4.2 Add `card comments <id>` and `card comment <id>` to the parser and help, with `--question`, `--answers`, `--text` and `--text-file` (exactly one text source, `-` for standard input, empty file contents refused, `--question` with `--answers` refused), the board and actor settings; verify unit tests for each usage error exiting 2 without a request
+- [x] 4.3 Add the text output of both commands to `output.py` (design decision 7): the add line, header lines with `answers <id>` and `open`, two-space indented text keeping line feeds and tabs and escaping everything else; verify unit tests for the scenarios of "Comment headers as text", "Comment text as text" and "Comment text in text output"
+- [x] 4.4 Make `watch` print `card.commented` as text and JSON and keep `card wait` on moves only; verify unit tests with a stand-in stream for a comment line, an answer line with `answers c1`, JSON passed through unchanged, an unknown kind still skipped, and a wait that a comment does not end
+- [x] 4.5 Refresh `cli/tests/openapi.snapshot.json` from a server with group 3 built (`uv run python scripts/snapshot_openapi.py`) and extend the contract test to the two comment paths and the new card keys; verify the contract test passes and fails when a comment route is removed from the snapshot
+- [x] 4.6 Extend the end-to-end test that starts the real server: ask a question with `card comment --question --json`, answer it as `owner`, and see `watch --json` print the answer's event and `card comments --json` list both; verify the test passes
+- [x] 4.7 Document `card comments`, `card comment` and the new `watch` lines in the README's client section; verify each example runs as written against a running server
+- [x] 4.8 Run the client gate; verify all four commands exit 0
 
 ## 5. Web: board marker and live updates
 
