@@ -19,7 +19,7 @@ The change is done when, in a browser pointed at the app and a running Kaban ser
   - A link named `Overview` in the top bar, on every board and on the overview itself, where it is marked as the current page.
   - The page reads `GET /api/v1/overview` and shows the five groups in the server's order, as regions named `Waiting on me`, `Agents working`, `Waiting on the outside`, `Stuck` and `Recently done`, each with its count and its entries.
   - `/` still opens a board, as today. Opening the overview does not change which board `/` opens.
-- **What an entry shows.** Every entry shows its card's id, title, board name and lane name, and `Question` when the card has an open question. Then, per group:
+- **What an entry shows.** Every entry shows its card's id, title, board name and lane name (the answer's `board_name` and `lane_name`, so no board-list lookup), and `Question` when the card has an open question. Then, per group:
   - waiting on me and waiting on the outside: since when the card is in its lane;
   - agents working: the run's state (`Claimed` or `Running`), its runner (or `No runner`) and since when;
   - stuck: why, in words (`Run failed`, `Run open too long`, `Waiting to be moved`, `In <lane> too long`);

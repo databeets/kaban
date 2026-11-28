@@ -67,7 +67,7 @@ The names come from one table keyed by group id. An answer holding an unknown id
 
 `overview/Entry.tsx`, an `<li tabIndex={0}>` with `aria-label` `<id> <title>`:
 
-- **Always:** the title, the board's name from the board list (else its key), and `lane_name`.
+- **Always:** the title, `board_name` and `lane_name`, both from the answer (no lookup in the board list, no fallback for a board the list does not hold yet).
 - **Markers:** `Question` when `open_questions` is not empty; `Stuck` when `reasons` is not empty outside the `Stuck` group.
 - **Waiting on me and waiting on the outside:** a `<time dateTime>` of `lane_entered`.
 - **Agents working:** the run's state word, the runner or `No runner`, and a `<time>` of `started ?? claimed`.

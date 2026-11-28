@@ -33,6 +33,7 @@ The overview is a contract for three clients: the web page (`add-web-overview`),
   "groups": [
     {"group": "waiting-on-me", "count": 1, "entries": [
       {"card": {"id": "task-0004", "board": "build", "title": "Fix the login page", "lane": "approve", "...": "every card field of the list, no body"},
+       "board_name": "Build",
        "lane_name": "Approve",
        "lane_entered": "2026-11-26T09:12:00Z",
        "reasons": ["lane-aged"]}
@@ -47,7 +48,7 @@ The overview is a contract for three clients: the web page (`add-web-overview`),
 
 - **Top level:** exactly `at`, `last_event`, `groups`. `groups` is a list, not an object, so that its order is part of the contract and a single-group answer has the same shape.
 - **Group ids:** `waiting-on-me`, `agents-working`, `waiting-outside`, `stuck`, `recently-done`. Hyphenated, like lane slugs and run refusal reasons, so the client's forgiving lane-name rule turns `Waiting_On_Me` into an id.
-- **Entry:** exactly `card`, `lane_name`, `lane_entered`, `reasons`.
+- **Entry:** exactly `card`, `board_name`, `lane_name`, `lane_entered`, `reasons`. `board_name` is the board's display name, as `lane_name` is the lane's, so a client showing entries from several boards needs no board list and no rule for a board it has not seen yet.
   - `card` is `card_json(card, with_body=False)` plus whatever later changes add to list entries (`comment_count`, `open_questions`, `run`). It is the card list's entry by definition, so the entry follows the card object without a change here. Who is working and since when, and which run failed or ended when, is `card.run` (`id`, `state`, `runner`, `claimed_by`, `claimed`, `started`, `ended`); open questions are `card.open_questions`.
   - There is no `failed_run`: `card.run` carries its `id` and `ended`. Only `ended_by` would be extra, and no overview client needs it; `GET .../runs/<run>` has it.
   - `reasons` is computed for every entry in every group, so a client can mark a waiting card as also stuck without matching ids across groups.
@@ -55,7 +56,7 @@ The overview is a contract for three clients: the web page (`add-web-overview`),
 - **Errors:** 400 with the JSON error body, from the existing error handlers. No 404 or 409 can arise.
 - **OpenAPI:** the route declares a response model (`OverviewOut`, `GroupOut`, `EntryOut`, with `card` as the existing list-card schema), so the generated document describes the contract and both clients' contract tests can check it.
 
-**For the macOS app,** the Dock badge is `GET /api/v1/overview?group=waiting-on-me&limit=0` and `groups[0].count`. A future app that lists cards reads entries. Both are in `README.md`.
+**For the macOS app,** which shows the badge and lists the cards waiting on the owner, the read is `GET /api/v1/overview?group=waiting-on-me`: `groups[0].count` for the badge and `groups[0].entries` for the list. `limit=0` serves a client that needs counts only. Both are in `README.md`.
 
 Alternatives considered: the five groups as top-level keys (`{"waiting_on_me": {...}}`), rejected because the order would be lost in some JSON readers and a single-group answer would change shape; an entry holding only a few card fields, rejected because every client then needs a second read per card to act on it (`revision`, `previous_lane`, `run`), and the card list's entry already is "the public fields a list needs".
 

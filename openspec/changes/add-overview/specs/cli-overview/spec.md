@@ -54,7 +54,7 @@ Without `--json`, `kaban overview` SHALL print, for each group of the answer in 
 - **THEN** standard output is exactly five lines, the first holding `waiting-on-me` and `1`, and none starting with a space
 
 ### Requirement: An entry as text
-Each entry line SHALL hold the card's board, id and lane slug; then, for `agents-working`, the run's state, its runner (`-` when not set) and its `claimed`; for `stuck`, the entry's reasons joined by `,`; for every other group, the entry's `lane_entered`; then `question` when the card has an open question; and last the card's title.
+Each entry line SHALL hold the card's board key (`card.board`, the value `--board` takes, not `board_name`), id and lane slug; then, for `agents-working`, the run's state, its runner (`-` when not set) and its `claimed`; for `stuck`, the entry's reasons joined by `,`; for every other group, the entry's `lane_entered`; then `question` when the card has an open question; and last the card's title.
 
 #### Scenario: Waiting on me with a question
 - **GIVEN** card `<a>` titled `Pick a store` is in `approve` on `alpha` and has an open question

@@ -34,13 +34,18 @@ The answer SHALL have exactly the keys `at` (the server's time of the answer, in
 - **THEN** the body has exactly the keys `at`, `last_event` and `groups`, `at` matches `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`, and the `group` values of `groups` are, in order, `waiting-on-me`, `agents-working`, `waiting-outside`, `stuck` and `recently-done`, each element having exactly the keys `group`, `count` and `entries`
 
 ### Requirement: Shape of an entry
-Each entry SHALL be a JSON object with exactly the keys `card`, `lane_name`, `lane_entered` and `reasons`. `card` SHALL equal the card's entry in `GET /api/v1/boards/<board>/cards` at that moment: every card field and no `body`. `lane_name` SHALL be the `name` of the card's lane in its board's workflow.
+Each entry SHALL be a JSON object with exactly the keys `card`, `board_name`, `lane_name`, `lane_entered` and `reasons`. `card` SHALL equal the card's entry in `GET /api/v1/boards/<board>/cards` at that moment: every card field and no `body`. `board_name` SHALL be the `name` of the card's board, and `lane_name` the `name` of the card's lane in its board's workflow.
 
 #### Scenario: Keys of an entry
 - **GIVEN** card `<a>` is in `approve` on `build`
 - **WHEN** a client sends `GET /api/v1/overview` and then `GET /api/v1/boards/build/cards`
-- **THEN** group `waiting-on-me` holds one entry with exactly the keys `card`, `lane_name`, `lane_entered` and `reasons`
+- **THEN** group `waiting-on-me` holds one entry with exactly the keys `card`, `board_name`, `lane_name`, `lane_entered` and `reasons`
 - **AND** its `card` equals the entry for `<a>` in the card list, has no key `body`, and `lane_name` is `"Approve"`
+
+#### Scenario: Board name
+- **GIVEN** board `gamma` was created with the name `Document reviews` and the `document-review` example, and card `<g>` on it is in `awaiting-decision`
+- **WHEN** a client sends `GET /api/v1/overview` and `GET /api/v1/boards`
+- **THEN** the entry for `<g>` has `board_name` `"Document reviews"`, equal to the `name` of board `gamma` in the board list, and its `card` has `board` `"gamma"`
 
 #### Scenario: Lane name of a board's own workflow
 - **GIVEN** card `<f>` is in `awaiting-decision` on `docs`
@@ -282,6 +287,11 @@ Entries SHALL be ordered within each group: `waiting-on-me`, `waiting-outside` a
 `?group=<id>`, one of the five group ids, SHALL make `groups` hold only that group, with its count and entries as in the full answer.
 
 #### Scenario: The Dock badge's question
+- **GIVEN** card `<a>` is in `approve` on `build` and card `<f>` in `awaiting-decision` on `docs`
+- **WHEN** a client sends `GET /api/v1/overview?group=waiting-on-me`
+- **THEN** the response status is 200, `groups` holds exactly one element, with `group` `"waiting-on-me"` and `count` 2, and its entries are, in the group's order, those for `<a>` and `<f>`, each with its `board_name`
+
+#### Scenario: One group's count only
 - **GIVEN** card `<a>` is in `approve` on `build` and card `<f>` in `awaiting-decision` on `docs`
 - **WHEN** a client sends `GET /api/v1/overview?group=waiting-on-me&limit=0`
 - **THEN** the response status is 200 and `groups` is `[{"group": "waiting-on-me", "count": 2, "entries": []}]`

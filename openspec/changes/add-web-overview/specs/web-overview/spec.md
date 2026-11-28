@@ -71,7 +71,7 @@ The overview page SHALL show the answer's groups in its order as regions with th
 - **THEN** the list of `Waiting on me` holds two items, the first named starting with `<v>` and the second with `<a>`
 
 ### Requirement: An entry
-Each entry SHALL be a list item whose accessible name starts with the card's full id followed by its title, and SHALL show the card's title, the name of its board (its key when the page does not know the name) and the `lane_name` from the answer. It SHALL show `Question` when the card's `open_questions` is not empty.
+Each entry SHALL be a list item whose accessible name starts with the card's full id followed by its title, and SHALL show the card's title, the entry's `board_name` and its `lane_name`, both from the answer. It SHALL show `Question` when the card's `open_questions` is not empty.
 
 #### Scenario: Board, title and lane
 - **GIVEN** board `docs` has the name `Document reviews`, and card `<f>` titled `Storage design review` is in `awaiting-decision` on it
