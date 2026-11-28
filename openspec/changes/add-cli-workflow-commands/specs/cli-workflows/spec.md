@@ -261,6 +261,11 @@ A workflow file whose first character other than white space is `{` SHALL be rea
 - **WHEN** the checker runs `kaban workflow replace --workflow-file <file> --board alpha --actor owner --url http://127.0.0.1:Q` with each file
 - **THEN** each run exits 2, standard output is empty, and the stand-in has received no request
 
+#### Scenario: A brace-first file that is not JSON
+- **GIVEN** a stand-in on port `Q` records every request it receives, and a file holds `{start: todo, lanes: []}` (a YAML flow mapping with unquoted keys, which is not valid JSON)
+- **WHEN** the checker runs `kaban workflow replace --workflow-file <that file> --board alpha --actor owner --url http://127.0.0.1:Q`
+- **THEN** the exit code is 2, standard output is empty, standard error is not empty, and the stand-in has received no request
+
 ### Requirement: A workflow file that cannot be read
 A workflow file that is missing or cannot be read, is not valid UTF-8, is empty or only white space and comments, or does not hold one mapping at its top SHALL exit 2 without a request, with a message on standard error. This SHALL hold for `--workflow-file -` and standard input too.
 
