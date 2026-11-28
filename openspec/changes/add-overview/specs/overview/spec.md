@@ -266,7 +266,7 @@ Entries SHALL be ordered within each group: `waiting-on-me`, `waiting-outside` a
 - **THEN** the entries of group `agents-working` hold, in order, `<m>` and `<p>`
 
 ### Requirement: Entries per group
-`?limit=<n>`, a whole number from 0 to 500 written in decimal digits, SHALL cap the entries of each group at the first `n` in its order; without it the cap SHALL be 100. `count` SHALL always be the number of cards in the group.
+`?limit=<n>`, a whole number from 0 to 500 written as `0` or as decimal digits without a leading zero (`^(0|[1-9][0-9]*)$`), SHALL cap the entries of each group at the first `n` in its order; without it the cap SHALL be 100. `count` SHALL always be the number of cards in the group.
 
 #### Scenario: More cards than the cap
 - **GIVEN** board `alpha` has the default workflow and 101 cards in `approve`
@@ -297,10 +297,10 @@ Entries SHALL be ordered within each group: `waiting-on-me`, `waiting-outside` a
 - **THEN** the response status is 200 and `groups` is `[{"group": "waiting-on-me", "count": 2, "entries": []}]`
 
 ### Requirement: Invalid parameters are refused
-A request whose `limit` is not a whole number from 0 to 500 written in decimal digits, whose `group` is not one of the five ids, or that gives `limit` or `group` more than once, SHALL be refused with 400 and the JSON error body.
+A request whose `limit` is not a whole number from 0 to 500 written as `0` or as decimal digits without a leading zero, whose `group` is not one of the five ids, or that gives `limit` or `group` more than once, SHALL be refused with 400 and the JSON error body.
 
 #### Scenario: Bad limits
-- **WHEN** a client sends `GET /api/v1/overview?limit=501`, then `?limit=-1`, then `?limit=ten`, then `?limit=1.5`, then `?limit=1&limit=2`
+- **WHEN** a client sends `GET /api/v1/overview?limit=501`, then `?limit=-1`, then `?limit=ten`, then `?limit=1.5`, then `?limit=1&limit=2`, then `?limit=007`, then `?limit=+1`, then `?limit=`
 - **THEN** each response status is 400 with a JSON `error` body
 
 #### Scenario: Unknown group
@@ -388,9 +388,10 @@ With identity on (the `actor-identity` spec), `GET /api/v1/overview` SHALL be an
 - **THEN** each response status is 200 and group `waiting-on-me` holds `<a>`
 
 ### Requirement: Answer time
-With 10 boards of 200 cards each, spread over every lane kind, and a run on every card in an `agent` lane, `GET /api/v1/overview` SHALL answer within one second.
+With 10 boards of 200 cards each, spread over every lane kind, and a run on every card in an `agent` lane, `GET /api/v1/overview` SHALL answer within one second, and so SHALL `GET /api/v1/overview?group=waiting-on-me&limit=0`, the read a badge makes.
 
 #### Scenario: Two thousand cards
 - **GIVEN** 10 boards with the `factory` example, each holding 200 cards spread over its lanes through the API, and a claim on every card in `propose` or `implement`
 - **WHEN** a client sends `GET /api/v1/overview`
 - **THEN** the response arrives within one second of the request, and the sum of the `count` values of `waiting-on-me` and `agents-working` equals the number of cards in `approve`, `verify` and `needs-input` plus the number of claims
+- **AND** `GET /api/v1/overview?group=waiting-on-me&limit=0`, sent next, also arrives within one second of the request

@@ -97,6 +97,24 @@ On a 200 answer the app SHALL close the dialog, drop the board from the top bar 
 - **WHEN** the user deletes `beta` through the dialog and then goes back in the browser history
 - **THEN** the path is `/boards/alpha` and the page shows `alpha`'s lanes
 
+### Requirement: Focus after a delete
+When the page's own delete has succeeded and its dialog closes, and when the shown board is deleted elsewhere while a dialog or the card panel is open, keyboard focus SHALL go to the board menu control `More`, never to the page body. When no board is left and the page shows `No boards yet` with the create-board form (`web-boards`) and no `More`, focus SHALL go to that form's field `Key`.
+
+#### Scenario: Focus after the page's own delete
+- **GIVEN** boards `alpha` and `beta` exist and the user is on `/boards/beta`
+- **WHEN** the user deletes `beta` through the dialog and the API answers 200
+- **THEN** within two seconds the dialog is closed and keyboard focus is on `More`
+
+#### Scenario: Focus after a delete elsewhere with the panel open
+- **GIVEN** boards `alpha` and `beta` exist and the user is on `/boards/alpha/cards/<a>` with the card panel open and focus inside it
+- **WHEN** a client deletes `alpha` through the API
+- **THEN** within two seconds of the API's response no card panel is shown and keyboard focus is on `More`
+
+#### Scenario: Focus when the last board is deleted elsewhere
+- **GIVEN** `alpha` is the only board and the user is on `/boards/alpha/cards/<a>` with the card panel open and focus inside it
+- **WHEN** a client deletes `alpha` through the API
+- **THEN** within two seconds of the API's response the page shows `No boards yet` and keyboard focus is on the field `Key`
+
 ### Requirement: Deleting the last board
 When the deleted board was the last one, the app SHALL show `No boards yet` and the create-board form, no board in the top bar and no lanes.
 
