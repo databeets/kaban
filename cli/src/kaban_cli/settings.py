@@ -174,3 +174,77 @@ def check_token_transport(address: str, token: Token | None) -> None:
             f"will not send the access token from {token.source} over plain http "
             "to a host other than 127.0.0.1 or localhost; use https"
         )
+
+
+# The MCP program (add-mcp-server)
+
+
+def optional_card(flag: str | None, env: Mapping[str, str]) -> str | None:
+    """`--card`, else `KABAN_CARD`, else none; empty counts as unset."""
+    return flag or _setting(env, "KABAN_CARD")
+
+
+def optional_run(flag: str | None, env: Mapping[str, str]) -> str | None:
+    """`--run`, else `KABAN_RUN`, else none; empty counts as unset."""
+    return flag or _setting(env, "KABAN_RUN")
+
+
+@dataclass(frozen=True)
+class Session:
+    """What a `kaban mcp` process was started with, fixed for its life.
+
+    `board` is `None` exactly when `all_boards`; `actor` is `None` only when a
+    token is set, whose actor the server then takes. The token is left out of
+    `repr`, so it cannot leak into a message or a traceback.
+    """
+
+    address: str
+    board: str | None
+    all_boards: bool
+    card: str | None
+    run: str | None
+    actor: str | None
+    token: Token | None = field(default=None, repr=False)
+
+
+def mcp_session(
+    *,
+    url: str | None,
+    board: str | None,
+    all_boards: bool,
+    card: str | None,
+    run: str | None,
+    actor: str | None,
+    env: Mapping[str, str],
+) -> Session:
+    """The session of `kaban mcp`, or a `UsageError` for every start-up refusal.
+
+    The token settings are read and checked here, at start, because every
+    session may write. No message holds the token.
+    """
+    address = server_address(url, env)
+    if all_boards and board:
+        raise UsageError("give --board or --all-boards, not both")
+    chosen = None if all_boards else optional_board(board, env)
+    if not all_boards and chosen is None:
+        raise UsageError("no board: give --board, set KABAN_BOARD, or --all-boards")
+    card_id = optional_card(card, env)
+    run_id = optional_run(run, env)
+    if all_boards and (card_id is not None or run_id is not None):
+        raise UsageError(
+            "a card or run (--card, KABAN_CARD, --run, KABAN_RUN) needs one "
+            "board, not --all-boards"
+        )
+    if run_id is not None and card_id is None:
+        raise UsageError(
+            "a run (--run or KABAN_RUN) needs a card (--card or KABAN_CARD)"
+        )
+    token = token_from(env)
+    check_token_transport(address, token)
+    acting = optional_actor(actor, env)
+    if acting is None and token is None:
+        raise UsageError(
+            f"no actor: give --actor, set KABAN_ACTOR, or set {TOKEN_SETTING} "
+            f"or {TOKEN_FILE_SETTING}"
+        )
+    return Session(address, chosen, all_boards, card_id, run_id, acting, token)

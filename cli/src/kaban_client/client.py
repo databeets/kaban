@@ -210,11 +210,12 @@ class Client:
         actor: str | None,
         state: str,
         note: str | None = None,
-        cost_usd: JsonNumber | None = None,
+        cost_usd: JsonNumber | int | float | None = None,
         question: str | None = None,
     ) -> JsonObject:
         """Mark a run running or report its outcome. Each optional key is sent
-        only when given; `cost_usd` goes out as the number it was written as."""
+        only when given; a `JsonNumber` cost goes out as the number it was written
+        as, an `int` or `float` as JSON writes it."""
         body: JsonObject = {**_actor(actor), "state": state}
         if note is not None:
             body["note"] = note
@@ -531,7 +532,10 @@ def _answer_error(address: str, status: int, raw: bytes) -> ClientError:
         run = parsed.get("run")
         if not (status == 409 and isinstance(run, dict)):
             run = None
-        return ApiRefused(status, parsed["error"], card, lanes, run)
+        reason = parsed.get("reason")
+        if not (status == 409 and isinstance(reason, str)):
+            reason = None
+        return ApiRefused(status, parsed["error"], card, lanes, run, reason)
     return UnexpectedAnswer(
         f"{address} answered {status}, which is not a Kaban API answer", status
     )

@@ -24,7 +24,8 @@ class ApiRefused(ClientError):
     the list of lanes that still hold cards, for a 409 that sent one (a
     workflow replacement), else `None`. `run` is the run of the card's current
     visit, for a 409 that sent one (a claim refused with `run-exists`), else
-    `None`.
+    `None`. `reason` is the body's `reason` text, for a 409 that sent one (a
+    runs file changed by hand: `file-changed`), else `None`.
     """
 
     def __init__(
@@ -34,11 +35,13 @@ class ApiRefused(ClientError):
         card: dict[str, Any] | None = None,
         lanes: list[str] | None = None,
         run: dict[str, Any] | None = None,
+        reason: str | None = None,
     ) -> None:
         super().__init__(message, status)
         self.card = card
         self.lanes = lanes
         self.run = run
+        self.reason = reason
 
 
 class Unreachable(ClientError):
