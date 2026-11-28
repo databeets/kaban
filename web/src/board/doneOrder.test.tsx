@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { drag } from "../test/drag";
 import { iso, makeCard } from "../test/factory";
-import { FakeServer, board, renderApp, settle } from "../test/harness";
+import { FakeServer, board, laneCount, renderApp, settle } from "../test/harness";
 import type { Card } from "../api/types";
 import { documentReview, factory } from "../workflow/fixtures";
 import type { Workflow } from "../workflow/types";
@@ -108,6 +108,18 @@ describe("the order of a done lane when it opens", () => {
     await user.click(openRail("Archive"));
     await user.click(screen.getByRole("button", { name: "Show 2 older than a week" }));
     expect(idsIn("Archive")).toEqual(["task-0003", "task-0001", "task-0002"]);
+  });
+});
+
+describe("a card whose time cannot be read", () => {
+  test("is shown last in the lane and the count matches the list", async () => {
+    const { user } = await open([
+      makeCard({ id: "task-0001", lane: "archive", updated: "not a time" }),
+      makeCard({ id: "task-0002", lane: "archive", updated: iso(HOUR) }),
+    ]);
+    await user.click(openRail("Archive"));
+    expect(idsIn("Archive")).toEqual(["task-0002", "task-0001"]);
+    expect(laneCount("Archive")).toBe("2/2");
   });
 });
 

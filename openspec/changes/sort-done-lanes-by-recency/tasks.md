@@ -28,3 +28,7 @@ A separate verifier writes the external browser checks from the scenarios in `sp
 - [x] 5.1 Run the quality gate; verify every command exits 0
 - [x] 5.2 With `npm run build` and a running server, by hand in a browser: on a board with the default workflow, move three cards to Archive through the API with `curl`, a second or more apart and not in card-number order, and open the Archive rail; verify they are listed newest first; edit the last one listed through the API and verify it moves to the top within two seconds and that a focused card keeps focus; verify Propose still lists by card number
 - [x] 5.3 With the same server, create a board with the `document-review` example, bring two cards to `decided` a second or more apart, and verify the `Decided` rail lists the later one first; send `GET /api/v1/boards/<board>/cards?lane=decided` and verify it lists them by ascending card number
+
+## 6. Review follow-up
+
+- [x] 6.1 Parse each card's `updated` once per derivation, and show a card whose `updated` cannot be read last in the recent part of a done lane; verify derive and rendered-lane tests pass

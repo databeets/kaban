@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { makeCard } from "../test/factory";
 import type { Card } from "../api/types";
-import { WEEK_MS, deriveBoard } from "./derive";
+import { compareCardIds } from "../api/ids";
+import { WEEK_MS, countText, deriveBoard } from "./derive";
 import { defaultWorkflow } from "../workflow/fixtures";
 import { MARKER_MS, initialState } from "./state";
 import type { BoardState } from "./state";
@@ -225,6 +226,35 @@ describe("done lane order", () => {
     );
     expect(ids(view.recent["archive"] ?? [])).toEqual(["task-0003", "task-0004"]);
     expect(ids(view.older["archive"] ?? [])).toEqual(["task-0001", "task-0002", "task-0005"]);
+  });
+
+  test("a card whose time cannot be read is shown last in the recent part and counted", () => {
+    const view = deriveBoard(
+      stateOf([
+        makeCard({ id: "task-0001", lane: "archive", updated: "not a time" }),
+        archived("task-0002", 600),
+        archived("task-0003", 9 * 24 * 3600),
+      ]),
+      NOW,
+    );
+    expect(ids(view.recent["archive"] ?? [])).toEqual(["task-0002", "task-0001"]);
+    expect(ids(view.older["archive"] ?? [])).toEqual(["task-0003"]);
+    expect(countText(view, "archive")).toBe("2/3");
+  });
+
+  test("a few thousand cards come out as the simple rule orders them", () => {
+    const cards = Array.from({ length: 3000 }, (_, index) =>
+      makeCard({
+        id: `task-${String(index + 1).padStart(4, "0")}`,
+        lane: "archive",
+        updated: at((index * 7919) % 50),
+      }),
+    );
+    const expected = [...cards]
+      .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated) || compareCardIds(b.id, a.id))
+      .map((card) => card.id);
+    const view = deriveBoard(stateOf(cards), NOW);
+    expect(ids(view.lanes["archive"] ?? [])).toEqual(expected);
   });
 
   test("a queue lane, an agent lane and its blocked list stay in card number order", () => {
