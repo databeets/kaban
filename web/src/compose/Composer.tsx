@@ -37,8 +37,8 @@ export function Composer({
   /** Changes whenever `New card` is activated again, to refocus the title. */
   focusSeq: number;
   /**
-   * Which control of the composer last had the focus, by position: kept by `Board` so that a
-   * composer drawn again in another lane puts the focus back in the same field.
+   * Which control of the composer holds the focus, by position, or `null` when none does: kept by
+   * `Board` so that a composer drawn again in another lane puts the focus back in the same field.
    */
   focusRef: MutableRefObject<number | null>;
   onClose: () => void;
@@ -59,12 +59,13 @@ export function Composer({
     Array.from(
       form.current?.querySelectorAll<HTMLElement>("input, select, textarea, button") ?? [],
     );
-  // Drawn for the first time, the composer puts the focus back where it was, else in `Title`.
+  // Drawn, the composer puts the focus back in the field that held it. `Board` sets the first
+  // field (`Title`) when the composer is closed, so a real open starts there; a composer drawn
+  // again while the focus was elsewhere takes none.
   useEffect(() => {
     const index = focusRef.current;
     const all = form.current?.querySelectorAll<HTMLElement>("input, select, textarea, button");
-    const remembered = index === null ? undefined : all?.[index];
-    (remembered ?? title.current)?.focus();
+    if (index !== null) all?.[index]?.focus();
   }, [focusRef]);
   const seen = useRef(focusSeq);
   useEffect(() => {

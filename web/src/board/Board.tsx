@@ -86,7 +86,11 @@ export function Board({
   const [draft, dispatchDraft] = useReducer(draftReducer, undefined, initialDraft);
   const [loadError, setLoadError] = useState<Failure | null>(null);
   const folds = useFolds(state.workflow);
-  const composerFocus = useRef<number | null>(null);
+  /** The control of the composer that holds the focus; a closed composer starts at `Title`. */
+  const composerFocus = useRef<number | null>(0);
+  useEffect(() => {
+    if (!composerOpen) composerFocus.current = 0;
+  }, [composerOpen]);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [navigatorShown, setNavigatorShown] = useState(false);
   const [, setLayoutTick] = useState(0);
@@ -417,6 +421,17 @@ export function Board({
   // lane's heading takes it.
   const focusedLane = useRef<string | null>(null);
   useEffect(() => {
+    // Focus dropped to nothing while its element is still there (a click on empty space): nothing
+    // is remembered. An element removed from under the focus keeps its lane remembered.
+    const onBlur = (event: FocusEvent) => {
+      const target = event.target;
+      if (event.relatedTarget !== null || !(target instanceof Element)) return;
+      setTimeout(() => {
+        if (document.activeElement === document.body && target.isConnected) {
+          focusedLane.current = null;
+        }
+      }, 0);
+    };
     const onFocus = (event: FocusEvent) => {
       const target = event.target;
       focusedLane.current =
@@ -425,8 +440,10 @@ export function Board({
           : null;
     };
     document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onBlur);
     return () => {
       document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("focusout", onBlur);
     };
   }, []);
   useEffect(() => {
@@ -434,7 +451,10 @@ export function Board({
     const active = document.activeElement;
     if (lane === null || (active !== null && active !== document.body)) return;
     const root = boardRef.current;
-    const rail = root?.querySelector<HTMLElement>(`[data-lane="${lane}"] .rail`);
+    const held = root?.querySelector(`[data-lane="${lane}"]`);
+    const rail = held?.querySelector<HTMLElement>(".rail");
+    // Only a lane the replacement took away, or turned into a closed rail, takes the focus along.
+    if (held !== null && held !== undefined && rail === null) return;
     const first = root?.querySelector("[data-lane]");
     (rail ?? first?.querySelector<HTMLElement>("h2, .rail"))?.focus({ preventScroll: true });
   }, [state.workflow]);
@@ -486,7 +506,15 @@ export function Board({
     openRails: folds.openRails,
     olderShown: folds.olderShown,
     openRail: folds.openRail,
-    closeRail: folds.closeRail,
+    closeRail: (slug) => {
+      // Closing the start lane's rail closes the composer in it, as Escape does.
+      if (composerOpen && slug === view.workflow.start) {
+        composerFocus.current = null;
+        dispatchDraft({ type: "reset" });
+        onComposerClose();
+      }
+      folds.closeRail(slug);
+    },
     toggleOlder: folds.toggleOlder,
   };
 

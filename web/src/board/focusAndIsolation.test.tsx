@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { dragOver } from "../test/drag";
@@ -68,6 +68,49 @@ describe("the composer's focus through a replacement", () => {
     expect(within(lane("Backlog")).getByLabelText<HTMLInputElement>("Title").value).toBe(
       "Half typed",
     );
+  });
+});
+
+describe("focus that was elsewhere is not moved by a replacement", () => {
+  test("a card keeps the focus when the composer moves to a new start lane", async () => {
+    const { server, page, user } = await openWith("docs", documentReview, [
+      makeCard({ id: A, board: "docs", lane: "drafted" }),
+    ]);
+    await user.click(screen.getByRole("button", { name: /New card/ }));
+    await user.type(screen.getByLabelText("Title"), "Half typed");
+    card(A).focus();
+    await page.deliver(server.replaceWorkflow("docs", withStart(documentReview, "revising")));
+    expect(within(lane("Revising")).getByLabelText<HTMLInputElement>("Title").value).toBe(
+      "Half typed",
+    );
+    expect(document.activeElement).toBe(card(A));
+  });
+
+  test("focus dropped to the body is not pulled back by a rename of another lane", async () => {
+    const { server, page } = await openWith("docs", documentReview, [
+      makeCard({ id: A, board: "docs", lane: "drafted" }),
+    ]);
+    card(A).focus();
+    card(A).blur();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const renamed = variant(documentReview, (copy) => {
+      for (const found of copy.lanes) {
+        if (found.slug === "revising") found.name = "Rewriting";
+      }
+    });
+    await page.deliver(server.replaceWorkflow("docs", renamed));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("a lane that survives open is left alone even if it lost the focused card", async () => {
+    const { server, page } = await openWith("docs", documentReview, [
+      makeCard({ id: A, board: "docs", lane: "drafted" }),
+    ]);
+    card(A).focus();
+    await page.deliver(server.replaceWorkflow("docs", withStart(documentReview, "revising")));
+    expect(document.activeElement).toBe(card(A));
   });
 });
 

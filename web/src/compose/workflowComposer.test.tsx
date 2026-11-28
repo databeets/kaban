@@ -5,6 +5,10 @@ import { FakeServer, board, laneCount, renderApp, settle } from "../test/harness
 import { documentReview, variant } from "../workflow/fixtures";
 
 const lane = (name: string) => screen.getByRole("group", { name });
+const railStart = variant(documentReview, (copy) => {
+  const drafted = copy.lanes.find((candidate) => candidate.slug === "drafted");
+  if (drafted !== undefined) drafted.display = "rail";
+});
 
 describe("the composer in the start lane", () => {
   test("opens in Drafted on a document-review board, with focus in Title", async () => {
@@ -32,23 +36,31 @@ describe("the composer in the start lane", () => {
     expect(screen.getByRole("status").textContent).toContain("added to Drafted");
   });
 
-  test("a start lane shown as a closed rail opens, and its draft survives closing the rail", async () => {
-    const asRail = variant(documentReview, (copy) => {
-      const drafted = copy.lanes.find((candidate) => candidate.slug === "drafted");
-      if (drafted !== undefined) drafted.display = "rail";
-    });
+  test("a start lane shown as a closed rail opens for the composer", async () => {
     const server = new FakeServer([board("queue1")]);
-    server.workflows["queue1"] = asRail;
+    server.workflows["queue1"] = railStart;
     await renderApp(server, { path: "/boards/queue1" });
     expect(screen.getByRole("button", { name: "Open Drafted, 0" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /New card/ }));
     const title = within(lane("Drafted")).getByLabelText("Title");
     expect(document.activeElement).toBe(title);
-    await userEvent.type(title, "Half typed");
+  });
+
+  test("closing that rail closes the composer without a request and focuses the open control", async () => {
+    const server = new FakeServer([board("queue1")]);
+    server.workflows["queue1"] = railStart;
+    await renderApp(server, { path: "/boards/queue1" });
+    await userEvent.click(screen.getByRole("button", { name: /New card/ }));
+    await userEvent.type(within(lane("Drafted")).getByLabelText("Title"), "Half typed");
     await userEvent.click(screen.getByRole("button", { name: "Close Drafted" }));
+    await settle(8);
     expect(screen.queryByLabelText("Title")).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: /Open Drafted/ }));
-    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Half typed");
+    expect(server.count("createCard")).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open Drafted, 0" }));
+    await userEvent.click(screen.getByRole("button", { name: "Open Drafted, 0" }));
+    expect(screen.queryByLabelText("Title")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /New card/ }));
+    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("");
   });
 });
 
