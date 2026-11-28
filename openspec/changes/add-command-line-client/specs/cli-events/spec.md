@@ -55,7 +55,7 @@ With `--json`, `watch` SHALL print each event as one line holding the event's JS
 - **THEN** the exit code is 4 and standard output is empty
 
 ### Requirement: Wait for a lane
-`kaban card wait <id> <lane>` SHALL exit 0 once the card is in that lane: at once if it already is, otherwise within two seconds of the response to the change that moves it there. On success it SHALL print the card: one line holding its id and lane, or with `--json` the card object as the API lists it.
+`kaban card wait <id> <lane>` SHALL exit 0 once the card is in that lane: at once if it already is, otherwise within two seconds of the response to the change that moves it there. On success it SHALL print the card as the API lists it at that point: one line holding its id and lane, or with `--json` the card object. A card that has already left the awaited lane again is still a success, printed with its current lane.
 
 #### Scenario: Already in the lane
 - **GIVEN** a card `<id>` in `propose` on board `alpha`
@@ -72,8 +72,16 @@ With `--json`, `watch` SHALL print each event as one line holding the event's JS
 - **WHEN** the card is moved through the API to `needs-input`
 - **THEN** the command exits 0 within two seconds of the response
 
+#### Scenario: The card has moved on before it is printed
+- **GIVEN** a stand-in on port `Q`, started afresh for each run, answers:
+  - `GET /api/v1/events/stream?board=alpha` with 200, `Content-Type: text/event-stream` and a comment line at once, one second later a `card.moved` message whose data is `{"id": "e1", "at": "2026-01-02T03:04:05Z", "source": "board", "kind": "card.moved", "board": "alpha", "card": "task-0001", "lane": "propose", "from": "inbox", "revision": 2, "key": "task-0001:propose:2", "actor": "owner"}`, and after that only a comment line every five seconds;
+  - `GET /api/v1/boards/alpha/cards?lane=propose` with 200 and `{"cards": []}`;
+  - `GET /api/v1/boards/alpha/cards` with 200 and `{"cards": [{"id": "task-0001", "lane": "inbox", "title": "A", "revision": 1}]}` until that message is sent, and with the same card in `verify` at revision 3 after it
+- **WHEN** the checker runs `kaban card wait task-0001 propose --board alpha --url http://127.0.0.1:Q --json`, and again without `--json`
+- **THEN** each run exits 0 within three seconds of its start; the first prints one JSON object with `id` `"task-0001"` and `lane` `"verify"`, the second one line holding `task-0001` and `verify`
+
 ### Requirement: Wait survives a reconnect
-When the connection to the stream is lost while `card wait` runs, it SHALL keep trying to reconnect until it succeeds or its time runs out, and after each reconnect SHALL check the card's lane again.
+Once `card wait` has had an HTTP answer from the server, when the connection to the stream is lost it SHALL keep trying to reconnect until it succeeds or its time runs out, and after each reconnect SHALL check the card's lane again. Before its first answer, a server that cannot be reached SHALL end it with exit 3, as for every command (`cli-basics`, "Server unreachable"), with or without `--timeout`, unless the time limit passes first.
 
 #### Scenario: Server restarted while waiting
 - **GIVEN** a card `<id>` in `inbox` on board `alpha`, and `kaban card wait <id> verify --board alpha` is running
@@ -84,6 +92,11 @@ When the connection to the stream is lost while `card wait` runs, it SHALL keep 
 - **GIVEN** a card `<id>` in `inbox` on board `alpha`, and `kaban card wait <id> verify --board alpha` is running
 - **WHEN** the server is stopped and started again on the same port and data directory, and the card is moved through the API to `verify` before the command has reconnected
 - **THEN** the command exits 0 within five seconds of the server's restart
+
+#### Scenario: Unreachable at the start
+- **GIVEN** nothing listens on port `Z`
+- **WHEN** the checker runs `kaban card wait task-0001 propose --board alpha --url http://127.0.0.1:Z`, and again with `--timeout 60` added
+- **THEN** each run exits 3 within 15 seconds of its start, standard output is empty and standard error contains `127.0.0.1:Z`
 
 ### Requirement: Wait time limit
 With `--timeout <seconds>` (a positive number), `card wait` SHALL exit 7, printing nothing on standard output, when the card is not in the lane within that time. Without it, `card wait` SHALL wait without limit. A timeout that is not a positive number SHALL exit 2 without a request.
@@ -96,6 +109,24 @@ With `--timeout <seconds>` (a positive number), `card wait` SHALL exit 7, printi
 #### Scenario: Bad timeouts
 - **WHEN** the checker runs `kaban card wait task-0001 archive --board alpha --timeout 0`, then with `--timeout -1`, then with `--timeout soon`
 - **THEN** each run exits 2
+
+### Requirement: The time limit is on the clock
+`--timeout` SHALL limit the whole call, from the command's start: when the time passes, `card wait` SHALL exit 7 with nothing on standard output, whatever it is doing, also while the stream keeps sending comment lines or events that are not the awaited one, and while a request is still waiting for its answer. An exit for another reason before the limit (such as 3, 4 or 1) is not changed.
+
+#### Scenario: A stream that keeps talking
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/events/stream?board=alpha` with 200, `Content-Type: text/event-stream`, and a comment line every 0.2 seconds for as long as the connection is open; `GET /api/v1/boards/alpha/cards?lane=archive` with 200 and `{"cards": []}`; and `GET /api/v1/boards/alpha/cards` with 200 and `{"cards": [{"id": "task-0001", "lane": "inbox", "title": "A", "revision": 1}]}`
+- **WHEN** the checker runs `kaban card wait task-0001 archive --board alpha --url http://127.0.0.1:Q --timeout 3`
+- **THEN** the exit code is 7, between 3 and 6 seconds after the start, and standard output is empty
+
+#### Scenario: Events for other cards
+- **GIVEN** cards `<id>` and `<other>` in `inbox` on board `alpha`, and the checker moves `<other>` through the API between `inbox` and `propose` every half second
+- **WHEN** the checker runs `kaban card wait <id> archive --board alpha --timeout 3`
+- **THEN** the exit code is 7, between 3 and 6 seconds after the start, and standard output is empty
+
+#### Scenario: A silent server and a short limit
+- **GIVEN** a stand-in on port `Q` accepts connections but never answers
+- **WHEN** the checker runs `kaban card wait task-0001 propose --board alpha --url http://127.0.0.1:Q --timeout 3`
+- **THEN** the exit code is 7, between 3 and 6 seconds after the start, and standard output is empty
 
 ### Requirement: Wait refusals
 `card wait` SHALL exit 4 when the board does not exist or the card is not on it, and exit 1 when the server refuses the lane, before waiting.

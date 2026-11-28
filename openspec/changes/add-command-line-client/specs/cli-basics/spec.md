@@ -22,6 +22,36 @@ The client SHALL be run as `kaban <command> [arguments] [options]`, with the com
 - **WHEN** the checker runs `kaban card add "A" --board alpha --colour red`
 - **THEN** the exit code is 2 and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
 
+### Requirement: Help with JSON output
+When `--json` is given as an option, asking for help with `--help` or `-h`, before or after a command, SHALL be a usage error: exit 2, nothing on standard output, one JSON error object on standard error, and no request sent. Without `--json`, help goes to standard output with exit 0.
+
+#### Scenario: Help refused with JSON
+- **WHEN** the checker runs `kaban --help --json`, then `kaban card add --help --json --board alpha`, then `kaban board list -h --json`
+- **THEN** each run exits 2, standard output is empty, and standard error is one JSON object whose `error` is a non-empty string and whose `status` is `null`
+
+#### Scenario: A help flag as a title creates nothing
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add "--help" --board alpha --json`
+- **THEN** the exit code is 2, standard output is empty, and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+### Requirement: Option values are literal
+The value of an option that takes one SHALL be the argument that follows the option, or the text after `=` in `--option=value`, taken exactly as given, also when it starts with `-` or is the name of another option. Such a value SHALL never be read as an option.
+
+#### Scenario: Values that look like options
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" --board alpha --body "-v" --json`, then `kaban card add "B" --board alpha --body "--help" --json`
+- **THEN** each run exits 0 and prints a card object, the first with `body` `"-v"` and the second with `body` `"--help"`, and the API lists both cards
+
+#### Scenario: A value named like a flag
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" --board alpha --goal --json`
+- **THEN** the exit code is 0, standard output starts with the new card's id, and the card's `goal` through the API is `"--json"`
+
+#### Scenario: A negative number is a value
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" --board alpha --impact -1`
+- **THEN** the exit code is 1 (the server's refusal, not a usage error) and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
 ### Requirement: No command given
 Run with no command, the client SHALL exit 2 without a request, write nothing to standard output, and write a usage message to standard error that names the commands and says that a server is started with `kaban-server`.
 
@@ -71,7 +101,7 @@ The client SHALL connect to the server directly, ignoring `HTTP_PROXY`, `HTTPS_P
 - **THEN** the exit code is 0
 
 ### Requirement: Server unreachable
-When no HTTP answer arrives (nothing listens, the name does not resolve, or no answer within 10 seconds), the client SHALL exit 3 with a message on standard error that names the address it tried.
+When no complete HTTP answer arrives, the client SHALL exit 3 with a message on standard error that names the address it tried. No answer means: nothing listens, the name does not resolve, or the whole answer (status line to last body byte; for the event stream, its status line and headers) is not in within 10 seconds of the request's start, on the clock, even while bytes keep arriving. `card wait` does this until its first answer (`cli-events` spec).
 
 #### Scenario: Nothing listens
 - **GIVEN** nothing listens on port `Z`
@@ -82,6 +112,11 @@ When no HTTP answer arrives (nothing listens, the name does not resolve, or no a
 - **GIVEN** a stand-in on port `Q` accepts connections but never answers
 - **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q`
 - **THEN** the exit code is 3, between 10 and 15 seconds after the start
+
+#### Scenario: An answer that trickles in
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards` with status 200, `Content-Type: application/json` and `Content-Length: 100`, and then sends one space character every second
+- **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q`
+- **THEN** the exit code is 3, between 10 and 15 seconds after the start, standard output is empty and standard error contains `127.0.0.1:Q`
 
 ### Requirement: Board setting
 `card list`, `card add`, `card move` and `card wait` SHALL act on the board named by `--board`, else by the setting `KABAN_BOARD`. When neither is set, they SHALL exit 2 without a request.
@@ -140,7 +175,7 @@ Wherever the client takes a lane, it SHALL lowercase the value and replace each 
 - **THEN** the exit code is 1 and the card's `lane` through the API is still `inbox`
 
 ### Requirement: Text is sent unchanged
-Apart from lane names, the client SHALL send every text argument exactly as given, without trimming or other changes, and SHALL leave refusing text to the server.
+Apart from lane names, the client SHALL send every text argument exactly as given, without trimming or other changes, and SHALL leave refusing text to the server. A positional argument (a title, key, name, id or lane) that starts with `-` SHALL come after `--`. Before `--`, every argument that starts with `-` and is not an option's value is read as an option, and one the command does not have exits 2 without a request. `kaban --help` and `kaban card add --help` say so.
 
 #### Scenario: Accents and emoji
 - **GIVEN** a board `alpha` exists
@@ -151,6 +186,38 @@ Apart from lane names, the client SHALL send every text argument exactly as give
 - **GIVEN** a board `alpha` exists
 - **WHEN** the checker runs `kaban card add` with the title `A` followed by a line feed and `B`, and `--board alpha`
 - **THEN** the exit code is 1 and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+#### Scenario: A title that starts with a dash
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add --board alpha -- "-WIP"`
+- **THEN** the exit code is 0 and the card's `title` through the API is exactly `-WIP`
+
+#### Scenario: Dash text before the separator
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add "-WIP" --board alpha`, then `kaban card add "-5" --board alpha`, then `kaban card add "-" --board alpha`
+- **THEN** each run exits 2, standard output is empty, and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+#### Scenario: The help names the separator
+- **WHEN** the checker runs `kaban --help`, then `kaban card add --help`
+- **THEN** each run exits 0 and its standard output contains `kaban card add -- "-WIP"`
+
+### Requirement: Arguments are UTF-8
+Every argument, including the path given to `--body-file`, SHALL be valid UTF-8. An argument that is not SHALL be a usage error: exit 2, nothing on standard output, one line on standard error (one JSON error object with `--json`), and no request sent.
+
+#### Scenario: A title that is not UTF-8
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add` with a title made of the bytes `41 FF` and `--board alpha`, then the same with `--json` added
+- **THEN** each run exits 2 and standard output is empty; standard error is exactly one line, in the second run one JSON object with `status` `null`; and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+#### Scenario: A body file path that is not UTF-8
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" --board alpha --body-file` with a path that holds the byte `FF`
+- **THEN** the exit code is 2, standard output is empty, standard error is exactly one line, and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+#### Scenario: Nothing is sent
+- **GIVEN** a stand-in on port `Q` records every request it receives
+- **WHEN** the checker runs `kaban card list --url http://127.0.0.1:Q` with `--board` followed by an argument made of the bytes `61 FF`
+- **THEN** the exit code is 2 and the stand-in has received no request
 
 ### Requirement: JSON output
 With `--json`, on success, standard output SHALL be exactly one JSON value followed by a line break, equal (as parsed JSON) to the body of the API's response to the request the command made. `watch` is the exception described in the `cli-events` spec.
@@ -173,7 +240,7 @@ Without `--json`, a successful command SHALL write readable text to standard out
 - **THEN** the exit code is 0, standard output is not empty and standard error is empty
 
 ### Requirement: Errors carry the server's message
-When the server refuses a request, the client SHALL write nothing to standard output and SHALL write the server's `error` text unchanged to standard error: as one line of text, or with `--json` as one JSON object `{"error": <text>, "status": <HTTP status>}`. Errors with no HTTP answer, and usage errors, SHALL use the same JSON form with `status` `null`.
+When the server refuses a request, the client SHALL write nothing to standard output and SHALL write the server's `error` text to standard error: as one line of text, changed only as "Control characters in text output" says, or with `--json` unchanged, as one JSON object `{"error": <text>, "status": <status>}`. Every other error SHALL use the same JSON form with `--json`, with `status` as "Status in a JSON error" says.
 
 #### Scenario: Server's text on a refusal
 - **GIVEN** a board `alpha` exists, and `E` is the `error` text of the API's 404 answer to `POST /api/v1/boards/alpha/cards/task-999999/move` with `{"lane": "propose", "actor": "agent:test"}`
@@ -189,6 +256,57 @@ When the server refuses a request, the client SHALL write nothing to standard ou
 - **GIVEN** nothing listens on port `Z`
 - **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Z --json`
 - **THEN** standard error is one JSON object whose `error` is a non-empty string and whose `status` is `null`
+
+### Requirement: Status in a JSON error
+In a JSON error object, `status` SHALL be the HTTP status of the answer whenever an HTTP answer arrived, also when that answer was not the API's: a 3xx or 5xx status, a body that is not JSON, or JSON of the wrong shape. It SHALL be `null` only when no answer is concerned: the server could not be reached, a usage error, or `card wait` running out of time.
+
+#### Scenario: Status of answers that are not the API's
+- **GIVEN** a stand-in on port `Q` answers every request with 200, `Content-Type: text/html` and `<html></html>`; then, in a second run, with 200 and `{"something": 1}`; then with 500 and `{"error": "internal error"}`; then with 302 and `Location: http://127.0.0.1:P/api/v1/boards`
+- **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q --json` against each
+- **THEN** each run exits 6 with standard output empty, and standard error is one JSON object whose `status` is 200, 200, 500 and 302 in that order
+
+#### Scenario: No status without an answer
+- **WHEN** the checker runs `kaban card list --json` with `KABAN_BOARD` unset and no `--board`
+- **THEN** the exit code is 2 and standard error is one JSON object whose `status` is `null`
+
+### Requirement: Control characters in text output
+Without `--json`, each character taken from an answer that is a control character (U+0000 to U+001F, U+007F to U+009F) or a bidirectional embedding, override or isolate character (U+202A to U+202E, U+2066 to U+2069) SHALL be written as `\u` and its four lowercase hexadecimal digits, on standard output and standard error. Characters the client adds itself, such as tabs between columns, are not changed.
+
+#### Scenario: Escape sequences in a board name
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards` with status 200 and `{"boards": [{"key": "zeta", "name": "Z\u001b]0;x\u0007‮Y", "created": "2026-01-02T03:04:05Z"}]}` (JSON escapes, so the name holds a real ESC, BEL and U+202E)
+- **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q`
+- **THEN** the exit code is 0, standard output holds none of the characters U+001B, U+0007 and U+202E, and it contains the plain text `Z\u001b]0;x\u0007‮Y` (with real backslashes)
+
+#### Scenario: A tab in a title stays in its column
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards` with status 200 and `{"cards": [{"id": "task-0001", "lane": "inbox", "title": "A\tB", "revision": 1}]}` (a JSON escape, so the title holds a real tab)
+- **WHEN** the checker runs `kaban card list --board alpha --url http://127.0.0.1:Q`
+- **THEN** the exit code is 0 and standard output is one line holding exactly two tab characters and the plain text `A\u0009B`
+
+#### Scenario: Escape sequences in an error
+- **GIVEN** a stand-in on port `Q` answers every request with 400 and `{"error": "bad\u001b[31m"}` (a real ESC in the text)
+- **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q`, then the same with `--json`
+- **THEN** both runs exit 1; the first one's standard error holds no ESC character and contains the plain text `bad\u001b[31m`; the second one's standard error is one JSON object whose `error` is the server's text with its real ESC
+
+### Requirement: JSON output is not escaped
+With `--json`, the client SHALL pass on the API's JSON unchanged, control and direction characters included: the printed value SHALL be equal, as parsed JSON, to the answer's body.
+
+#### Scenario: Escape sequences as JSON
+- **GIVEN** the stand-in of "Escape sequences in a board name"
+- **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q --json`
+- **THEN** the exit code is 0 and standard output parses as JSON equal to the stand-in's body, the name holding its real ESC, BEL and U+202E
+
+### Requirement: Numbers that are not JSON
+An answer whose JSON holds `NaN`, `Infinity` or `-Infinity` SHALL count as an unexpected answer: exit 6, with nothing on standard output, with or without `--json`. The same SHALL hold for a message on the event stream.
+
+#### Scenario: NaN and infinities in an answer
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards` with status 200 and `{"boards": [{"key": "zeta", "name": "Z", "created": "2026-01-02T03:04:05Z", "n": NaN}]}`; then, in later runs, the same with `Infinity` and with `-Infinity` in place of `NaN`
+- **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q` against each, and again with `--json`
+- **THEN** each run exits 6 and its standard output is empty
+
+#### Scenario: NaN in a stream message
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/events/stream` with status 200, `Content-Type: text/event-stream`, a comment line, and then one `card.moved` message whose data is a `card.moved` event object with `"revision": NaN`
+- **WHEN** the checker runs `kaban watch --all-boards --json --url http://127.0.0.1:Q`
+- **THEN** the exit code is 6 within five seconds and standard output is empty
 
 ### Requirement: Exit codes
 The client SHALL exit with 0 on success; 1 when the server refuses with any 4xx status other than 404 and 409; 2 on a usage error, before any request; 3 when the server cannot be reached; 4 on 404; 5 on 409; 6 on any other answer, including a 3xx or 5xx status and a body that is not the JSON the API defines; and 7 when `card wait` runs out of time.

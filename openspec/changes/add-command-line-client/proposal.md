@@ -25,7 +25,8 @@ The change is done when, against a running Kaban server, one command lists and c
 - Lane names are accepted in any letter case, with `_` or a space in place of `-`. So `needs_input` and `Needs input` both mean `needs-input`.
 - Output and errors:
   - Readable text by default. With `--json`, exactly the API's JSON response on standard output, or one JSON object per line for `watch`.
-  - Errors go to standard error, as one line, or as a JSON object with `--json`, and carry the server's `error` text unchanged.
+  - Errors go to standard error, as one line, or as a JSON object with `--json`, and carry the server's `error` text (in text mode with control characters made visible).
+  - Safe to script: option values are taken literally, text that starts with `-` goes after `--`, and with `--json` standard output only ever holds the API's JSON.
   - Fixed exit codes:
 
     | Code | Meaning |
@@ -91,4 +92,17 @@ Precision points settled in the plan. Correct any at approval.
 3. The address falls back to `KABAN_PORT` when `KABAN_URL` is unset, as the web tooling does.
 4. The exit codes are 0 to 7 as in the `cli-basics` spec. 404 and 409 have their own codes; every other refusal is 1.
 5. Text output is tab-separated and not a contract; `--json` is.
-6. `watch` exits 3 on a lost connection instead of reconnecting, because the stream has no replay. `card wait` reconnects and re-checks.
+6. `watch` exits 3 on a lost connection instead of reconnecting, because the stream has no replay. `card wait` reconnects and re-checks, once it has had an answer from the server (item 10).
+
+Added at the first amendment, after an independent code review of the build found behaviour that goes wrong when agents script the client. These were settled by the orchestrator as precision, not by the owner:
+
+7. **Option values are literal.** The value of an option that takes a value is always taken as given, also when it starts with `-` (for example `--body "-v"` or `--body "--help"`).
+8. **Positional text that starts with `-` follows `--`.** A title or other positional text that starts with `-` must come after `--` (`kaban card add -- "-WIP"`); the help text says so. Before `--`, such an argument is read as an option, so an unknown one is a usage error.
+9. **With `--json`, standard output is only ever the API's JSON.** Asking for help together with `--json` is a usage error: exit 2, the error as JSON on standard error, nothing on standard output. Before this, `kaban card add "--help" --json` printed help text and exited 0 with no card created.
+10. **`card wait` reports an unreachable server.** If the server cannot be reached at the start (before the client has had any answer from it), `card wait` exits 3 like every other command. It reconnects and re-checks only after it has once had an answer.
+11. **Time limits are on the clock.** "No answer within 10 seconds" means the whole answer to an ordinary request: a server that keeps sending a little at a time still ends with exit 3 after 10 seconds. `--timeout` on `card wait` limits the whole call: a stream that keeps sending without the awaited event still ends with exit 7 at the limit.
+12. **Text that is not valid UTF-8** in any argument, or in the path given to `--body-file`, is a usage error: exit 2 with a one-line message, never a crash and never exit 1.
+13. **Control characters in text output.** In text mode (not `--json`), control characters from an answer, and the Unicode direction embedding, override and isolate characters, are written as `\uXXXX`, so that an answer cannot change the terminal's title or colours or reorder the line. This covers the server's `error` text on standard error too. `--json` output is exactly the API's JSON, unchanged.
+14. **`status` in a JSON error** carries the HTTP status whenever there was an HTTP answer, also when the answer did not have the API's shape; it is `null` only when there was no answer.
+15. **`NaN` and infinities** in an answer make it an unexpected answer (exit 6); they are never passed on to standard output.
+16. **Kept as built:** when the card has already left the lane `card wait` waited for, the command still succeeds (exit 0) and prints the card as it is now, so the printed lane can differ from the awaited one.

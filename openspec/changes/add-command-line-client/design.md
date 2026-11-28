@@ -44,11 +44,14 @@ cli/
     client.py           Client(base_url, timeout): list_boards, create_board, list_cards,
                         create_card, move_card, open_stream
     errors.py           ApiRefused(status, message), Unreachable(address, reason), UnexpectedAnswer
+    shapes.py           the shape checks of decision 5
     stream.py           server-sent events parser yielding event dicts
     lanes.py            normalise_lane()
   src/kaban_cli/        the command line: arguments, settings, output, exit codes
     __init__.py
     __main__.py         main(): parse, run, map errors to exit codes
+    parser.py           the argument grammar and the checks of decision 12 that run before it
+    errors.py           UsageError, TimedOut
     settings.py         address, board and actor from flags and environment
     commands.py         one function per command
     output.py           text and JSON printing, error printing
@@ -63,10 +66,10 @@ Rejected: a second console script in `server/`. It would install FastAPI, Pydant
 
 ### 2. Standard library only
 
-- HTTP uses `urllib.request` with one opener built from `ProxyHandler({})` (proxy variables ignored) and a redirect handler that refuses redirects (a 3xx becomes `UnexpectedAnswer`).
+- HTTP uses `http.client` (`HTTPConnection`, `HTTPSConnection`), not `urllib.request`. `card wait` must bound an open stream by the clock (decision 6), which needs the connection's socket at hand, and `urllib.request` hides it. `http.client` also never follows a redirect and never reads proxy settings, so both hold without extra handlers: a 3xx is `UnexpectedAnswer`, and `HTTP_PROXY` and the rest are never looked at.
 - Bodies are `json.dumps(..., ensure_ascii=False).encode("utf-8")`, sent with `Content-Type: application/json` and `Accept: application/json`, plus `User-Agent: kaban-cli/<version>` and no `Origin`. The JSON comes from a `dict`, so keys can never repeat.
 - Arguments use `argparse` with subparsers. Its usage errors already exit 2.
-- Each request has a 10-second timeout (the `cli-basics` spec).
+- Each request has a 10-second limit on the monotonic clock for the whole answer, status line to last body byte (the `cli-basics` spec). A socket timeout alone is not enough, because it restarts with every byte: the body is read in chunks, and before each read the socket's timeout is set to the time left, so a server that trickles is cut off at 10 seconds. Running out is `Unreachable`. For the event stream the 10 seconds cover the status line and headers.
 
 Rejected:
 
@@ -113,8 +116,12 @@ Text output is not a contract (the `cli-basics` spec says so). `--json` prints t
 
 Errors go to standard error:
 
-- Text: `kaban: <message>`, where `<message>` is the server's `error` text for a refusal.
-- With `--json`: `{"error": ..., "status": ...}`.
+- Text: `kaban: <message>`, where `<message>` is the server's `error` text for a refusal, made visible as below.
+- With `--json`: `{"error": ..., "status": ...}`, with the text unchanged.
+
+`status` is the HTTP status whenever an answer arrived. Every `UnexpectedAnswer` raised for an answer carries that answer's status, including the shape checks of `shapes.py` (which take the status from `_call`) and a bad message on the stream (the stream's 200). It is `null` for `Unreachable`, `UsageError` and `TimedOut` only.
+
+In text mode, every string taken from an answer passes through one function in `output.py` before it is written, to standard output or standard error. It replaces each character in U+0000 to U+001F, U+007F to U+009F, U+202A to U+202E and U+2066 to U+2069 by `\u` and four lowercase hex digits. So an answer cannot send terminal escape sequences (title, colours) or reorder a line with direction overrides, and a tab or line feed inside a title cannot break the columns. The tabs and line ends the client writes itself are added after. `--json` output does not pass through it: it is `json.dumps` of the parsed value, which escapes C0 controls in JSON's own way and equals the answer as parsed JSON.
 
 Exit codes are in the `cli-basics` spec:
 
@@ -139,6 +146,8 @@ An answer counts as the API only if it is a JSON object of the expected shape:
 
 Anything else is code 6. This catches a wrong `--url` pointing at another web server.
 
+Every JSON parse (answers and stream messages) uses `json.loads(..., parse_constant=...)` with a function that raises `UnexpectedAnswer`. Python's parser otherwise accepts `NaN`, `Infinity` and `-Infinity`, which are not JSON, and `json.dumps` would write them back out to standard output.
+
 ### 6. Reading the stream; `watch` and `card wait`
 
 `stream.py` reads the response line by line:
@@ -148,7 +157,7 @@ Anything else is code 6. This catches a wrong `--url` pointing at another web se
 - Comment lines (`:`) are dropped.
 - Only messages with event type `card.moved` are yielded, as parsed JSON objects.
 
-The stream's read timeout is 45 seconds, three keep-alive periods of today's server. Silence for that long counts as a lost connection. The keep-alive period is not in the API spec, so the 45 seconds is a client choice (see Risks).
+The stream's read timeout is 45 seconds of silence (no line at all), three keep-alive periods of today's server. Silence for that long counts as a lost connection. The keep-alive period is not in the API spec, so the 45 seconds is a client choice (see Risks).
 
 `watch`:
 
@@ -158,13 +167,17 @@ The stream's read timeout is 45 seconds, three keep-alive periods of today's ser
 
 `card wait <id> <lane>` must not miss a move between "check" and "listen", so it always listens first:
 
-1. Open the stream filtered by the board. The server writes a comment line at once (`card-events`, "Stream opens at once"), so after the first line the subscription is live. An unknown board answers 404, which is exit 4.
+1. Open the stream filtered by the board. `open_stream` returns as soon as the response headers arrive, without waiting for the first comment line: the `card-events` spec counts a subscriber as connected once it has received the headers ("Delivery within one second"), so from then on no event can be missed. An unknown board answers 404, which is exit 4.
 2. `GET .../cards?lane=<lane>`. A 400 here is the server refusing the lane, which is exit 1. If the card is in that list, print it and exit 0.
 3. `GET .../cards`. If the card is not on the board, exit 4.
 4. Read events. On an event for this card whose `lane` is the target, fetch `?lane=<lane>` once to print the card as listed, and exit 0. (If the card has already moved on, print it from the full list.)
 5. When the connection is lost, retry from step 1 every second until the deadline. Repeating steps 2 and 3 after each reconnect covers moves made while disconnected.
 
-`--timeout` sets a deadline on the monotonic clock. Every blocking call is given at most the remaining time, and passing the deadline exits 7. Without `--timeout`, waiting has no limit.
+The first answer decides whether a lost connection is retried. `wait_for_lane` keeps one flag, set when `open_stream` first returns with a 200. While it is unset, `Unreachable` is not retried: it ends the command with exit 3, as for every other command (a wrong `--url` or a server that is not running is reported, not waited out). Once it is set, `Unreachable` means the server went away and step 5 applies.
+
+In step 4 the card printed is the one the list shows at that point. If it has already left the awaited lane, the command still exits 0 and prints its current lane: the event proved the card reached the lane, and the caller can see where it is now.
+
+`--timeout` sets a deadline on the monotonic clock for the whole call. Every blocking call is given at most the remaining time, and the deadline is checked after every line read from the stream (comments included) and every event that is not the awaited one, not only when a read times out. A stream that keeps talking therefore cannot hold the command past its limit. Passing the deadline exits 7, whatever is in progress, including a first request still waiting for its answer. Without `--timeout`, waiting has no limit.
 
 ### 7. Keeping the client in step with the API
 
@@ -240,6 +253,17 @@ So the follow-up commands can be planned against it:
 
 A stale revision there is a 409 whose body holds `error` and `card`. That already maps to exit 5 here, and the shape check accepts it, because it holds `error`. Its added `lane_revision` card key passes through `--json` untouched. Nothing in this change needs to move for that.
 
+### 12. Reading the command line for scripts
+
+`argparse` alone gets several things wrong for a caller that passes text it did not write. `parser.py` therefore walks the arguments once before `argparse` sees them, up to the first `--`:
+
+- **Option values are literal.** For each option that takes a value (known from the parser's own table), the next argument is its value whatever it looks like, and the pair is handed on as `--option=value`. `argparse` would otherwise refuse `--body -v` ("expected one argument") or read `--body --help` as a request for help. `--option=value` given by the caller is passed on as it is.
+- **Dash text follows `--`.** Any other argument before `--` that starts with `-` must be an option the command has; if it is not, the walk raises `UsageError`, whose message says that text starting with `-` goes after `--`. `argparse` would otherwise take `-5`, `-` or `-a b` as positional text. After `--`, everything is positional. The help's epilog shows `kaban card add -- "-WIP"`.
+- **Help with `--json`.** If `--json` and `--help` or `-h` both appear before `--` (as options, not as values), the walk raises `UsageError` before `argparse` can print help, so standard output stays empty and the error is JSON. The early `--json` check in `main()` likewise looks only before `--` and skips option values.
+- **UTF-8.** Python hands undecodable bytes of `argv` over as lone surrogates. Each argument is encoded with strict UTF-8 first; one that fails is a `UsageError` naming its position, without echoing the bytes. This covers the `--body-file` path, and it means no later `encode` can raise.
+
+Rejected: switching to another parser library (decision 2 keeps the standard library), and dropping `argparse` for a hand-written grammar, which would be more code to review for seven commands.
+
 ## Risks / Trade-offs
 
 - [Text output changes and breaks someone's `grep`] → the spec says text is for people; agents are told to use `--json`.
@@ -247,6 +271,8 @@ A stale revision there is a 409 whose body holds `error` and `card`. That alread
 - [The server's keep-alive period changes and idle streams time out] → 45 seconds is three times today's period. If a rewrite changes it, the end-to-end test against that server shows it. The period could be added to the `card-events` spec if it matters.
 - [An agent harness kills long tool calls, so an unlimited `card wait` gets cut off] → agents pass `--timeout` and loop. Exit 7 makes "still waiting" distinguishable from failure.
 - [Ignoring proxy variables would block a future remote server behind a proxy] → a remote server needs authentication first, and that change can add a proxy setting.
+- [A title such as `-5` or `-` is refused unless it follows `--`] → one fixed rule is easier to script than guessing which dash text is an option. The usage message and the help say what to do.
+- [Escaping in text output changes what a person sees of a title holding control characters] → the server refuses those in titles anyway; `--json` shows the exact text.
 - [Lane forgiveness hides that the true slug is `needs-input`] → the server's answers and `--json` output always show the slug.
 - [The OpenAPI snapshot goes stale] → contract tests only protect against the snapshot they read. The end-to-end test against the real server catches the rest, and refreshing the snapshot is a task step whenever the API changes.
 
