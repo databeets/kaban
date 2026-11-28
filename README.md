@@ -11,8 +11,8 @@ Stack: Python managed with `uv` (for now).
 - The backend, and a web board in `web/` (the app is described under "Web app" below).
 - Cards stored as Markdown files with YAML frontmatter.
 - An HTTP API over those cards.
-- A stream of `card.moved` events (create and move) and `card.updated` events (edits), available live and by polling.
-- Seven lanes: Inbox, Propose, Approve, Implement, Verify, Needs input, Archive.
+- A stream of `card.moved` events (create and move), `card.updated` events (edits) and `workflow.replaced` events, available live and by polling.
+- Lanes come from each board's workflow. A board without one has the default: seven lanes (Inbox, Propose, Approve, Implement, Verify, Needs input, Archive) and every move allowed to everyone.
 
 ## Planned layout
 
@@ -61,7 +61,7 @@ Create the `factory` board:
 curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"factory","name":"Factory","actor":"owner"}'
 ```
 
-Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST or PATCH with an `Origin` header needs a loopback origin (403); a POST or PATCH must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400).
+Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST, PATCH or PUT with an `Origin` header needs a loopback origin (403); a POST, PATCH or PUT must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400). After that come the board workflow's rules (see "Board workflows": for a move, 409 when no transition allows it, then 403 for the wrong kind of actor; for a replacement, 403 for an actor who is not an owner, then 409 for lanes that hold cards), and last the other conflicts (409 for a stale `revision` or a file changed by hand).
 
 The generated API description is at `http://127.0.0.1:4100/api/openapi.json` and a page to try it at `http://127.0.0.1:4100/api/docs`.
 
@@ -93,6 +93,52 @@ An edit that changes nothing answers 200 and writes nothing. An edit that change
 If someone edits a card's file by hand while the server runs (or deletes it, or it stops being a readable regular file), a move or edit of that card answers `409` with an error and leaves the file alone. The server does not pick the change up while it runs. A restart loads it, but only if the file is still a valid card file: if the edit made it invalid, for example by adding a frontmatter key the server does not know (such as `colour: red`), the server refuses to start and names the file. Fix or remove that file, then start again. Reading a tolerant file is a later change.
 
 A card file made by hand for the id the server would use next is never overwritten: a create skips every id whose file exists in any board's `cards` folder, leaves that file unchanged, and does not use the skipped id later.
+
+### Board workflows
+
+Every board has one workflow: its lanes in board order (each with a `slug`, a `name`, a `kind` of `queue`, `agent`, `gate`, `waiting` or `done`, and a `display` of `column` or `rail`), the `start` lane new cards are created in, the `transitions` (allowed moves) and who may make each, and the `actors` names that count as `owner` or `dispatcher`. Every other actor name counts as `agent`. A board created without a workflow has the default one, which allows every move to every actor, so it behaves as boards always have.
+
+Two examples are in `examples/workflows/`: `document-review.yaml` and `factory.yaml`. Create a board with one, converting the YAML to JSON first (from the repository root):
+
+```
+WORKFLOW=$(uv run --project server python -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' examples/workflows/document-review.yaml)
+curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d "{\"key\":\"docs\",\"name\":\"Design reviews\",\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
+```
+
+Read a board's workflow, always with every key (`display` defaults to `column`, an unset `skill` or `runner` is `null`):
+
+```
+curl localhost:4100/api/v1/boards/docs/workflow
+```
+
+Replace it with a `PUT` holding `actor` and `workflow`. What `GET` returned can be sent back as it is:
+
+```
+curl -X PUT localhost:4100/api/v1/boards/docs/workflow -H 'Content-Type: application/json' -d "{\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
+```
+
+A replacement that changes something emits one `workflow.replaced` event (it names the board and the actor, not the definition, so a client reads the workflow again). One that changes nothing answers 200 and writes nothing.
+
+A transition is `{"from": <lane or "*">, "to": <lane, "*" or "@previous">, "by": [<kinds>]}`. `"*"` means every lane, and `"@previous"` means the lane the card was in before its current one, which every card carries as `previous_lane`. A move to the card's current lane is not a transition: it always answers 200 and changes nothing.
+
+Refusals:
+
+| Status | When |
+| --- | --- |
+| 400 | The definition breaks a rule, or a move or a `?lane=` filter names a lane the board does not have. |
+| 403 | A move the workflow allows, but not to the actor's kind; or a replacement by an actor who does not count as `owner` under the board's current workflow. |
+| 409 | A move no transition allows from the card's lane. A replacement that would remove lanes that still hold cards: the body is `{"error": ..., "lanes": [...]}`, with those lanes in board order. A replacement after the workflow file was changed by hand. |
+
+Actor kinds guard against mistakes, such as an agent moving its own card through a gate. They do not guard against a client that gives a false name: the `actor` is whatever the client sends.
+
+A board given a workflow keeps it in `boards/<key>/workflow.yaml`, next to `board.md`, in the same form a request accepts, and reads it at start. A board with the default workflow has no such file. Prefer `PUT` to editing the file. If you do write it by hand, while the server is stopped:
+
+- every key and value is text, and may be left unquoted only if it starts with a letter, holds only letters, digits, spaces, `-`, `_` and `.` (any script's letters and decimal digits; not characters such as superscripts or fractions), does not end with a space, and is not `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null` (in any letter case); quote everything else, such as `"*"`, `"@previous"`, `"No"`, `"12"` or `"a: b"`;
+- the file is one YAML document of mappings and lists, with comments if you like, and no anchors, aliases, tags or merge keys (`&`, `*name`, `!!str`, `<<`); it is at most 262,144 bytes;
+- any key the format does not define is refused, and so is a key given twice;
+- an invalid file, or a card file whose `lane` is not a lane of its board's workflow, stops the server from starting with a message naming the file and the place of the fault (such as `workflow.lanes[2].kind`), and no file is changed.
+
+A workflow file changed by hand while the server runs (or added, or removed) is not picked up until a restart, and a replacement is refused with 409 rather than overwrite it. A `workflow.yaml` left in `boards/<key>/` for a board the server does not hold blocks creating that board (409) until it is removed.
 
 ### Serving the web app
 

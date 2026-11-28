@@ -1,4 +1,4 @@
-"""The card events (`card.moved`, `card.updated`), their ids, and fan-out."""
+"""The events (`card.moved`, `card.updated`, `workflow.replaced`), ids, fan-out."""
 
 import asyncio
 import time
@@ -80,8 +80,34 @@ class UpdatedEvent:
         }
 
 
-AnyEvent = Event | UpdatedEvent
-"""Every kind of event the hub carries; both share one id sequence."""
+@dataclass(frozen=True)
+class WorkflowReplaced:
+    """A board's workflow was replaced by a different one.
+
+    It does not carry the definition, which can be large: a listener that draws
+    the board's lanes reads the workflow again.
+    """
+
+    id: str
+    at: str
+    board: str
+    actor: str
+
+    kind: ClassVar[str] = "workflow.replaced"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "at": self.at,
+            "source": "board",
+            "kind": self.kind,
+            "board": self.board,
+            "actor": self.actor,
+        }
+
+
+AnyEvent = Event | UpdatedEvent | WorkflowReplaced
+"""Every kind of event the hub carries; all share one id sequence."""
 
 
 def _clock_ms() -> int:

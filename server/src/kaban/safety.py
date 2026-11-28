@@ -1,6 +1,6 @@
 """Checks made on every request before routing, in a fixed order.
 
-Host 421, then Origin 403 and content type 415 (POST and PATCH only), then body
+Host 421, then Origin 403 and content type 415 (POST, PATCH and PUT only), then body
 size 413. They run before the app, so a refused request reaches no route.
 """
 
@@ -29,7 +29,7 @@ BODY_TOO_LARGE_STATUS = 413
 
 _LOOPBACK = r"(127\.0\.0\.1|localhost)(:[0-9]{1,5})?"
 # The methods that change something; the JSON-only and Origin rules cover all of them.
-WRITE_METHODS = frozenset({"POST", "PATCH"})
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
 HOST_PATTERN = re.compile(_LOOPBACK, re.IGNORECASE)
 ORIGIN_PATTERN = re.compile(rf"http://{_LOOPBACK}", re.IGNORECASE)
 

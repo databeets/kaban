@@ -18,14 +18,22 @@ from starlette.types import Receive, Scope, Send
 from kaban.board_service import (
     BoardService,
     ConflictError,
+    ForbiddenError,
     InvalidError,
+    LanesInUseError,
     NotFoundError,
     StaleRevisionError,
 )
 from kaban.events import AnyEvent, EventHub, Subscription
-from kaban.lanes import Lane
-from kaban.models import board_json, card_json
-from kaban.requests import BoardCreate, CardCreate, CardEdit, CardMove
+from kaban.models import InvalidValue, board_json, card_json
+from kaban.requests import (
+    BoardCreate,
+    CardCreate,
+    CardEdit,
+    CardMove,
+    WorkflowOut,
+    WorkflowReplace,
+)
 from kaban.safety import (
     ABORT_CONNECTION_KEY,
     BAD_HOST_STATUS,
@@ -35,6 +43,7 @@ from kaban.safety import (
     RequestGuard,
 )
 from kaban.web import WebApp
+from kaban.workflow import Workflow, parse_workflow, workflow_json
 
 KEEPALIVE_SECONDS = 15.0
 DISCONNECT_WAIT_SECONDS = 1.0
@@ -56,6 +65,58 @@ class StaleBody(BaseModel):
 
     error: str
     card: dict[str, Any] | None = None
+
+
+class LanesInUseBody(BaseModel):
+    """The body of a 409 for a workflow replacement that would strand cards."""
+
+    error: str
+    lanes: list[str]
+
+
+# For a move: the workflow's two refusals, besides the ones every write has.
+MOVE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The board's workflow allows this move, but not to the actor's kind "
+            "(or the Origin is not loopback)."
+        ),
+    },
+    409: {
+        "model": StaleBody,
+        "description": (
+            "The board's workflow has no move from the card's lane to that lane, "
+            "the revision sent is not the card's current one (the body then holds "
+            "`card`, the card as it is now), or the card's file was changed on the "
+            "disk."
+        ),
+    },
+}
+
+# The full form, every key present, for GET and a successful PUT. The routes
+# return plain dicts, so `response_model=None` keeps this as the only schema.
+WORKFLOW_ANSWER: dict[int | str, dict[str, Any]] = {
+    200: {"model": WorkflowOut, "description": "The board's workflow."}
+}
+
+WORKFLOW_RESPONSES: dict[int | str, dict[str, Any]] = {
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The actor is not an owner under the board's current workflow (or the "
+            "Origin is not loopback)."
+        ),
+    },
+    409: {
+        "model": LanesInUseBody,
+        "description": (
+            "Lanes that still hold cards would disappear (`lanes` lists them, in "
+            "board order), or the workflow file was changed on the disk (the body "
+            "then holds only `error`)."
+        ),
+    },
+}
 
 
 # For the routes that take a `revision`: a 409 may carry the current card.
@@ -83,7 +144,7 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     BAD_HOST_STATUS: {"model": ErrorBody, "description": "The Host is not loopback."},
     BAD_ORIGIN_STATUS: {
         "model": ErrorBody,
-        "description": "The Origin of a POST or PATCH is not loopback.",
+        "description": "The Origin of a POST, PATCH or PUT is not loopback.",
     },
     400: {"model": ErrorBody, "description": "The request is invalid."},
     404: {"model": ErrorBody, "description": "The board or card does not exist."},
@@ -189,7 +250,8 @@ def create_app(
     @api.post("/boards", status_code=201, openapi_extra=body_schema(BoardCreate))
     async def create_board(request: Request) -> dict[str, Any]:
         body = await read_body(request, BoardCreate)
-        board = await service.create_board(body.key, body.name)
+        workflow = _workflow(body.workflow) if body.has_workflow else None
+        board = await service.create_board(body.key, body.name, workflow)
         return board_json(board)
 
     @api.get("/boards")
@@ -208,7 +270,7 @@ def create_app(
 
     @api.get("/boards/{board}/cards")
     async def list_cards(
-        board: BoardKeyInPath, lane: Lane | None = None
+        board: BoardKeyInPath, lane: str | None = None
     ) -> dict[str, Any]:
         cards = service.list_cards(board, lane)
         return {"cards": [card_json(card, with_body=False) for card in cards]}
@@ -231,10 +293,29 @@ def create_app(
         )
         return card_json(card, with_body=True)
 
+    @api.get("/boards/{board}/workflow", responses=WORKFLOW_ANSWER, response_model=None)
+    async def read_workflow(board: BoardKeyInPath) -> dict[str, Any]:
+        return workflow_json(service.get_workflow(board))
+
+    @api.put(
+        "/boards/{board}/workflow",
+        openapi_extra=body_schema(WorkflowReplace),
+        responses={**WORKFLOW_ANSWER, **WORKFLOW_RESPONSES},
+        response_model=None,
+    )
+    async def replace_workflow(
+        board: BoardKeyInPath, request: Request
+    ) -> dict[str, Any]:
+        body = await read_body(request, WorkflowReplace)
+        workflow = await service.replace_workflow(
+            board, _workflow(body.workflow), body.actor
+        )
+        return workflow_json(workflow)
+
     @api.post(
         "/boards/{board}/cards/{card_id}/move",
         openapi_extra=body_schema(CardMove),
-        responses=STALE_RESPONSES,
+        responses=MOVE_RESPONSES,
     )
     async def move_card(
         board: BoardKeyInPath, card_id: CardIdInPath, request: Request
@@ -257,6 +338,14 @@ def create_app(
         # API route and its 404/405 answers stay as they are.
         app.router.default = WebApp(web_dir, app.router.default)
     return app
+
+
+def _workflow(definition: object) -> Workflow:
+    """Apply every rule of a definition, as sent; the request model did not."""
+    try:
+        return parse_workflow(definition)
+    except InvalidValue as error:
+        raise InvalidError(str(error)) from None
 
 
 class EventStream(Response):
@@ -422,6 +511,14 @@ def _add_error_handlers(app: FastAPI) -> None:
     async def stale(request: Request, exc: StaleRevisionError) -> Any:
         body = {"error": str(exc), "card": card_json(exc.card, with_body=True)}
         return JSONResponse(body, status_code=409)
+
+    @app.exception_handler(LanesInUseError)
+    async def lanes_in_use(request: Request, exc: LanesInUseError) -> Any:
+        return JSONResponse({"error": str(exc), "lanes": exc.lanes}, status_code=409)
+
+    @app.exception_handler(ForbiddenError)
+    async def forbidden(request: Request, exc: ForbiddenError) -> Any:
+        return _error(403, str(exc))
 
     @app.exception_handler(ConflictError)
     async def conflict(request: Request, exc: ConflictError) -> Any:

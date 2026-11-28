@@ -106,7 +106,6 @@ def test_card_move() -> None:
     "body",
     [
         {"actor": "a"},
-        {"lane": "done", "actor": "a"},
         {"lane": "inbox"},
         {"lane": "inbox", "actor": ""},
     ],

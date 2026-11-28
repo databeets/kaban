@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, TypedDict
 
-from kaban.lanes import LANES
+from kaban.lanes import is_lane_slug
 from kaban.text import check_line, check_single_line, check_text
 
 CARD_ID_PATTERN = re.compile(r"^[a-z]{4}-([0-9]{4,})$")
@@ -27,6 +27,17 @@ class CardFileChanged(StoreError):
     A person edited it (or removed it) while the server was running. The store
     refuses to write over it, so the person's change is not lost.
     """
+
+
+class WorkflowFileChanged(StoreError):
+    """A board's `workflow.yaml` is not what the store last read or wrote.
+
+    Also when it appeared or disappeared. The store refuses to write over it.
+    """
+
+
+class BoardFolderNotEmpty(StoreError):
+    """A new board's folder already holds a workflow file the store did not write."""
 
 
 class CardIdTaken(StoreError):
@@ -216,6 +227,10 @@ class Card:
     # The revision at which the card entered its current lane: 1 on create, the
     # move's new revision on a lane change, never touched by an edit.
     lane_revision: int
+    # The lane the card was in before it entered its current one, or None if it
+    # has not changed lane since it was created. Set by moves only, so a
+    # workflow's "back to where it came from" (`@previous`) survives a restart.
+    previous_lane: str | None = None
     body: str = ""
     type: str | None = None
     goal: str | None = None
@@ -233,8 +248,13 @@ class Card:
             raise InvalidValue("id must look like task-0001")
         check_board_key(self.board)
         _check("title", lambda: check_single_line(_string("title", self.title)))
-        if self.lane not in LANES:
-            raise InvalidValue("lane must be one of the seven lanes")
+        # Only the form: which lanes exist is up to the board's workflow, which
+        # the card does not know. The service checks it for writes, the store
+        # for loads.
+        if not is_lane_slug(self.lane):
+            raise InvalidValue("lane must be a lane slug")
+        if self.previous_lane is not None and not is_lane_slug(self.previous_lane):
+            raise InvalidValue("previous_lane must be a lane slug or null")
         if (
             isinstance(self.revision, bool)
             or not isinstance(self.revision, int)
@@ -296,6 +316,7 @@ def card_json(card: Card, *, with_body: bool) -> dict[str, Any]:
         "external_ref": card.external_ref,
         "revision": card.revision,
         "lane_revision": card.lane_revision,
+        "previous_lane": card.previous_lane,
         "created": card.created,
         "updated": card.updated,
     }

@@ -31,6 +31,7 @@ CARD_KEYS = {
     "external_ref",
     "revision",
     "lane_revision",
+    "previous_lane",
     "created",
     "updated",
 }

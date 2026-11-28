@@ -22,7 +22,7 @@ JSON = {"Content-Type": "application/json"}
 CARD_KEYS = {
     "id", "board", "title", "lane", "type", "goal", "impact", "urgency", "source",
     "repo", "change", "depends_on", "ai_budget_usd", "external_ref", "revision",
-    "lane_revision", "created", "updated",
+    "lane_revision", "previous_lane", "created", "updated",
 }  # fmt: skip
 EVERY_FIELD: dict[str, Any] = {
     "body": "text",

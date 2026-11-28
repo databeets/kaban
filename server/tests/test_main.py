@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import httpx
+import pytest
 
 
 def free_port() -> int:
@@ -228,3 +229,65 @@ def test_sigterm_stops_the_server_even_with_readers_on_the_stream(
             process.kill()
         if process.stderr:
             process.stderr.close()
+
+
+def test_invalid_workflow_file_exits_with_status_2_and_names_it(
+    tmp_path: Path,
+) -> None:
+    from tests.helpers import snapshot
+    from tests.workflow_helpers import DOCUMENT_REVIEW_FILE
+
+    folder = tmp_path / "boards" / "docs"
+    folder.mkdir(parents=True)
+    (folder / "board.md").write_text(
+        "---\nkey: docs\nname: Docs\ncreated: '2026-11-27T18:02:11Z'\n---\n\n\n"
+    )
+    # No lane of kind done any more.
+    text = DOCUMENT_REVIEW_FILE.read_text().replace("kind: done", "kind: queue")
+    (folder / "workflow.yaml").write_text(text)
+    before = snapshot(tmp_path)
+    port = free_port()
+    process = start({"KABAN_DATA_DIR": str(tmp_path), "KABAN_PORT": str(port)})
+    _, stderr = process.communicate(timeout=10)
+    assert process.returncode == 2
+    assert "workflow.yaml" in stderr and "done" in stderr
+    assert len(stderr.strip().splitlines()) == 1
+    assert snapshot(tmp_path) == before
+    with socket.socket() as sock:
+        assert sock.connect_ex(("127.0.0.1", port)) != 0
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # An anchor on the first lane and its alias as one more lane.
+        ("  - slug: drafted", "  - &first\n    slug: drafted"),
+        ("start: drafted\n", "start: drafted\n1: one\n"),
+        ("name: Drafted", "name: off"),
+        ("start: drafted\n", "start: drafted\n" + "# padding line\n" * 20_000),
+        ("name: Drafted", "name: Half" + chr(0x00BD)),
+    ],
+    ids=["alias", "key not a string", "plain off", "too large", "one half"],
+)
+def test_workflow_file_of_the_wrong_form_exits_with_status_2(
+    tmp_path: Path, old: str, new: str
+) -> None:
+    from tests.helpers import snapshot
+    from tests.workflow_helpers import DOCUMENT_REVIEW_FILE
+
+    folder = tmp_path / "boards" / "docs"
+    folder.mkdir(parents=True)
+    (folder / "board.md").write_text(
+        "---\nkey: docs\nname: Docs\ncreated: '2026-11-27T18:02:11Z'\n---\n\n\n"
+    )
+    text = DOCUMENT_REVIEW_FILE.read_text().replace(old, new, 1)
+    if "&first" in text:
+        text = text.replace("transitions:", "  - *first\ntransitions:", 1)
+    (folder / "workflow.yaml").write_text(text)
+    before = snapshot(tmp_path)
+    port = free_port()
+    process = start({"KABAN_DATA_DIR": str(tmp_path), "KABAN_PORT": str(port)})
+    _, stderr = process.communicate(timeout=10)
+    assert process.returncode == 2
+    assert "workflow.yaml" in stderr
+    assert snapshot(tmp_path) == before

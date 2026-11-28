@@ -47,6 +47,8 @@ def card_to_text(card: Card) -> str:
             data[key] = value
     data["revision"] = card.revision
     data["lane_revision"] = card.lane_revision
+    if card.previous_lane is not None:
+        data["previous_lane"] = card.previous_lane
     data["created"] = card.created
     data["updated"] = card.updated
     return _join(data, card.body)
@@ -104,6 +106,9 @@ def _card_from_data(data: dict[str, Any], depends_on: list[str], body: str) -> C
         external_ref=_optional_str(data, "external_ref"),
         revision=revision,
         lane_revision=lane_revision,
+        # Absent in files written before this field existed, and for cards that
+        # have not changed lane: both read as "no previous lane".
+        previous_lane=_optional_str(data, "previous_lane"),
         created=_required_str(data, "created"),
         updated=_required_str(data, "updated"),
         body=body,
