@@ -1,0 +1,59 @@
+start: inbox
+lanes:
+  - slug: backlog
+    name: Backlog
+    kind: queue
+    display: rail
+  - slug: inbox
+    name: Inbox
+    kind: queue
+  - slug: propose
+    name: Propose
+    kind: agent
+    skill: openspec-propose
+    runner: planner
+  - slug: approve
+    name: Approve
+    kind: gate
+  - slug: implement
+    name: Implement
+    kind: agent
+    skill: openspec-apply
+    runner: sandboxed-builder
+  - slug: verify
+    name: Verify
+    kind: gate
+  - slug: needs-input
+    name: Needs input
+    kind: gate
+  - slug: archive
+    name: Archive
+    kind: done
+    display: rail
+transitions:
+  - {from: inbox, to: backlog, by: [owner]}
+  - {from: backlog, to: inbox, by: [owner]}
+  - {from: backlog, to: archive, by: [owner]}
+  - {from: inbox, to: propose, by: [owner]}
+  - {from: propose, to: approve, by: [dispatcher]}
+  - {from: propose, to: needs-input, by: [dispatcher]}
+  - {from: approve, to: implement, by: [owner]}
+  - {from: approve, to: propose, by: [owner]}
+  - {from: implement, to: verify, by: [dispatcher]}
+  - {from: implement, to: needs-input, by: [dispatcher]}
+  - {from: verify, to: implement, by: [owner]}
+  - {from: verify, to: archive, by: [owner]}
+  - {from: needs-input, to: "@previous", by: [owner]}
+  - {from: "*", to: archive, by: [owner]}
+actors:
+  owner: [owner]
+  dispatcher: [dispatcher]
+outcomes:
+  propose:
+    done: approve
+    needs-input: needs-input
+    failed: needs-input
+  implement:
+    done: verify
+    needs-input: needs-input
+    failed: needs-input

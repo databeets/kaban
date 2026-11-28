@@ -8,6 +8,14 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
+from kaban.comments import EMPTY_THREAD, Comment, CommentsFileChanged, CommentThread
+from kaban.comments_file import (
+    COMMENTS_SUFFIX,
+    MAX_COMMENTS_FILE_BYTES,
+    CommentsFileError,
+    comment_line,
+    thread_from_bytes,
+)
 from kaban.frontmatter import (
     FileFormatError,
     board_from_text,
@@ -67,6 +75,12 @@ class MarkdownStore:
         # read or written by us. A card with neither has no runs and no file.
         self._runs: dict[tuple[str, str], RunHistory] = {}
         self._runs_prints: dict[tuple[str, str], Fingerprint] = {}
+
+        # Comments, per (board, card id): the thread, and the comments file as
+        # last read or written by us. A card without an entry has no comments and
+        # had no file; a file that appears for it is not ours either.
+        self._threads: dict[tuple[str, str], CommentThread] = {}
+        self._comment_prints: dict[tuple[str, str], Fingerprint] = {}
         # Temporary files found at start, removed once the start has succeeded.
         self._leftovers: list[Path] = []
         try:
@@ -234,6 +248,95 @@ class MarkdownStore:
         self._cards.setdefault(card.board, {})[card.id] = card
         self._last_number = max(self._last_number, card_number(card.id))
 
+    # --- Comments -------------------------------------------------------------
+
+    def comment_thread(self, board: str, card_id: str) -> CommentThread:
+        return self._threads.get((board, card_id), EMPTY_THREAD)
+
+    def add_comment(self, board: str, card_id: str, comment: Comment) -> CommentThread:
+        """Add one comment by writing the whole file anew, in one step.
+
+        The thread's rules are applied first; then a comments file that differs
+        from what we last read or wrote is refused (`CommentsFileChanged`), and
+        nothing is written. The card's own file is never touched.
+        """
+        key = (board, card_id)
+        thread = self.comment_thread(board, card_id).added(comment)
+        # A card whose own file a person changed or removed gets no comments either: the
+        # comments file would belong to no card at the next start.
+        self.check_card_file(board, card_id)
+        path = self._comments_path(board, card_id)
+        old = self._check_comments_file(board, card_id)
+        data = (old or b"") + comment_line(comment)
+        if old is None:
+            # No file of ours: never replace one that appeared in the meantime.
+            try:
+                _create_new_file(path, data)
+            except FileExistsError:
+                raise CommentsFileChanged(
+                    f"a comments file for {card_id} appeared on the disk and the "
+                    "server will not overwrite it"
+                ) from None
+        else:
+            _replace_file(path, data)
+        self._comment_prints[key] = _fingerprint(data)
+        self._threads[key] = thread
+        return thread
+
+    def _check_comments_file(self, board: str, card_id: str) -> bytes | None:
+        """The file's bytes if it is as we left it (None: no file, as we left it).
+
+        Otherwise `CommentsFileChanged`: changed, deleted, not a regular file, or
+        a file for a card we hold no comments file for.
+        """
+        known = self._comment_prints.get((board, card_id))
+        try:
+            data: bytes | None = _read_regular_file(self._comments_path(board, card_id))
+        except FileNotFoundError:
+            data = None
+        except OSError as error:
+            raise CommentsFileChanged(
+                f"the comments file of {card_id} cannot be read from the disk "
+                f"({error.strerror or error}); it counts as changed and the server "
+                "will not overwrite it"
+            ) from None
+        if (None if data is None else _fingerprint(data)) != known:
+            raise CommentsFileChanged(
+                f"the comments file of {card_id} was changed, added or removed on "
+                "the disk and the server will not overwrite it; a restart picks "
+                "the change up only if the file is still a valid comments file"
+            )
+        return data
+
+    def _comments_path(self, board: str, card_id: str) -> Path:
+        return self._boards_dir / board / "cards" / f"{card_id}{COMMENTS_SUFFIX}"
+
+    def _load_comments(self, board: str, cards_dir: Path) -> None:
+        """Read every `<card-id>.comments.jsonl`; any fault names the file."""
+        for path in sorted(cards_dir.glob(f"*{COMMENTS_SUFFIX}")):
+            card_id = path.name.removesuffix(COMMENTS_SUFFIX)
+            if _hidden(path):
+                continue
+            if CARD_ID_PATTERN.fullmatch(card_id) is None:
+                raise FileFormatError(
+                    f"{path}: a comments file whose name does not begin with a card "
+                    "id, so it belongs to no card"
+                )
+            if card_id not in self._cards[board]:
+                raise FileFormatError(
+                    f"{path}: a comments file for {card_id}, which has no card file "
+                    "in the same folder"
+                )
+            # At most one byte more than the limit is read: a huge file is refused
+            # without being held in memory.
+            thread, fingerprint = _read_bytes(
+                path, _parse_comments, max_bytes=MAX_COMMENTS_FILE_BYTES
+            )
+            self._threads[board, card_id] = thread
+            self._comment_prints[board, card_id] = fingerprint
+
+    # --- Card files ------------------------------------------------------------
+
     def _create_file(self, path: Path, data: bytes, card: Card) -> None:
         """Write a new card's file, failing if one is already there."""
         try:
@@ -346,6 +449,9 @@ class MarkdownStore:
         # Temporary names left by a crash in the middle of a write. They are
         # removed only once the whole start succeeds (see `_load`).
         self._leftovers.extend((board_dir / "cards").glob(".task-*.md.tmp"))
+        self._leftovers.extend(
+            (board_dir / "cards").glob(f".task-*{COMMENTS_SUFFIX}.tmp")
+        )
         self._leftovers.append(board_dir / f".{WORKFLOW_FILE}.tmp")
         for card_path in sorted((board_dir / "cards").glob("*.md")):
             if _hidden(card_path):
@@ -363,6 +469,7 @@ class MarkdownStore:
             self._fingerprints[board.key, card.id] = fingerprint
             self._cards[board.key][card.id] = card
             self._last_number = max(self._last_number, card_number(card.id))
+        self._load_comments(board.key, board_dir / "cards")
         self._load_runs(board.key, board_dir / "cards")
 
     def _load_workflow(self, board: str, path: Path) -> Workflow:
@@ -490,6 +597,18 @@ def _parse_runs(card: Card, data: bytes) -> tuple[RunHistory, Fingerprint]:
         lane_revision=card.lane_revision,
     )
     return history, _fingerprint(data)
+
+
+def _parse_comments(data: bytes) -> tuple[CommentThread, Fingerprint]:
+    if len(data) > MAX_COMMENTS_FILE_BYTES:
+        raise FileFormatError(
+            f"larger than {MAX_COMMENTS_FILE_BYTES} bytes, the most a comments file "
+            "may be"
+        )
+    try:
+        return thread_from_bytes(data), _fingerprint(data)
+    except CommentsFileError as error:
+        raise FileFormatError(str(error)) from None
 
 
 def _read_bytes[T](

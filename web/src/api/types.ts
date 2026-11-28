@@ -36,6 +36,13 @@ export interface Card {
   created: string;
   updated: string;
   /**
+   * The number of the card's comments, and the ids of its questions without an answer, oldest
+   * first. Read as optional (absent means 0 and `[]`), so that a server without comments still
+   * gives cards.
+   */
+  comment_count?: number;
+  open_questions?: string[];
+  /**
    * The run of the card's current visit to its lane, open or ended, or `null`. Read as optional
    * and not checked, so that an older server's answers still count as cards; nothing here uses it.
    */
@@ -97,8 +104,26 @@ export interface WorkflowReplacedEvent {
   board: string;
 }
 
+/** A comment, question or answer was added to a card; it carries no text. */
+export interface CardCommentedEvent {
+  id: string;
+  at: string;
+  source: string;
+  kind: "card.commented";
+  board: string;
+  card: string;
+  lane: LaneSlug;
+  comment: string;
+  comment_kind: CommentKind;
+  answers: string | null;
+  comment_count: number;
+  open_questions: string[];
+  key: string;
+  actor: string;
+}
+
 export type CardEvent = CardMovedEvent | CardUpdatedEvent;
-export type StreamEvent = CardEvent | WorkflowReplacedEvent;
+export type StreamEvent = CardEvent | WorkflowReplacedEvent | CardCommentedEvent;
 
 export interface BoardCreate {
   key: string;
@@ -164,10 +189,11 @@ export const boardFields: Record<keyof Board, readonly JsonType[]> = {
   created: ["string"],
 };
 
-export const cardFields: Record<
-  Exclude<keyof Card, "lane_revision" | "previous_lane" | "run">,
-  readonly JsonType[]
-> = {
+/** The keys of a card that are read as optional, and so not part of its checked shape. */
+type OptionalCardKey =
+  "lane_revision" | "previous_lane" | "comment_count" | "open_questions" | "run";
+
+export const cardFields: Record<Exclude<keyof Card, OptionalCardKey>, readonly JsonType[]> = {
   id: ["string"],
   board: ["string"],
   title: ["string"],
@@ -188,7 +214,7 @@ export const cardFields: Record<
 };
 
 export const cardCreatedFields: Record<
-  Exclude<keyof CardCreated, "lane_revision" | "previous_lane" | "run">,
+  Exclude<keyof CardCreated, OptionalCardKey>,
   readonly JsonType[]
 > = {
   ...cardFields,
@@ -265,3 +291,44 @@ export const cardEditFields: Record<keyof CardEdit, readonly JsonType[]> = {
   external_ref: ["string", "null"],
 };
 export const cardEditRequired: readonly (keyof CardEdit)[] = ["revision", "actor"];
+
+// Comments (add-card-comments)
+
+export type CommentKind = "comment" | "question" | "answer";
+
+/** A comment on a card, as the API returns it. */
+export interface Comment {
+  id: string;
+  kind: CommentKind;
+  /** The id of the question an answer answers; `null` for any other kind. */
+  answers: string | null;
+  author: string;
+  created: string;
+  text: string;
+}
+
+/** A plain comment leaves `kind` and `answers` out; an answer names its question. */
+export interface CommentAdd {
+  actor: string;
+  text: string;
+  kind?: "answer";
+  answers?: string;
+}
+
+export const commentFields: Record<keyof Comment, readonly JsonType[]> = {
+  id: ["string"],
+  kind: ["string"],
+  answers: ["string", "null"],
+  author: ["string"],
+  created: ["string"],
+  text: ["string"],
+};
+
+/** As the server's schema declares them; this app sends only `actor`, `text`, and for an answer `kind` and `answers`. */
+export const commentAddFields: Record<keyof CommentAdd, readonly JsonType[]> = {
+  actor: ["string"],
+  text: ["string"],
+  kind: ["string", "null"],
+  answers: ["string", "null"],
+};
+export const commentAddRequired: readonly (keyof CommentAdd)[] = ["actor", "text"];

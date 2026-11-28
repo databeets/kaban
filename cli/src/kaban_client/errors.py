@@ -20,9 +20,11 @@ class ApiRefused(ClientError):
     """The server answered with a 4xx status and its own `error` text.
 
     `message` is that text, unchanged. `card` is the card as the server holds
-    it now, for a 409 that sent one (a stale revision), else `None`. `run` is
-    the run of the card's current visit, for a 409 that sent one (a claim
-    refused with `run-exists`), else `None`.
+    it now, for a 409 that sent one (a stale revision), else `None`. `lanes` is
+    the list of lanes that still hold cards, for a 409 that sent one (a
+    workflow replacement), else `None`. `run` is the run of the card's current
+    visit, for a 409 that sent one (a claim refused with `run-exists`), else
+    `None`.
     """
 
     def __init__(
@@ -30,10 +32,12 @@ class ApiRefused(ClientError):
         status: int,
         message: str,
         card: dict[str, Any] | None = None,
+        lanes: list[str] | None = None,
         run: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message, status)
         self.card = card
+        self.lanes = lanes
         self.run = run
 
 

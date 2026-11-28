@@ -98,6 +98,7 @@ def main(
         return TIMED_OUT
     except ClientError as error:
         card = error.card if isinstance(error, ApiRefused) else None
+        lanes = error.lanes if isinstance(error, ApiRefused) else None
         run = error.run if isinstance(error, ApiRefused) else None
         hint = error.hint if isinstance(error, TokenRefused) else None
         output.print_error(
@@ -106,6 +107,7 @@ def main(
             as_json,
             card=card,
             hint=hint,
+            lanes=lanes,
             run=run,
             lane_revision=isinstance(error, VisitRefused),
         )

@@ -367,6 +367,8 @@ test("every route of the API is one the page calls or one it knowingly leaves al
     ["/api/v1/boards/{board}/workflow", "get"],
     ["/api/v1/boards/{board}/workflow", "put"],
     ["/api/v1/events/stream", "get"],
+    ["/api/v1/boards/{board}/cards/{card_id}/comments", "get"],
+    ["/api/v1/boards/{board}/cards/{card_id}/comments", "post"],
   ];
   const known = [...called, ...unusedRoutes].map(([path, method]) => `${method} ${path}`).sort();
   const served = Object.entries(paths)

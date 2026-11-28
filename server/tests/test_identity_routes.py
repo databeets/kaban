@@ -29,6 +29,7 @@ VALID_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report"): {
         "state": "running"
     },
+    ("POST", "/api/v1/boards/{board}/cards/{card_id}/comments"): {"text": "x"},
 }
 # The one read that needs a token with identity on (`add-runs`).
 WHOAMI = ("GET", "/api/v1/whoami")

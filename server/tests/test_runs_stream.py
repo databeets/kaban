@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import pytest
 
 from kaban.events import RunChanged
 from kaban.workflow import DEFAULT_WORKFLOW_DATA
@@ -52,9 +51,6 @@ def test_move_claim_and_report_arrive_in_order(tmp_path: Path) -> None:
     assert received[1].data["kind"] == "run.changed"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="waiting for add-card-comments: no comments API on this branch"
-)
 def test_move_claim_and_comment_arrive_in_order(tmp_path: Path) -> None:
     with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
         board(api, "alpha")

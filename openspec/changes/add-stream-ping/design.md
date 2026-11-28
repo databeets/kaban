@@ -100,5 +100,5 @@ Its `SSEParser` ignores other event types without losing the connection (its `se
 
 ## Migration Plan
 
-- No data or API migration. Deploy the server and the web build in either order: an old page ignores pings (it does not listen for them); a new page against an old server has no pings and would reconnect every 15 to 20 seconds of quiet, so deploy the server first, or both together (they are served by the same process with `KABAN_WEB_DIR`).
-- Rollback: either part can be rolled back on its own, with the same caveat for a new page against an old server.
+- No data or API migration. Deploy the server and the web build in either order: an old page ignores pings (it does not listen for them); a new page against an old server receives no pings, and because the page judges silence only on a connection that has already delivered a ping (requirement "A server that sends no pings is not judged by silence", added after the code review), it behaves there exactly as before this change.
+- Rollback: either part can be rolled back on its own.

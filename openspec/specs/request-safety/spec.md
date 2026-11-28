@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Protects a server that has no authentication from requests a web page or a rebound DNS name can make on the owner's machine, and from oversized or malformed input, while leaving command-line tools and agents on the same machine unaffected.
+Protects the server, whether or not actor identity is switched on (see `actor-identity`), from requests a web page or a rebound DNS name can make on the owner's machine, and from oversized or malformed input, while leaving command-line tools and agents on the same machine unaffected.
 
 ## Requirements
 
@@ -128,7 +128,7 @@ A request whose body is larger than 1,048,576 bytes SHALL be refused with 413 an
 - **AND** `GET /api/v1/boards/alpha/cards` returns the same cards as before and no event is emitted
 
 ### Requirement: Order of checks
-When a request fails more than one check, the server SHALL answer with the first failing one in this order: Host (421), Origin (403), content type (415), size (413), unknown path, method, board or card (404 or 405), body validation (400), the workflow's rules (403 or 409, see "Order of the workflow's rules"), then conflicts (409: a stale `revision`, a hand-edited file). An unknown board, or an unknown card on a known board, SHALL answer 404 before the request body is examined.
+When a request fails more than one check, the server SHALL answer with the first failing one in this order: Host (421), Origin (403), access token (401 or 503), content type (415), size (413), unknown path, method, board or card (404 or 405), body validation (400), the token's actor (403), the workflow's rules (403 or 409), then conflicts (409: a stale `revision`, a hand-edited file). An unknown board, or an unknown card on a known board, SHALL answer 404 before the request body is examined.
 
 #### Scenario: Host before origin
 - **WHEN** a client sends `POST /api/v1/boards` with `Host: rebind.example`, `Origin: https://evil.example` and `Content-Type: text/plain`
@@ -168,6 +168,31 @@ When a request fails more than one check, the server SHALL answer with the first
 - **GIVEN** board `docs` was created with the `document-review` example and card `<id>` is in `drafted` at revision 1
 - **WHEN** a client sends `POST /api/v1/boards/docs/cards/<id>/move` with `{"lane": "open-for-comment", "actor": "agent:writer", "revision": 7}`
 - **THEN** the response status is 403
+
+#### Scenario: Origin before the access token
+- **GIVEN** identity is on, as the `actor-identity` spec describes
+- **WHEN** a client sends `POST /api/v1/boards` with `Origin: https://evil.example`, no `Authorization` header and `{"key": "other", "name": "Other", "actor": "owner"}`
+- **THEN** the response status is 403
+
+#### Scenario: Access token before content type
+- **GIVEN** identity is on
+- **WHEN** a client sends `POST /api/v1/boards` with `Content-Type: text/plain`, no `Authorization` header and a body of 1,048,577 bytes
+- **THEN** the response status is 401
+
+#### Scenario: Access token before unknown board
+- **GIVEN** identity is on and no board `nosuch` exists
+- **WHEN** a client sends `POST /api/v1/boards/nosuch/cards` with `{"title": "A"}` and no `Authorization` header
+- **THEN** the response status is 401
+
+#### Scenario: Body validation before the actor check
+- **GIVEN** identity is on and `<D>` is the dispatcher's token
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards` with `Authorization: Bearer <D>` and `{"actor": "owner"}`, which has no `title`
+- **THEN** the response status is 400
+
+#### Scenario: Actor check before the workflow's rules
+- **GIVEN** identity is on, `<D>` is the dispatcher's token, board `docs` was created with the `document-review` example and card `<id>` is in `drafted`
+- **WHEN** a client sends `POST /api/v1/boards/docs/cards/<id>/move` with `Authorization: Bearer <D>` and `{"lane": "decided", "actor": "owner"}`, a move no transition allows
+- **THEN** the response status is 403, not 409
 
 ### Requirement: Characters in text
 A request SHALL be refused with 400 if its body is not valid UTF-8, or if any string in it contains a lone surrogate (unpaired U+D800 to U+DFFF) or a control character (category Cc: U+0000 to U+001F, U+007F to U+009F). Only the card `body` MAY contain U+0009, U+000A and U+000D. All other characters, including accents, emoji and U+200D, SHALL be accepted.

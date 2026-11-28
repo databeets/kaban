@@ -15,10 +15,12 @@ from kaban_cli import output, settings
 from kaban_cli.errors import TokenRefused, UsageError, VisitRefused
 from kaban_cli.settings import Token
 from kaban_cli.wait import wait_for_lane
+from kaban_cli.workflow_source import definition_from_options
 from kaban_client.client import Client
-from kaban_client.errors import ApiRefused
+from kaban_client.errors import ApiRefused, UnexpectedAnswer
 from kaban_client.lanes import normalise_lane
 from kaban_client.shapes import JsonObject
+from kaban_client.workflow_file import WorkflowFileError, definition_to_text
 
 Environment = Mapping[str, str]
 
@@ -89,9 +91,10 @@ def board_list(args: argparse.Namespace, env: Environment) -> None:
 def board_create(args: argparse.Namespace, env: Environment) -> None:
     token = settings.token_from(env)
     actor = _write_actor(args, env, token)
+    workflow = definition_from_options(args, required=False)
     client = _write_client(args, env, token)
     with _token_hint(token):
-        board = client.create_board(args.key, args.name, actor)
+        board = client.create_board(args.key, args.name, actor, workflow)
     output.print_result(board, args.json, output.board_line)
 
 
@@ -112,12 +115,12 @@ def _body_text(args: argparse.Namespace) -> str | None:
     if args.body_file is None:
         text: str | None = args.body
         return text
-    return _file_text(args.body_file, "a body")
+    return _read_text_file(args.body_file, "a body")
 
 
-def _file_text(path: str, what: str) -> str:
-    """The text of a file, or of standard input for `-`, as UTF-8, of at most
-    `MAX_BODY_BYTES`. Anything unreadable is a usage error, before a request."""
+def _read_text_file(path: str, what: str) -> str:
+    """The UTF-8 text of a file, `-` being standard input, as it is. Anything
+    unreadable, too long or not UTF-8 is a usage error, before a request."""
     try:
         # One byte more than the limit is read, to tell "at" from "over"
         # without ever holding more than that: a runaway pipe or a device file
@@ -279,8 +282,8 @@ def card_wait(args: argparse.Namespace, env: Environment) -> None:
 
 
 def watch(args: argparse.Namespace, env: Environment) -> None:
-    """Print each `card.moved`, `card.updated` and `run.changed` event as it
-    arrives, until interrupted.
+    """Print each `card.moved`, `card.updated`, `card.commented` and
+    `run.changed` event as it arrives, until interrupted.
 
     It does not reconnect: the stream has no replay, so a quiet reconnect would
     hide a gap. A lost connection ends it with exit 3, and the caller starts it
@@ -295,6 +298,91 @@ def watch(args: argparse.Namespace, env: Environment) -> None:
                 output.print_result(event, args.json, output.event_line)
     except KeyboardInterrupt:
         return
+
+
+# Comments (add-card-comments)
+
+
+def card_comments(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    body = _client(args, env).list_comments(board, args.id)
+    if args.json:
+        output.print_json(body)
+    else:
+        output.print_text(output.comments_text(body))
+
+
+def _comment_kind(args: argparse.Namespace) -> tuple[str | None, str | None]:
+    """`kind` and `answers` to send: none for a plain comment."""
+    if args.question and args.answers is not None:
+        raise UsageError("a comment is a --question or --answers, not both")
+    if args.question:
+        return "question", None
+    if args.answers is not None:
+        return "answer", args.answers
+    return None, None
+
+
+def _comment_text(args: argparse.Namespace) -> str:
+    """The text from exactly one of `--text` and `--text-file`, as given."""
+    if (args.text is None) == (args.text_file is None):
+        raise UsageError("a comment needs exactly one of --text and --text-file")
+    if args.text_file is None:
+        text: str = args.text
+        return text
+    text = _read_text_file(args.text_file, "a comment")
+    if text == "":
+        # An agent harness whose pipe is empty would otherwise send nothing.
+        raise UsageError("--text-file gave no text")
+    return text
+
+
+def card_comment(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    kind, answers = _comment_kind(args)
+    text = _comment_text(args)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        comment = client.add_comment(board, args.id, actor, text, kind, answers)
+    output.print_result(
+        comment, args.json, lambda c: output.comment_added_line(args.id, c)
+    )
+
+
+# The workflow commands. A workflow is passed through whole: the client reads
+# and writes its file form and checks nothing else; the server judges it.
+
+# The client's answer check accepts any 2xx; a workflow is read with a 200.
+ANSWERED = 200
+
+
+def workflow_show(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    body = _client(args, env).get_workflow(board)
+    if args.json:
+        output.print_json(body)
+        return
+    try:
+        text = definition_to_text(body)
+    except WorkflowFileError as error:
+        raise UnexpectedAnswer(f"{error}; use --json", ANSWERED) from None
+    output.print_text(text)
+
+
+def workflow_replace(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    workflow = definition_from_options(args, required=True)
+    assert workflow is not None  # it was required
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        answer = client.replace_workflow(board, workflow, actor)
+    output.print_result(
+        answer, args.json, lambda body: output.workflow_line(board, body)
+    )
 
 
 # Runs (the `cli-runs` spec)
@@ -318,7 +406,7 @@ def _note_text(args: argparse.Namespace) -> str | None:
     if args.note_file is None:
         text: str | None = args.note
         return text
-    text = _file_text(args.note_file, "a note file")
+    text = _read_text_file(args.note_file, "a note file")
     if text == "":
         raise UsageError(f"{args.note_file} gave no text for the note")
     return text

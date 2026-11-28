@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -30,6 +30,7 @@ from kaban.board_service import (
     RunConflict,
     StaleRevisionError,
 )
+from kaban.comments import comment_json, thread_json
 from kaban.events import AnyEvent, EventHub, Subscription
 from kaban.identity import ActorClaim, ActorMismatchError
 from kaban.models import Card, InvalidValue, board_json, card_json
@@ -42,6 +43,10 @@ from kaban.requests import (
     CardEditWithToken,
     CardMove,
     CardMoveWithToken,
+    CommentAdd,
+    CommentAddWithToken,
+    CommentOut,
+    CommentsOut,
     RunClaim,
     RunClaimWithToken,
     RunConflictBody,
@@ -141,6 +146,29 @@ WORKFLOW_RESPONSES: dict[int | str, dict[str, Any]] = {
             "Lanes that still hold cards would disappear (`lanes` lists them, in "
             "board order), or the workflow file was changed on the disk (the body "
             "then holds only `error`)."
+        ),
+    },
+}
+
+
+# Comments: the answers are described in full (every key present).
+COMMENTS_ANSWER: dict[int | str, dict[str, Any]] = {
+    200: {"model": CommentsOut, "description": "The card's comments, oldest first."}
+}
+COMMENT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    201: {"model": CommentOut, "description": "The comment as added."},
+    400: {
+        "model": ErrorBody,
+        "description": (
+            "The request is invalid, or an answer names no question of this card."
+        ),
+    },
+    409: {
+        "model": ErrorBody,
+        "description": (
+            "The question already has an answer, the card's comments are full "
+            "(500 comments or 10,485,760 bytes of text), or the card's comments "
+            "file was changed on the disk."
         ),
     },
 }
@@ -375,7 +403,19 @@ def create_app(
     identity_on = tokens_file is not None
     app.identity_on = identity_on
     app.add_middleware(RequestGuard, tokens_file=tokens_file)
-    _add_error_handlers(app)
+
+    def card_answer(card: Card, *, with_body: bool) -> dict[str, Any]:
+        """A card as every route returns it, with its two comment keys and `run`."""
+        data = card_json(card, with_body=False)
+        data.update(thread_json(service.comment_thread(card)))
+        # The run of the card's current visit to its lane (`add-runs`).
+        visit = service.visit_run(card)
+        data["run"] = None if visit is None else run_summary(visit)
+        if with_body:
+            data["body"] = card.body
+        return data
+
+    _add_error_handlers(app, card_answer)
     # The body forms: with identity off, exactly the ones that require `actor`.
     board_create: type[BoardCreateWithToken] = (
         BoardCreateWithToken if identity_on else BoardCreate
@@ -393,14 +433,9 @@ def create_app(
         RunReportWithToken if identity_on else RunReport
     )
 
-    def card_out(card: Card, *, with_body: bool) -> dict[str, Any]:
-        """A card as the API returns it, with `run`, its current visit's run."""
-        data = card_json(card, with_body=False)
-        visit = service.visit_run(card)
-        data["run"] = None if visit is None else run_summary(visit)
-        if with_body:
-            data["body"] = card.body
-        return data
+    comment_add: type[CommentAddWithToken] = (
+        CommentAddWithToken if identity_on else CommentAdd
+    )
 
     def claim(request: Request, declared: str | None) -> ActorClaim:
         """The write's actor claim: the token's actor, found by the safety layer,
@@ -460,18 +495,18 @@ def create_app(
         card = await service.create_card(
             board, body.to_new_card(), claim(request, body.actor)
         )
-        return card_out(card, with_body=True)
+        return card_answer(card, with_body=True)
 
     @api.get("/boards/{board}/cards")
     async def list_cards(
         board: BoardKeyInPath, lane: str | None = None
     ) -> dict[str, Any]:
         cards = service.list_cards(board, lane)
-        return {"cards": [card_out(card, with_body=False) for card in cards]}
+        return {"cards": [card_answer(card, with_body=False) for card in cards]}
 
     @api.get("/boards/{board}/cards/{card_id}")
     async def read_card(board: BoardKeyInPath, card_id: CardIdInPath) -> dict[str, Any]:
-        return card_out(service.get_card(board, card_id), with_body=True)
+        return card_answer(service.get_card(board, card_id), with_body=True)
 
     @api.patch(
         "/boards/{board}/cards/{card_id}",
@@ -489,7 +524,7 @@ def create_app(
             body.revision,
             claim(request, body.actor),
         )
-        return card_out(card, with_body=True)
+        return card_answer(card, with_body=True)
 
     @api.get("/boards/{board}/workflow", responses=WORKFLOW_ANSWER, response_model=None)
     async def read_workflow(board: BoardKeyInPath) -> dict[str, Any]:
@@ -530,7 +565,39 @@ def create_app(
             body.revision,
             body.lane_revision,
         )
-        return card_out(card, with_body=False)
+        return card_answer(card, with_body=False)
+
+    @api.get(
+        "/boards/{board}/cards/{card_id}/comments",
+        responses=COMMENTS_ANSWER,
+        response_model=None,
+    )
+    async def list_comments(
+        board: BoardKeyInPath, card_id: CardIdInPath
+    ) -> dict[str, Any]:
+        comments = service.list_comments(board, card_id)
+        return {"comments": [comment_json(comment) for comment in comments]}
+
+    @api.post(
+        "/boards/{board}/cards/{card_id}/comments",
+        status_code=201,
+        openapi_extra=write_operation(comment_add, identity_on),
+        responses=write_responses(COMMENT_RESPONSES, identity_on),
+        response_model=None,
+    )
+    async def add_comment(
+        board: BoardKeyInPath, card_id: CardIdInPath, request: Request
+    ) -> dict[str, Any]:
+        body = await read_body(request, comment_add)
+        comment = await service.add_comment(
+            board,
+            card_id,
+            body.text,
+            claim(request, body.actor),
+            kind=body.comment_kind,
+            answers=body.answers,
+        )
+        return comment_json(comment)
 
     # Runs (`add-runs`)
 
@@ -835,7 +902,19 @@ _TYPE_WORDS = {
 }
 
 
-def _add_error_handlers(app: FastAPI) -> None:
+type CardAnswer = Callable[..., dict[str, Any]]
+
+
+def _card_without_comments(card: Card, *, with_body: bool) -> dict[str, Any]:
+    """For an app without the board service (only tests build one)."""
+    return card_json(card, with_body=with_body)
+
+
+def _add_error_handlers(
+    app: FastAPI, card_answer: CardAnswer = _card_without_comments
+) -> None:
+    """The error shapes; `card_answer` writes the card inside a stale 409."""
+
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError) -> Any:
         return _error(400, _message(exc.errors()[0], skip=1))
@@ -852,10 +931,8 @@ def _add_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StaleRevisionError)
     async def stale(request: Request, exc: StaleRevisionError) -> Any:
-        card = card_json(exc.card, with_body=False)
-        card["run"] = None if exc.run is None else run_summary(exc.run)
-        card["body"] = exc.card.body
-        return JSONResponse({"error": str(exc), "card": card}, status_code=409)
+        body = {"error": str(exc), "card": card_answer(exc.card, with_body=True)}
+        return JSONResponse(body, status_code=409)
 
     @app.exception_handler(RunConflict)
     async def run_conflict(request: Request, exc: RunConflict) -> Any:

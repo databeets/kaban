@@ -13,13 +13,13 @@ While the page is visible and the indicator shows `Live`, once a `stream.ping` h
 #### Scenario: Stream goes silent without closing
 - **GIVEN** the user is on `/boards/alpha` with the indicator showing `Live`, and the page's stream connection runs through a relay that, after forwarding a `stream.ping` message at moment T, forwards nothing more on that connection and keeps it open
 - **WHEN** time passes with the page visible
-- **THEN** the indicator still shows `Live` 14 seconds after T
-- **AND** by 20 seconds after T it shows `Reconnecting` and the page shows a banner containing `may be out of date` and a control `Retry now`
+- **THEN** the indicator shows `Live` throughout the 14 seconds after T
+- **AND** by 21 seconds after T (the 20 seconds of the rule and one second for the page to draw) it shows `Reconnecting` and the page shows a banner containing `may be out of date` and a control `Retry now`
 
 #### Scenario: Silent connection is closed
 - **GIVEN** the page's stream connection went silent at moment T as in "Stream goes silent without closing"
 - **WHEN** the page shows `Reconnecting`
-- **THEN** by 21 seconds after T the page has closed that connection, as seen by the relay, and holds at most one open stream connection at any time
+- **THEN** by 22 seconds after T the page has closed that connection, as seen by the relay, and holds at most one open stream connection at any time
 
 #### Scenario: Recovery after a silent stream
 - **GIVEN** the page shows `Reconnecting` because its stream went silent, and the relay now forwards new stream connections normally

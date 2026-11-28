@@ -1,10 +1,10 @@
-# Spec Delta
+# cli-workflows Specification
 
 ## Purpose
 
 Lets the owner of a board give it a workflow, read that workflow and replace it from the command-line client, with the workflow kept in a file he can copy, edit and send back, while the server alone judges whether a definition is valid. The scenarios use the setup of the `cli-basics` spec. In them, "the `factory` file" and "the `document-review` file" are the repository's `examples/workflows/factory.yaml` and `examples/workflows/document-review.yaml`, unchanged; "parsed as YAML" means read by a YAML reader into mappings, lists and strings; and "without its nulls" means a JSON value with every object key whose value is `null` removed, at every level.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Show a board's workflow
 `kaban workflow show` SHALL send `GET /api/v1/boards/<board>/workflow`. Its text output SHALL be the workflow as YAML, which parsed as YAML equals the answer without its nulls. With `--json` it SHALL print the answer as "JSON output" in `cli-basics` says.
@@ -80,12 +80,17 @@ In the text output of `workflow show`, each string that holds a character "Contr
 - **THEN** both runs exit 0; the first one's standard output parsed as YAML equals the stand-in's definition without its nulls, so `aging.approve` is `{"stuck_after": "2d"}` and `outcomes` is `{}`; and the second one's standard output parses as JSON equal to the stand-in's definition
 
 ### Requirement: A workflow that cannot be shown as YAML
-When the answer's definition holds a number, `true`, `false`, or `null` as an item of a list, at any level, the text output of `workflow show` SHALL be an unexpected answer: exit 6, nothing on standard output, and a message on standard error that names `--json`. With `--json` the answer SHALL be printed as usual.
+When the answer's definition holds a number, `true`, `false`, or `null` as an item of a list, at any level, or a key of more than 1,000 characters once written in the file form, the text output of `workflow show` SHALL be an unexpected answer: exit 6, nothing on standard output, and a message on standard error that names `--json`. With `--json` the answer SHALL be printed as usual.
 
 #### Scenario: A number in a definition
 - **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/workflow` with 200 and the definition of the default workflow plus `"aging": {"approve": {"stuck_after": 2}}`; in later runs plus `"zz": true` instead, and plus `"zz": ["a", null]` instead
 - **WHEN** the checker runs `kaban workflow show --board alpha --url http://127.0.0.1:Q` against each, and again with `--json`
 - **THEN** each run without `--json` exits 6 with standard output empty and standard error containing `--json`; each run with `--json` exits 0 and prints JSON equal to the stand-in's definition
+
+#### Scenario: A key too long for the file form
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/workflow` with 200 and the default workflow's definition to which a key of 1,100 letters `k` with the value `"v"` has been added
+- **WHEN** the checker runs `kaban workflow show --board alpha --url http://127.0.0.1:Q`, and then the same with `--json`
+- **THEN** the first run exits 6 with nothing on standard output and standard error containing `--json`, and the second exits 0 with standard output parsing as JSON that holds that key
 
 ### Requirement: A workflow answer that is not usable
 An answer to the client's read or replacement of a workflow that is not a JSON object whose `lanes` is a list of objects each with a string `slug` SHALL be an unexpected answer: exit 6 with nothing on standard output, with or without `--json`. Nothing else in the answer SHALL be checked.
@@ -238,7 +243,7 @@ A YAML workflow file holding an unquoted scalar that "Plain scalars in a workflo
 - **WHEN** the checker runs `kaban workflow replace --workflow-file <that file> --board alpha --actor owner --url http://127.0.0.1:Q`
 - **THEN** the exit code is 2, standard output is empty, standard error contains `line 4` and `lanes[0].name`, and the stand-in has received no request
 
-#### Scenario: Numbers and stars without quotes
+#### Scenario: A number and a null without quotes
 - **GIVEN** a stand-in on port `Q` records every request it receives, and two files hold the `document-review` file's text in which line 4 is replaced by `    name: 12`, and in which `start: drafted` is replaced by `start: null`
 - **WHEN** the checker runs `kaban workflow replace --workflow-file <file> --board alpha --actor owner --url http://127.0.0.1:Q` with each file
 - **THEN** each run exits 2 with standard output empty, standard error contains `lanes[0].name` for the first file and `start` for the second, and the stand-in has received no request
@@ -249,7 +254,7 @@ A YAML workflow file holding an unquoted scalar that "Plain scalars in a workflo
 - **THEN** the exit code is 0 and `GET /api/v1/boards/docs/workflow` through the API has the lane `drafted` with `name` `"off"`
 
 ### Requirement: A workflow file in JSON
-A workflow file whose first character other than white space is `{` and whose whole content is valid JSON SHALL be read as JSON, and its object sent as the definition unchanged, whatever JSON values it holds. JSON with a key given twice in one object, `NaN`, `Infinity` or `-Infinity` SHALL exit 2 without a request.
+A workflow file whose first character other than white space, and other than a byte order mark at its very start, is `{` SHALL be read as JSON and never as YAML. When its whole content is valid JSON, its object SHALL be sent as the definition unchanged, whatever JSON values it holds. When it is not valid JSON, or holds a key given twice in one object, `NaN`, `Infinity` or `-Infinity`, the client SHALL exit 2 without a request.
 
 #### Scenario: JSON with nulls
 - **GIVEN** the stand-in of "Keys the client does not know are sent", and a file holds `{"start": "todo", "lanes": [{"slug": "todo", "name": "To do", "kind": "queue", "skill": null}, {"slug": "done", "name": "Done", "kind": "done"}], "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}], "actors": null}`
@@ -261,13 +266,41 @@ A workflow file whose first character other than white space is `{` and whose wh
 - **WHEN** the checker runs `kaban workflow replace --workflow-file <file> --board alpha --actor owner --url http://127.0.0.1:Q` with each file
 - **THEN** each run exits 2, standard output is empty, and the stand-in has received no request
 
+#### Scenario: A brace-first file that is not JSON
+- **GIVEN** a stand-in on port `Q` records every request it receives, and a file holds `{start: todo, lanes: []}` (a YAML flow mapping with unquoted keys, which is not valid JSON)
+- **WHEN** the checker runs `kaban workflow replace --workflow-file <that file> --board alpha --actor owner --url http://127.0.0.1:Q`
+- **THEN** the exit code is 2, standard output is empty, standard error is not empty, and the stand-in has received no request
+
+#### Scenario: JSON after a byte order mark
+- **GIVEN** a stand-in on port `Q` records every request it receives and answers `PUT /api/v1/boards/alpha/workflow` with 200 and the default workflow's definition, and a file holds a byte order mark (the bytes `EF BB BF`) followed by `{"start": "a", "lanes": [], "n": 3}`
+- **WHEN** the checker runs `kaban workflow replace --workflow-file <that file> --board alpha --actor owner --url http://127.0.0.1:Q`
+- **THEN** the exit code is 0 and the stand-in received one `PUT` whose body parses as JSON equal to `{"actor": "owner", "workflow": {"start": "a", "lanes": [], "n": 3}}`
+
+### Requirement: Limits of a workflow file in JSON
+A JSON workflow file nested more than 64 levels deep, or holding a number that JSON allows but the client cannot hold exactly as written (a float outside the range of a double, or an integer of more than 400 digits), SHALL exit 2 without a request, with a message on standard error that says which, in the client's own words.
+
+#### Scenario: JSON nested too deeply
+- **GIVEN** a stand-in on port `Q` records every request it receives, and a file holds `{"start": "a", "lanes": [], "x": ` followed by 65 opening square brackets, 65 closing square brackets and `}`
+- **WHEN** the checker runs `kaban workflow replace --workflow-file <that file> --board alpha --actor owner --url http://127.0.0.1:Q`
+- **THEN** the exit code is 2, standard output is empty, standard error is not empty, and the stand-in has received no request
+
+#### Scenario: A number too large
+- **GIVEN** a stand-in on port `Q` records every request it receives, and a file holds `{"start": "a", "lanes": [], "n": 1e400}`
+- **WHEN** the checker runs `kaban workflow replace --workflow-file <that file> --board alpha --actor owner --url http://127.0.0.1:Q`
+- **THEN** the exit code is 2, standard output is empty, standard error is one line that does not contain `sys.`, and the stand-in has received no request
+
 ### Requirement: A workflow file that cannot be read
-A workflow file that is missing or cannot be read, is not valid UTF-8, is empty or only white space and comments, or does not hold one mapping at its top SHALL exit 2 without a request, with a message on standard error. This SHALL hold for `--workflow-file -` and standard input too.
+A workflow file that is missing or cannot be read, is not a regular file (a named pipe, a device or a directory), is not valid UTF-8, is empty or only white space and comments, or does not hold one mapping at its top SHALL exit 2 without a request, with a message on standard error, and without waiting for such a path to be written to. The same content rules SHALL hold for `--workflow-file -` and standard input.
 
 #### Scenario: Files that are not workflows
 - **GIVEN** a stand-in on port `Q` records every request it receives, and files hold the bytes `FF FE`, nothing at all, the text `# nothing`, the text `- a` followed by a line feed and `- b`, and the text `todo`
 - **WHEN** the checker runs `kaban workflow replace --workflow-file <file> --board alpha --actor owner --url http://127.0.0.1:Q` with each file, then with a path that names no file
 - **THEN** each run exits 2, standard output is empty, standard error is not empty, and the stand-in has received no request
+
+#### Scenario: A named pipe as the workflow file
+- **GIVEN** a stand-in on port `Q` records every request it receives, and `<pipe>` is a named pipe that nothing writes to
+- **WHEN** the checker runs `kaban workflow replace --workflow-file <pipe> --board alpha --actor owner --url http://127.0.0.1:Q`
+- **THEN** within 5 seconds the client has exited with code 2, standard output is empty, standard error is not empty, and the stand-in has received no request
 
 #### Scenario: Empty standard input
 - **GIVEN** a stand-in on port `Q` records every request it receives

@@ -1,4 +1,4 @@
-import type { Card, CardDetail, CardMovedEvent } from "../api/types";
+import type { Card, CardCommentedEvent, CardDetail, CardMovedEvent } from "../api/types";
 import { lanesOfKind, laneNameIn } from "../workflow/rules";
 import type { LaneSlug, Workflow } from "../workflow/types";
 import { blockedAgentIds } from "./derive";
@@ -64,6 +64,8 @@ export type Action =
   | { type: "updatedUnknown"; card: string; now: number }
   | { type: "confirmRequested"; id: string; to: LaneSlug; from: LaneSlug; revision: number }
   | { type: "confirmCancelled" }
+  /** A `card.commented` event: the card's comment keys change, nothing else does. */
+  | { type: "commented"; event: CardCommentedEvent }
   | { type: "tick"; now: number };
 
 export function initialState(workflow: Workflow | null = null): BoardState {
@@ -104,9 +106,40 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return Object.fromEntries(Object.entries(record).filter(([candidate]) => candidate !== key));
 }
 
-/** Keeps the card with the higher revision; equal revisions take the incoming data. */
+type CommentKeys = Pick<Card, "comment_count" | "open_questions">;
+
+/**
+ * The comment keys to keep when a held card meets another copy of it. `comment_count` only ever
+ * grows, while comment events carry no revision: the side with the higher count has the newer
+ * keys, whatever the revisions say; on a tie the side that arrived last (`incoming`). A side
+ * without the keys (an older server) counts below any count.
+ */
+function newerCommentKeys(held: Card | undefined, incoming: CommentKeys): CommentKeys {
+  const heldCount = held?.comment_count ?? -1;
+  const incomingCount = incoming.comment_count ?? -1;
+  const winner = held !== undefined && heldCount > incomingCount ? held : incoming;
+  const keys: CommentKeys = {};
+  if (winner.comment_count !== undefined) keys.comment_count = winner.comment_count;
+  if (winner.open_questions !== undefined) keys.open_questions = [...winner.open_questions];
+  return keys;
+}
+
+/** `card` with the comment keys `newerCommentKeys` picks, and no others of its own. */
+function withCommentKeys(card: Card, keys: CommentKeys): Card {
+  const result: Card = { ...card };
+  delete result.comment_count;
+  delete result.open_questions;
+  return { ...result, ...keys };
+}
+
+/**
+ * Keeps the card with the higher revision; equal revisions take the incoming data. The comment
+ * keys are judged on their own (see `newerCommentKeys`).
+ */
 function merged(existing: Card | undefined, incoming: Card): Card {
-  return existing !== undefined && existing.revision > incoming.revision ? existing : incoming;
+  const card =
+    existing !== undefined && existing.revision > incoming.revision ? existing : incoming;
+  return withCommentKeys(card, newerCommentKeys(existing, incoming));
 }
 
 function touch(state: BoardState, id: string): BoardState {
@@ -215,7 +248,10 @@ function apply(state: BoardState, action: Action): BoardState {
       return touch(
         {
           ...state,
-          cards: { ...state.cards, [known.id]: action.card },
+          cards: {
+            ...state.cards,
+            [known.id]: withCommentKeys(action.card, newerCommentKeys(known, action.card)),
+          },
           markers:
             state.saving[known.id] === true
               ? state.markers
@@ -271,6 +307,12 @@ function apply(state: BoardState, action: Action): BoardState {
       };
     case "confirmCancelled":
       return { ...state, confirm: null };
+    case "commented": {
+      const known = state.cards[action.event.card];
+      if (known === undefined) return state;
+      const card = withCommentKeys(known, newerCommentKeys(known, action.event));
+      return touch({ ...state, cards: { ...state.cards, [card.id]: card } }, card.id);
+    }
     case "tick":
       return state;
   }

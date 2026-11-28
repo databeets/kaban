@@ -31,5 +31,8 @@ export function watchAccessToken(
     moveCard: (board, id, lane, revision) =>
       client.moveCard(board, id, lane, revision).then(watched),
     editCard: (board, id, fields) => client.editCard(board, id, fields).then(watched),
+    listComments: (board, id) => client.listComments(board, id),
+    addComment: (board, id, text, answers) =>
+      client.addComment(board, id, text, answers).then(watched),
   };
 }

@@ -111,6 +111,8 @@ for (const { name, map } of themes) {
     { fg: get("ink2"), bg: get("card"), min: 4.5, label: "access token dialog text" },
     { fg: get("ink3"), bg: get("card"), min: 4.5, label: "access token field label" },
     { fg: get("ask"), bg: get("card"), min: 4.5, label: "access token storage note" },
+    { fg: get("ask"), bg: get("card"), min: 4.5, label: "open question marker on a card" },
+    { fg: get("ask"), bg: get("card"), min: 4.5, label: "open question in the card panel" },
     { fg: get("bad"), bg: get("card"), min: 4.5, label: "access token field error" },
     { fg: get("focus"), bg: get("card"), min: 4.5, label: "access token link to 127.0.0.1" },
     { fg: get("bad"), bg: get("card"), min: 3, label: "access token field border, invalid" },

@@ -26,7 +26,11 @@ commands:
   card edit ID                change a card (needs --revision N or --latest)
   card move ID LANE           move a card to a lane
   card wait ID LANE           wait until a card is in a lane
-  watch                       print card moves, edits and runs as they happen
+  card comments ID            list a card's comments, questions and answers
+  card comment ID             add a comment (--question, or --answers C)
+  watch                       print card moves, edits, comments and runs
+  workflow show               print a board's workflow as YAML
+  workflow replace            replace a board's workflow from a file or example
   run claim CARD              claim a card's visit to its agent lane
                               (needs --lane-revision N)
   run start CARD RUN          mark a run running
@@ -196,6 +200,22 @@ def _add_body_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_workflow_source_options(parser: argparse.ArgumentParser) -> None:
+    """Where a workflow comes from, at most one of two (`workflow replace`
+    needs exactly one, which `workflow_source` checks)."""
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
+        "--workflow-file",
+        metavar="PATH",
+        help="read the workflow from a YAML or JSON file; - is stdin",
+    )
+    source.add_argument(
+        "--example",
+        metavar="NAME",
+        help="use a workflow shipped with the client: factory or document-review",
+    )
+
+
 def _option_tables(parser: argparse.ArgumentParser) -> tuple[dict[str, str], set[str]]:
     """What the parser and all of its commands accept: every spelling of every
     option that takes a value, mapped to its long spelling, and every spelling
@@ -216,14 +236,42 @@ def _option_tables(parser: argparse.ArgumentParser) -> tuple[dict[str, str], set
     return values, every
 
 
+def _own_values(parser: argparse.ArgumentParser) -> dict[str, str]:
+    """This parser's own options that take a value (not its commands'), each
+    spelling mapped to its long spelling."""
+    values: dict[str, str] = {}
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            continue
+        if action.nargs != 0 and action.option_strings:
+            long = max(action.option_strings, key=len)
+            values.update({spelling: long for spelling in action.option_strings})
+    return values
+
+
+def _subcommand(
+    parser: argparse.ArgumentParser, token: str
+) -> argparse.ArgumentParser | None:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            child: argparse.ArgumentParser | None = action.choices.get(token)
+            return child
+    return None
+
+
 def bind_values(
     parser: argparse.ArgumentParser, argv: Sequence[str]
 ) -> tuple[list[str], list[str]]:
     """Split `argv` at the first `--` that is not an option's value, and hand
     each option its next argument as its value, whatever that looks like:
     `--body -v` becomes `--body=-v`. Returns the arguments before the `--`,
-    so bound, and those from the `--` on."""
-    values, _ = _option_tables(parser)
+    so bound, and those from the `--` on.
+
+    Only the options of the root and of the command named so far count: one
+    spelling can take a value in one command and none in another (`--question`
+    of `run report` and of `card comment`)."""
+    values = _own_values(parser)
+    current = parser
     before: list[str] = []
     index = 0
     while index < len(argv):
@@ -233,6 +281,11 @@ def bind_values(
         if token in values and index + 1 < len(argv):
             token = f"{values[token]}={argv[index + 1]}"
             index += 1
+        elif not token.startswith("-"):
+            child = _subcommand(current, token)
+            if child is not None:  # else a positional, or a command argparse refuses
+                current = child
+                values = {**values, **_own_values(child)}
         before.append(token)
         index += 1
     return before, list(argv[index:])
@@ -335,6 +388,7 @@ def build_parser() -> Parser:
     board_create = leaf(board_commands, "create", "create a board")
     board_create.add_argument("key", help="board key, for example factory")
     board_create.add_argument("name", help="board name")
+    _add_workflow_source_options(board_create)
     board_create.set_defaults(run=commands.board_create)
 
     card = groups.add_parser("card", help="cards")
@@ -425,7 +479,11 @@ def build_parser() -> Parser:
     )
     card_wait.set_defaults(run=commands.card_wait)
 
-    watch = leaf(groups, "watch", "print card moves, edits and runs as they happen")
+    _add_comment_commands(card_commands, leaf)
+
+    watch = leaf(
+        groups, "watch", "print card moves, edits, comments and runs as they happen"
+    )
     watch.add_argument(
         "--all-boards",
         action="store_true",
@@ -433,12 +491,81 @@ def build_parser() -> Parser:
     )
     watch.set_defaults(run=commands.watch)
 
+    _add_workflow_commands(groups, leaf)
+
     _add_run_commands(groups, leaf)
 
     who = leaf(groups, "whoami", "show which actor the access token acts as")
     who.set_defaults(run=commands.whoami)
 
     return root
+
+
+# Comments (add-card-comments)
+
+COMMENT_DESCRIPTION = """\
+Add a comment to a card. With --question it is a question; with --answers C it
+is the answer to the question C of the same card. A question has at most one
+answer.
+
+The text comes from exactly one of --text and --text-file (- is stdin). Empty
+contents from --text-file are refused.
+"""
+
+
+def _add_comment_commands(
+    card_commands: argparse._SubParsersAction[Parser],
+    leaf: Callable[..., Parser],
+) -> None:
+    card_comments = leaf(
+        card_commands, "comments", "list a card's comments, oldest first"
+    )
+    card_comments.add_argument("id", help="card id")
+    card_comments.set_defaults(run=commands.card_comments)
+
+    card_comment = leaf(
+        card_commands,
+        "comment",
+        "add a comment, a question or an answer to a card",
+        description=COMMENT_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    card_comment.add_argument("id", help="card id")
+    card_comment.add_argument("--text", metavar="TEXT", help="the comment's text")
+    card_comment.add_argument(
+        "--text-file", metavar="PATH", help="read the text from a file; - is stdin"
+    )
+    card_comment.add_argument(
+        "--question", action="store_true", help="the comment is a question"
+    )
+    card_comment.add_argument(
+        "--answers", metavar="COMMENT", help="the id of the question this answers"
+    )
+    card_comment.set_defaults(run=commands.card_comment)
+
+
+def _add_workflow_commands(
+    groups: argparse._SubParsersAction[Parser],
+    leaf: Callable[..., Parser],
+) -> None:
+    """The `workflow` group: show and replace a board's workflow."""
+    workflow = groups.add_parser("workflow", help="a board's workflow")
+    subcommands = workflow.add_subparsers(
+        dest="command", metavar="COMMAND", required=True
+    )
+    show = leaf(
+        subcommands,
+        "show",
+        "print a board's workflow as YAML that workflow replace takes back",
+    )
+    show.set_defaults(run=commands.workflow_show)
+    replace = leaf(
+        subcommands,
+        "replace",
+        "replace a board's workflow (needs --workflow-file or --example)",
+    )
+    _add_workflow_source_options(replace)
+    replace.set_defaults(run=commands.workflow_replace)
 
 
 def _add_run_commands(

@@ -5,7 +5,15 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 
+from kaban.comments import (
+    Comment,
+    CommentsFileChanged,
+    CommentsFull,
+    CommentThread,
+    QuestionAnswered,
+)
 from kaban.events import (
+    CommentedEvent,
     Event,
     EventHub,
     EventIdGenerator,
@@ -413,6 +421,79 @@ class BoardService:
             )
             return workflow
 
+    # --- Comments -------------------------------------------------------------
+
+    def list_comments(self, board: str, card_id: str) -> tuple[Comment, ...]:
+        """A card's comments, oldest first. 404 for an unknown board or card."""
+        self.get_card(board, card_id)
+        return self._store.comment_thread(board, card_id).comments
+
+    def comment_thread(self, card: Card) -> CommentThread:
+        """The thread of a card the caller holds: for the two keys every card
+        object carries (`comment_count`, `open_questions`)."""
+        return self._store.comment_thread(card.board, card.id)
+
+    async def add_comment(
+        self,
+        board: str,
+        card_id: str,
+        text: str,
+        actor: ActorClaim,
+        kind: str = "comment",
+        answers: str | None = None,
+    ) -> Comment:
+        """Add a comment, a question or an answer; the card itself is unchanged.
+
+        In order: 404, 400 for an answer naming no question of the card, the
+        actor (400, or 403 with identity on), 409 for a question that has its
+        answer or a card whose comments are full, 409 for a card file or a
+        comments file changed by hand, then the write and one `card.commented`
+        event.
+        """
+        async with self._lock:
+            card = self.get_card(board, card_id)
+            thread = self._store.comment_thread(board, card_id)
+            self._build(lambda: thread.check_answers(answers))
+            name = self._resolve(actor)
+            comment = self._build(
+                lambda: Comment(
+                    id=thread.next_id,
+                    kind=kind,
+                    answers=answers,
+                    author=name,
+                    created=format_timestamp(self._now()),
+                    text=text,
+                )
+            )
+            try:
+                thread.added(comment)
+                # As for an edit or a move: a card file changed by hand blocks it.
+                self._store.check_card_file(board, card_id)
+                thread = self._store.add_comment(board, card_id, comment)
+            except (
+                QuestionAnswered,
+                CommentsFull,
+                CardFileChanged,
+                CommentsFileChanged,
+            ) as error:
+                raise ConflictError(str(error)) from None
+            self._hub.publish(
+                CommentedEvent(
+                    id=self._event_ids.next_id(),
+                    at=comment.created,
+                    board=board,
+                    card=card_id,
+                    lane=card.lane,
+                    comment=comment.id,
+                    comment_kind=comment.kind,
+                    answers=comment.answers,
+                    comment_count=thread.count,
+                    open_questions=thread.open_questions,
+                    actor=name,
+                )
+            )
+            return comment
+
     def _resolve(self, actor: ActorClaim) -> str:
         """The name a write is made as: 400 when missing or invalid with identity
         off, `ActorMismatchError` (403) when it is not the token's actor.
@@ -705,15 +786,9 @@ class BoardService:
             return reported
 
     def _is_question(self, board: str, card_id: str, comment_id: str) -> bool:
-        """SEAM for `add-card-comments`: is `comment_id` a comment of the card
-        whose kind is `question` (answered or not)?
-
-        This branch has no comments, so no card has a comment and no id names a
-        question: a `needs-input` report naming one is refused with 400, as the
-        spec says for a question that does not exist. At the merge with
-        comments, look the id up in the card's comment thread here.
-        """
-        return False
+        """Whether `comment_id` is a comment of the card whose kind is
+        `question`, answered or not (the `card-comments` spec)."""
+        return comment_id in self._store.comment_thread(board, card_id).questions
 
     def _claim(self, history: RunHistory, claim: Claim) -> tuple[RunHistory, Run]:
         try:

@@ -12,9 +12,11 @@ import type {
   CardDetail,
   CardEdit,
   CardMove,
+  Comment,
+  CommentAdd,
   JsonType,
 } from "./types";
-import { boardFields, cardCreatedFields, cardFields } from "./types";
+import { boardFields, cardCreatedFields, cardFields, commentFields } from "./types";
 
 export const ACTOR = "owner";
 export const REQUEST_TIMEOUT_MS = 10_000;
@@ -106,7 +108,12 @@ function isBoard(value: unknown): value is Board {
  */
 function readCard(value: unknown): Card | undefined {
   if (!matchesShape(value, cardFields)) return undefined;
-  const card = value as Omit<Card, "previous_lane"> & { previous_lane?: unknown };
+  // The comment keys are taken by `commentKeys`, which leaves out malformed ones.
+  const card: Omit<Card, "previous_lane"> & { previous_lane?: unknown } = {
+    ...(value as Omit<Card, "previous_lane"> & { previous_lane?: unknown }),
+  };
+  delete card.comment_count;
+  delete card.open_questions;
   const previous = card.previous_lane ?? null;
   if (previous !== null && !isLaneSlug(previous)) return undefined;
   if (
@@ -116,7 +123,34 @@ function readCard(value: unknown): Card | undefined {
   ) {
     return undefined;
   }
-  return { ...card, previous_lane: previous };
+  return { ...card, previous_lane: previous, ...commentKeys(value) };
+}
+
+/**
+ * A card's `comment_count` and `open_questions` when both are well formed; an older server's card
+ * lacks them, and then the card has no open question.
+ */
+function commentKeys(value: unknown): Pick<Card, "comment_count" | "open_questions"> {
+  const count = field(value, "comment_count");
+  const open = field(value, "open_questions");
+  const valid =
+    typeof count === "number" &&
+    Number.isInteger(count) &&
+    Array.isArray(open) &&
+    open.every((id) => typeof id === "string");
+  return valid ? { comment_count: count, open_questions: [...open] } : {};
+}
+
+const COMMENT_KINDS: readonly string[] = ["comment", "question", "answer"];
+
+/** A comment from an answer, or `undefined` when it is malformed. */
+function readComment(value: unknown): Comment | undefined {
+  if (!matchesShape(value, commentFields)) return undefined;
+  const comment = value as Comment;
+  if (!COMMENT_KINDS.includes(comment.kind)) return undefined;
+  if ((comment.kind === "answer") !== (comment.answers !== null)) return undefined;
+  const { id, kind, answers, author, created, text } = comment;
+  return { id, kind, answers, author, created, text };
 }
 
 function readCardCreated(value: unknown): CardCreated | undefined {
@@ -152,6 +186,15 @@ export interface Client {
     id: string,
     fields: Omit<CardEdit, "actor">,
   ) => Promise<ApiResult<CardDetail>>;
+  /** A card's comments, oldest first. */
+  listComments: (board: string, id: string) => Promise<ApiResult<Comment[]>>;
+  /** Adds a comment as the owner; with `answers`, the answer to that question of the card. */
+  addComment: (
+    board: string,
+    id: string,
+    text: string,
+    answers?: string,
+  ) => Promise<ApiResult<Comment>>;
 }
 
 export function createClient(
@@ -285,6 +328,30 @@ export function createClient(
         body,
         readCardCreated,
         (json) => readCardCreated(field(json, "card")) ?? null,
+      );
+    },
+    listComments: (board, id) =>
+      request(
+        "GET",
+        `/api/v1/boards/${enc(board)}/cards/${enc(id)}/comments`,
+        undefined,
+        (json) => {
+          const comments = field(json, "comments");
+          if (!Array.isArray(comments)) return undefined;
+          const read = comments.map(readComment);
+          return read.every((comment) => comment !== undefined) ? read : undefined;
+        },
+      ),
+    addComment: (board, id, text, answers) => {
+      const body: CommentAdd =
+        answers === undefined
+          ? { actor: ACTOR, text }
+          : { actor: ACTOR, kind: "answer", answers, text };
+      return request(
+        "POST",
+        `/api/v1/boards/${enc(board)}/cards/${enc(id)}/comments`,
+        body,
+        readComment,
       );
     },
   };

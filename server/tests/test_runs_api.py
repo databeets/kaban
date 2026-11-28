@@ -535,12 +535,7 @@ def test_line_breaks_in_a_note(b: Board) -> None:
     assert run["note"] == "Line one\r\n\tLine two"
 
 
-# Questions (the seam waiting for `add-card-comments`)
-
-WAITING_FOR_COMMENTS = pytest.mark.xfail(
-    strict=True,
-    reason="waiting for add-card-comments: this branch has no comments API",
-)
+# Questions: a needs-input report may name a question comment of the card
 
 
 def add_comment(b: Board, card: str, kind: str) -> None:
@@ -551,7 +546,6 @@ def add_comment(b: Board, card: str, kind: str) -> None:
     assert response.status_code == 201, response.text
 
 
-@WAITING_FOR_COMMENTS
 def test_needs_input_names_the_question(b: Board) -> None:
     card = b.in_propose()
     b.claimed(card)
@@ -560,7 +554,6 @@ def test_needs_input_names_the_question(b: Board) -> None:
     assert (run["state"], run["question"]) == ("needs-input", "c1")
 
 
-@WAITING_FOR_COMMENTS
 def test_question_naming_a_plain_comment(b: Board) -> None:
     card = b.in_propose()
     b.claimed(card)

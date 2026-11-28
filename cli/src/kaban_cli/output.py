@@ -48,6 +48,12 @@ def board_line(board: JsonObject) -> str:
     return f"{_field(board, 'key')}\t{_field(board, 'name')}"
 
 
+def workflow_line(board: str, workflow: JsonObject) -> str:
+    """The board's key, then the lanes' slugs in order, joined by spaces."""
+    slugs = " ".join(_field(lane, "slug") for lane in workflow["lanes"])
+    return f"{safe(board)}\t{slugs}"
+
+
 def card_line(card: JsonObject) -> str:
     return f"{_field(card, 'id')}\t{_field(card, 'lane')}\t{_field(card, 'title')}"
 
@@ -125,9 +131,12 @@ def event_line(event: JsonObject) -> str:
     columns, then `updated` where a move has its old lane (no lane is called
     that, so the column cannot be mistaken), the lane, who, and the names of
     the changed fields joined by `,`. `cut -f5` is the lane for both. A
-    `run.changed` event has the same first three columns, then `run`, the
-    run's id, its state, the run's lane and who."""
+    `card.commented` event: see `comment_event_columns`. A `run.changed`
+    event has the same first three columns, then `run`, the run's id, its
+    state, the run's lane and who."""
     head = [_field(event, "at"), _field(event, "board"), _field(event, "card")]
+    if event.get("kind") == "card.commented":
+        return "\t".join(head + comment_event_columns(event))
     if event.get("kind") == "run.changed":
         columns = ["run", *(_field(event, key) for key in RUN_EVENT_COLUMNS)]
     elif event.get("kind") == "card.updated":
@@ -141,6 +150,63 @@ def event_line(event: JsonObject) -> str:
             _field(event, "actor"),
         ]
     return "\t".join(head + columns)
+
+
+# Comments (add-card-comments)
+
+
+def comment_event_columns(event: JsonObject) -> list[str]:
+    """After the time, board and card of a `card.commented` event: `commented`
+    where a move has its old lane, the comment's id and kind, `answers <id>`
+    for an answer (`-` otherwise, so the columns stay put), and who."""
+    answers = "-"
+    if event.get("comment_kind") == "answer":
+        answers = f"answers {_field(event, 'answers')}"
+    return [
+        "commented",
+        _field(event, "comment"),
+        _field(event, "comment_kind"),
+        answers,
+        _field(event, "actor"),
+    ]
+
+
+def comment_added_line(card_id: str, comment: JsonObject) -> str:
+    """The card's id, the new comment's id and its kind."""
+    return f"{safe(card_id)}\t{_field(comment, 'id')}\t{_field(comment, 'kind')}"
+
+
+def comments_text(body: JsonObject) -> str:
+    """Each comment, oldest first: a header line, then its whole text with two
+    spaces before each line, and one empty line between comments. Line feeds
+    and tabs in a text are kept; every other unsafe character is escaped. No
+    comments print nothing."""
+    comments: list[JsonObject] = body["comments"]
+    answered = {c.get("answers") for c in comments if c.get("kind") == "answer"}
+    blocks = []
+    for comment in comments:
+        header = [
+            _field(comment, "id"),
+            _field(comment, "created"),
+            _field(comment, "author"),
+            _field(comment, "kind"),
+        ]
+        if comment.get("kind") == "answer":
+            header.append(f"answers {_field(comment, 'answers')}")
+        elif comment.get("kind") == "question" and comment.get("id") not in answered:
+            header.append("open")
+        text = safe(_field_text(comment), keep="\n\t").removesuffix("\n")
+        # The header is tab-separated, like every other text line; the text is indented.
+        lines = ["\t".join(header), *("  " + line for line in text.split("\n"))]
+        blocks.append("\n".join(lines) + "\n")
+    return "\n".join(blocks)
+
+
+def _field_text(comment: JsonObject) -> str:
+    text = comment.get("text")
+    if not isinstance(text, str):
+        raise UnexpectedAnswer("an answer lacks the field 'text'")
+    return text
 
 
 # Runs
@@ -260,6 +326,7 @@ def print_error(
     multiline: bool = False,
     card: JsonObject | None = None,
     hint: str | None = None,
+    lanes: list[str] | None = None,
     run: JsonObject | None = None,
     lane_revision: bool = False,
 ) -> None:
@@ -267,15 +334,18 @@ def print_error(
     object holding the message and the HTTP status (`null` when there was no
     HTTP answer). A conflict also passes the card as it is now: as a third key
     in JSON, and as its revision at the end of the text line. A `hint` (for a
-    refused access token) ends the text line and is left out of JSON. A claim
-    refused because the visit already has a run passes that run: as the key
-    `run` in JSON, and as its id, state and claimer at the end of the line. A
-    move refused for its `--lane-revision` (`lane_revision`) also names the
-    card's lane revision in the text line."""
+    refused access token) ends the text line and is left out of JSON. A
+    conflict over lanes that hold cards names them: as a key in JSON, and at
+    the end of the text line. A claim refused because the visit already has a
+    run passes that run: as the key `run` in JSON, and as its id, state and
+    claimer at the end of the line. A move refused for its `--lane-revision`
+    (`lane_revision`) also names the card's lane revision in the text line."""
     if as_json:
         error: JsonObject = {"error": message, "status": status}
         if card is not None:
             error["card"] = card  # as received, like every other JSON
+        if lanes is not None:
+            error["lanes"] = lanes
         if run is not None:
             error["run"] = run  # as received
         line = json_text(error)
@@ -291,6 +361,9 @@ def print_error(
                 f" (run {_run_value(run, 'id')} is {_run_value(run, 'state')}, "
                 f"claimed by {_run_value(run, 'claimed_by')})"
             )
+        if lanes:
+            shown = ", ".join(safe(lane) for lane in lanes)
+            line += f" (lanes that hold cards: {shown})"
         if hint is not None:
             line += f" ({safe(hint)})"
     sys.stderr.write(line + "\n")

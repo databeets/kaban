@@ -26,9 +26,12 @@ from kaban_client.shapes import (
     check_card,
     check_card_with_body,
     check_cards,
+    check_comment,
+    check_comments,
     check_run,
     check_runs,
     check_whoami,
+    check_workflow,
     parse_json,
 )
 from kaban_client.stream import EVENT_TYPES, EventStream
@@ -79,10 +82,31 @@ class Client:
     def list_boards(self) -> JsonObject:
         return self._call("GET", "/boards", None, check_boards)
 
-    def create_board(self, key: str, name: str, actor: str | None) -> JsonObject:
-        """`actor` None leaves it out, for a server that takes the token's."""
+    def create_board(
+        self,
+        key: str,
+        name: str,
+        actor: str | None,
+        workflow: JsonObject | None = None,
+    ) -> JsonObject:
+        """`actor` None leaves it out, for a server that takes the token's.
+        `workflow` is sent as it is, and left out when `None`."""
         body: JsonObject = {"key": key, "name": name, **_actor(actor)}
+        if workflow is not None:
+            body["workflow"] = workflow
         return self._call("POST", "/boards", body, check_board)
+
+    def get_workflow(self, board: str) -> JsonObject:
+        """The board's workflow, every key as the server answers it."""
+        return self._call("GET", self._workflow_path(board), None, check_workflow)
+
+    def replace_workflow(
+        self, board: str, workflow: JsonObject, actor: str | None
+    ) -> JsonObject:
+        """Replace the board's workflow with a definition, sent as it is: the
+        server judges it."""
+        body: JsonObject = {**_actor(actor), "workflow": workflow}
+        return self._call("PUT", self._workflow_path(board), body, check_workflow)
 
     def list_cards(self, board: str, lane: str | None = None) -> JsonObject:
         return self._call("GET", self._cards_path(board, lane), None, check_cards)
@@ -132,6 +156,33 @@ class Client:
         if lane_revision is not None:
             body["lane_revision"] = lane_revision
         return self._call("POST", path, body, check_card)
+
+    # Comments
+
+    def list_comments(self, board: str, card_id: str) -> JsonObject:
+        """A card's comments, oldest first."""
+        path = f"{self._card_path(board, card_id)}/comments"
+        return self._call("GET", path, None, check_comments)
+
+    def add_comment(
+        self,
+        board: str,
+        card_id: str,
+        actor: str | None,
+        text: str,
+        kind: str | None = None,
+        answers: str | None = None,
+    ) -> JsonObject:
+        """Add a comment; `kind` and `answers` are sent only when given, so a
+        plain comment is exactly `actor` and `text`."""
+        body: JsonObject = {**_actor(actor)}
+        if kind is not None:
+            body["kind"] = kind
+        if answers is not None:
+            body["answers"] = answers
+        body["text"] = text
+        path = f"{self._card_path(board, card_id)}/comments"
+        return self._call("POST", path, body, check_comment)
 
     # Runs
 
@@ -238,6 +289,9 @@ class Client:
         if lane is not None:
             path += "?" + urlencode({"lane": lane})
         return path
+
+    def _workflow_path(self, board: str) -> str:
+        return f"/boards/{_segment(board)}/workflow"
 
     def _card_path(self, board: str, card_id: str) -> str:
         return f"{self._cards_path(board)}/{_segment(card_id)}"
@@ -448,15 +502,20 @@ def _answer_error(address: str, status: int, raw: bytes) -> ClientError:
         # visit has a run carries that run. Anything else under `card` or
         # `run` is ignored: the refusal is judged by its `error` text alone.
         card = parsed.get("card")
+        card = card if status == 409 and isinstance(card, dict) else None
+        # Likewise the lanes that hold cards, when a workflow replacement
+        # would drop them, and the visit's run, when a claim finds one.
+        lanes = parsed.get("lanes")
+        if not (
+            status == 409
+            and isinstance(lanes, list)
+            and all(isinstance(lane, str) for lane in lanes)
+        ):
+            lanes = None
         run = parsed.get("run")
-        if status == 409 and (isinstance(card, dict) or isinstance(run, dict)):
-            return ApiRefused(
-                status,
-                parsed["error"],
-                card if isinstance(card, dict) else None,
-                run=run if isinstance(run, dict) else None,
-            )
-        return ApiRefused(status, parsed["error"])
+        if not (status == 409 and isinstance(run, dict)):
+            run = None
+        return ApiRefused(status, parsed["error"], card, lanes, run)
     return UnexpectedAnswer(
         f"{address} answered {status}, which is not a Kaban API answer", status
     )

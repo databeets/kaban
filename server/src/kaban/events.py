@@ -1,5 +1,5 @@
-"""The events (`card.moved`, `card.updated`, `workflow.replaced`, `run.changed`),
-their ids, and the fan-out."""
+"""The events (`card.moved`, `card.updated`, `workflow.replaced`, `card.commented`,
+`run.changed`), their ids, and the fan-out."""
 
 import asyncio
 import time
@@ -108,6 +108,54 @@ class WorkflowReplaced:
 
 
 @dataclass(frozen=True)
+class CommentedEvent:
+    """A comment, question or answer was added to a card. It carries no text.
+
+    It names the new comment and the card's comment count and open questions
+    after it, which is what a board needs to show a marker; a listener that
+    needs the text reads the card's comments.
+    """
+
+    id: str
+    at: str
+    board: str
+    card: str
+    lane: str
+    comment: str
+    comment_kind: str
+    answers: str | None
+    comment_count: int
+    open_questions: tuple[str, ...]
+    actor: str
+
+    kind: ClassVar[str] = "card.commented"
+
+    @property
+    def key(self) -> str:
+        # A comment id starts with `c`, so this cannot equal a move's key (whose
+        # last part is a number) or an edit's (whose middle part is `updated`).
+        return f"{self.card}:comment:{self.comment}"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "at": self.at,
+            "source": "board",
+            "kind": self.kind,
+            "board": self.board,
+            "card": self.card,
+            "lane": self.lane,
+            "comment": self.comment,
+            "comment_kind": self.comment_kind,
+            "answers": self.answers,
+            "comment_count": self.comment_count,
+            "open_questions": list(self.open_questions),
+            "key": self.key,
+            "actor": self.actor,
+        }
+
+
+@dataclass(frozen=True)
 class RunChanged:
     """A run was claimed, started or ended (by a report or by a move).
 
@@ -163,7 +211,7 @@ class RunChanged:
         }
 
 
-AnyEvent = Event | UpdatedEvent | WorkflowReplaced | RunChanged
+AnyEvent = Event | UpdatedEvent | WorkflowReplaced | CommentedEvent | RunChanged
 """Every kind of event the hub carries; all share one id sequence."""
 
 

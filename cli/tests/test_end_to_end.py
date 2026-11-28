@@ -334,6 +334,97 @@ def test_watch_receives_an_edit_from_the_real_server(
         process.communicate()
 
 
+def test_ask_answer_watch_and_list_against_the_real_server(
+    capsys: pytest.CaptureFixture[str], server_url: str
+) -> None:
+    """add-card-comments: an agent asks, the owner answers, the agent sees the
+    answer arrive on `watch --json` and reads both with `card comments`."""
+    board = ("--board", "asked")
+    kaban(capsys, server_url, "board", "create", "asked", "Asked")
+    card = as_json(kaban(capsys, server_url, "card", "add", "Q", *board, "--json"))
+    probe = as_json(kaban(capsys, server_url, "card", "add", "P", *board, "--json"))
+    assert (card["comment_count"], card["open_questions"]) == (0, [])
+    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env["KABAN_URL"] = server_url
+    process = subprocess.Popen(
+        [sys.executable, "-m", "kaban_cli", "watch", "--board", "asked", "--json"],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    lines: list[str] = []
+    assert process.stdout is not None
+    stdout = process.stdout
+
+    def read_all() -> None:
+        for line in stdout:
+            lines.append(line)
+
+    reader = threading.Thread(target=read_all, daemon=True)
+    reader.start()
+    try:
+        # Comment on another card until `watch` has subscribed and reports one.
+        deadline = time.monotonic() + 20
+        while not lines and time.monotonic() < deadline:
+            noted = kaban(
+                capsys, server_url, "card", "comment", probe["id"], "--text", "ping",
+                *board,
+            )  # fmt: skip
+            assert noted.code == 0
+            reader.join(0.3)
+        assert lines, "watch printed nothing"
+        asked = as_json(
+            kaban(
+                capsys, server_url, "card", "comment", card["id"], "--question",
+                "--text", "Which store?", *board, "--json", actor="agent:writer",
+            )
+        )  # fmt: skip
+        assert (asked["id"], asked["kind"], asked["author"]) == (
+            "c1",
+            "question",
+            "agent:writer",
+        )
+        read = as_json(kaban(capsys, server_url, "card", "show", card["id"], *board,
+                             "--json"))  # fmt: skip
+        assert (read["comment_count"], read["open_questions"]) == (1, ["c1"])
+        answered = as_json(
+            kaban(
+                capsys, server_url, "card", "comment", card["id"], "--answers", "c1",
+                "--text", "Files.", *board, "--json", actor="owner",
+            )
+        )  # fmt: skip
+        assert (answered["kind"], answered["answers"]) == ("answer", "c1")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            events = [json.loads(line) for line in lines]
+            answers = [e for e in events if e.get("comment_kind") == "answer"]
+            if answers:
+                break
+            time.sleep(0.05)
+        (event,) = answers
+        assert event["kind"] == "card.commented" and event["card"] == card["id"]
+        assert (event["answers"], event["open_questions"]) == ("c1", [])
+        listed = kaban(capsys, server_url, "card", "comments", card["id"], *board,
+                       "--json")  # fmt: skip
+        assert listed.code == 0
+        assert json.loads(listed.out) == {"comments": [asked, answered]}
+        text = kaban(capsys, server_url, "card", "comments", card["id"], *board)
+        assert text.out.splitlines()[0].startswith("c1")
+        assert "  Which store?" in text.out.splitlines()
+        again = kaban(
+            capsys, server_url, "card", "comment", card["id"], "--answers", "c1",
+            "--text", "Again", *board,
+        )  # fmt: skip
+        assert (again.code, again.out) == (5, "")
+        listed_cards = as_json(kaban(capsys, server_url, "card", "list", *board,
+                                     "--json"))  # fmt: skip
+        entry = next(c for c in listed_cards["cards"] if c["id"] == card["id"])
+        assert (entry["comment_count"], entry["open_questions"]) == (2, [])
+    finally:
+        process.terminate()
+        process.communicate(timeout=10)
+
+
 def test_the_saved_api_description_is_what_the_real_server_serves(
     server_url: str,
 ) -> None:

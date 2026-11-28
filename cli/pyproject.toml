@@ -3,8 +3,9 @@ name = "kaban-cli"
 version = "0.1.0"
 description = "Kaban command-line client: works a Kaban board through its HTTP API."
 requires-python = ">=3.14,<3.15"
-# No runtime dependencies on purpose: the client uses the standard library only.
-dependencies = []
+# One runtime dependency, pinned exactly: the YAML reader of the workflow file
+# (`kaban_client/workflow_file.py`). Everything else is the standard library.
+dependencies = ["pyyaml==6.0.3"]
 
 [project.scripts]
 kaban = "kaban_cli.__main__:main"
@@ -14,6 +15,7 @@ dev = [
     "ruff>=0.17,<0.18",
     "mypy>=2.4,<3",
     "pytest>=9.2,<10",
+    "types-PyYAML>=6.0,<7",
 ]
 
 [build-system]

@@ -2,8 +2,9 @@
 
 `problems` lists every way the document differs from what the client sends, so
 the same function is also run on damaged copies to show it can fail. Response
-bodies are described only as plain objects in today's document; the keys the
-client reads from them are checked by the end-to-end test.
+bodies are described only as plain objects in today's document, except the
+comment answers; the keys the client reads from cards (`comment_count` and
+`open_questions` among them) are checked by the end-to-end test.
 """
 
 import copy
@@ -13,6 +14,7 @@ from typing import Any
 
 from kaban_cli.commands import CARD_FIELDS
 from kaban_client.lanes import normalise_lane
+from kaban_client.shapes import COMMENT
 
 SNAPSHOT = Path(__file__).parent / "openapi.snapshot.json"
 # Saved from a server with identity on (KABAN_TOKENS_FILE set), where `actor`
@@ -29,6 +31,11 @@ CALLS = [
     ("patch", "/api/v1/boards/{board}/cards/{card_id}"),
     ("post", "/api/v1/boards/{board}/cards/{card_id}/move"),
     ("get", "/api/v1/events/stream"),
+    ("get", "/api/v1/boards/{board}/workflow"),
+    ("put", "/api/v1/boards/{board}/workflow"),
+    # add-card-comments
+    ("get", "/api/v1/boards/{board}/cards/{card_id}/comments"),
+    ("post", "/api/v1/boards/{board}/cards/{card_id}/comments"),
     # Runs and whoami (`add-runs`).
     ("post", "/api/v1/boards/{board}/cards/{card_id}/runs"),
     ("get", "/api/v1/boards/{board}/cards/{card_id}/runs"),
@@ -41,6 +48,10 @@ CREATE_CARD = ("post", "/api/v1/boards/{board}/cards")
 EDIT_CARD = ("patch", "/api/v1/boards/{board}/cards/{card_id}")
 MOVE_CARD = ("post", "/api/v1/boards/{board}/cards/{card_id}/move")
 CREATE_BOARD = ("post", "/api/v1/boards")
+REPLACE_WORKFLOW = ("put", "/api/v1/boards/{board}/workflow")
+LIST_COMMENTS = ("get", "/api/v1/boards/{board}/cards/{card_id}/comments")
+ADD_COMMENT = ("post", "/api/v1/boards/{board}/cards/{card_id}/comments")
+
 CLAIM_RUN = ("post", "/api/v1/boards/{board}/cards/{card_id}/runs")
 REPORT_RUN = ("post", "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report")
 # What the client may send in each run body, and the keys of a run it reads.
@@ -59,6 +70,8 @@ ALWAYS_SENT = {
     CREATE_CARD: {"title"},
     EDIT_CARD: {"revision"},
     MOVE_CARD: {"lane"},
+    REPLACE_WORKFLOW: {"workflow"},
+    ADD_COMMENT: {"text"},
     CLAIM_RUN: {"lane_revision"},
     REPORT_RUN: {"state"},
 }
@@ -106,6 +119,13 @@ def problems(document: dict[str, Any]) -> list[str]:
     edit_sent = set(request_properties(document, EDIT_CARD))
     if edit_sent != edit_wanted:
         found.append(f"edit-card properties differ: {sorted(edit_sent ^ edit_wanted)}")
+    # The definition itself is not compared: the client does not know its keys.
+    created = set(request_properties(document, CREATE_BOARD))
+    if created != {"key", "name", "actor", "workflow"}:
+        found.append(f"create-board properties are {sorted(created)}")
+    replaced = set(request_properties(document, REPLACE_WORKFLOW))
+    if replaced != {"actor", "workflow"}:
+        found.append(f"replace-workflow properties are {sorted(replaced)}")
     move = request_properties(document, MOVE_CARD)
     if set(move) != {"lane", "actor", "revision", "lane_revision"}:
         found.append(f"move properties are {sorted(move)}")
@@ -113,7 +133,38 @@ def problems(document: dict[str, Any]) -> list[str]:
     for lane in move.get("lane", {}).get("enum", []):
         if normalise_lane(lane) != lane:
             found.append(f"normalising the lane {lane!r} changes it")
-    return found + required_problems(document)
+    return found + required_problems(document) + comment_problems(document)
+
+
+def response_schema(
+    document: dict[str, Any], call: tuple[str, str], status: str
+) -> dict[str, Any]:
+    """The schema of an answer, following one `$ref` into the components."""
+    method, path = call
+    responses = document["paths"][path][method]["responses"]
+    schema: dict[str, Any] = responses[status]["content"]["application/json"]["schema"]
+    if "$ref" in schema:
+        name = schema["$ref"].removeprefix("#/components/schemas/")
+        schema = document["components"]["schemas"][name]
+    return schema
+
+
+def comment_problems(document: dict[str, Any]) -> list[str]:
+    """The comment calls: what `card comment` may send, and that the answers
+    are described with the keys the client reads (the comment routes, unlike
+    the others, describe their answers)."""
+    found: list[str] = []
+    sent = set(request_properties(document, ADD_COMMENT))
+    if sent != {"actor", "text", "kind", "answers"}:
+        found.append(f"add-comment properties are {sorted(sent)}")
+    read = {*COMMENT, "answers"}
+    added = set(response_schema(document, ADD_COMMENT, "201").get("properties", {}))
+    if not read <= added:
+        found.append(f"a comment lacks {sorted(read - added)}")
+    listed = response_schema(document, LIST_COMMENTS, "200").get("properties", {})
+    if "comments" not in listed:
+        found.append("the comment list lacks comments")
+    return found
 
 
 def run_problems(document: dict[str, Any]) -> list[str]:
@@ -209,6 +260,24 @@ def test_a_lane_that_normalising_would_change_is_caught() -> None:
     assert any("normalising" in problem for problem in problems(document))
 
 
+def test_an_extra_replace_workflow_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    request_properties(document, REPLACE_WORKFLOW)["colour"] = {"type": "string"}
+    assert any("replace-workflow" in problem for problem in problems(document))
+
+
+def test_a_missing_replace_workflow_method_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del document["paths"]["/api/v1/boards/{board}/workflow"]["put"]
+    assert problems(document) == ["missing: PUT /api/v1/boards/{board}/workflow"]
+
+
+def test_a_missing_board_workflow_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del request_properties(document, CREATE_BOARD)["workflow"]
+    assert any("create-board" in problem for problem in problems(document))
+
+
 def identity_snapshot() -> dict[str, Any]:
     document: dict[str, Any] = json.loads(IDENTITY_SNAPSHOT.read_text(encoding="utf-8"))
     return document
@@ -233,6 +302,39 @@ def test_a_write_that_needs_more_than_the_client_sends_is_caught() -> None:
     ]["schema"]
     schema["required"].append("goal")
     assert problems(document) == [f"{path} requires ['goal']"]
+
+
+# add-card-comments
+
+
+def test_the_comment_calls_match_and_describe_their_answers() -> None:
+    for document in (snapshot(), identity_snapshot()):
+        assert comment_problems(document) == []
+    assert "actor" in request_required(snapshot(), ADD_COMMENT)
+    assert "actor" not in request_required(identity_snapshot(), ADD_COMMENT)
+    operation = identity_snapshot()["paths"][ADD_COMMENT[1]]["post"]
+    assert operation["security"] == [{"bearer": []}]
+    assert "security" not in identity_snapshot()["paths"][LIST_COMMENTS[1]]["get"]
+
+
+def test_a_removed_comment_route_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del document["paths"]["/api/v1/boards/{board}/cards/{card_id}/comments"]["post"]
+    assert problems(document) == [
+        "missing: POST /api/v1/boards/{board}/cards/{card_id}/comments"
+    ]
+
+
+def test_an_extra_comment_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    request_properties(document, ADD_COMMENT)["colour"] = {"type": "string"}
+    assert any("add-comment" in problem for problem in problems(document))
+
+
+def test_a_comment_answer_without_a_key_the_client_reads_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del document["components"]["schemas"]["CommentOut"]["properties"]["author"]
+    assert problems(document) == ["a comment lacks ['author']"]
 
 
 def test_a_missing_report_path_is_caught() -> None:

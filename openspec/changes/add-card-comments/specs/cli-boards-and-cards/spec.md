@@ -21,17 +21,17 @@
 - **THEN** both runs exit 4 and standard output is empty
 
 ### Requirement: Comment headers as text
-Without `--json`, `card comments` SHALL print for each comment, oldest first, a header line starting with its id and holding its `created`, author and kind, followed by `answers <question id>` for an answer and by `open` for a question that has no answer in the list. Consecutive comments SHALL be separated by one empty line. No comments SHALL print nothing.
+Without `--json`, `card comments` SHALL print for each comment, oldest first, a header line of fields separated by one tab each, like the client's other text outputs: its id, `created`, author and kind, then `answers <question id>` for an answer and `open` for a question that has no answer in the list. Consecutive comments SHALL be separated by one empty line. No comments SHALL print nothing.
 
 #### Scenario: Question, answer and an open question
 - **GIVEN** card `<id>` on board `alpha` has, through the API, the question `c1` by `agent:writer`, its answer `c2` by `owner`, and the question `c3` by `agent:writer` without an answer
 - **WHEN** the checker runs `kaban card comments <id> --board alpha`
-- **THEN** the exit code is 0 and standard output holds three header lines, in order: one starting with `c1` and holding `c1`'s `created` as the API lists it, `agent:writer` and `question` and not `open`; one starting with `c2` and holding `owner`, `answer` and `answers c1`; one starting with `c3` and holding `question` and `open`
+- **THEN** the exit code is 0 and standard output holds three header lines, in order: exactly `c1`, a tab, `c1`'s `created` as the API lists it, a tab, `agent:writer`, a tab and `question`; exactly `c2`, a tab, `c2`'s `created`, a tab, `owner`, a tab, `answer`, a tab and `answers c1`; exactly `c3`, a tab, `c3`'s `created`, a tab, `agent:writer`, a tab, `question`, a tab and `open`
 
 #### Scenario: Comments apart
 - **GIVEN** card `<id>` on board `alpha` has exactly two comments, with the texts `one` and `two`
 - **WHEN** the checker runs `kaban card comments <id> --board alpha`
-- **THEN** standard output is exactly five lines: the header starting with `c1`, `  one`, an empty line, the header starting with `c2`, and `  two`
+- **THEN** standard output is exactly five lines: the header starting with `c1` and a tab, `  one`, an empty line, the header starting with `c2` and a tab, and `  two`
 
 #### Scenario: No comments
 - **GIVEN** a card `<id>` on board `alpha` with no comments
@@ -44,7 +44,7 @@ Without `--json`, `card comments` SHALL print a comment's whole text after its h
 #### Scenario: Text under its header
 - **GIVEN** card `<id>` on board `alpha` has exactly one comment, with the text `Steps:` followed by a line feed and `1. Look`
 - **WHEN** the checker runs `kaban card comments <id> --board alpha`
-- **THEN** standard output is exactly three lines: the header holding `c1`, then `  Steps:`, then `  1. Look`
+- **THEN** standard output is exactly three lines: the header starting with `c1` and a tab, then `  Steps:`, then `  1. Look`
 
 #### Scenario: Long text kept whole
 - **GIVEN** card `<id>` on board `alpha` has exactly one comment, whose text is 5,000 characters `a` with no line break

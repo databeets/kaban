@@ -19,7 +19,9 @@ from tests.helpers import (
 CARD_KEYS = {
     "id", "board", "title", "lane", "type", "goal", "impact", "urgency", "source",
     "repo", "change", "depends_on", "ai_budget_usd", "external_ref", "revision",
-    "lane_revision", "previous_lane", "created", "updated", "run",
+    "lane_revision", "previous_lane", "created", "updated",
+    # add-card-comments: the two comment keys on every card; add-runs: `run`.
+    "comment_count", "open_questions", "run",
 }  # fmt: skip
 
 

@@ -768,3 +768,68 @@ def test_a_stale_lane_revision_line_names_the_cards_lane_revision(
         "status": 409,
         "card": card,
     }
+
+
+COMMENT_EVENT = {
+    "id": "e11",
+    "at": "2026-11-28T10:00:02Z",
+    "source": "board",
+    "kind": "card.commented",
+    "board": "alpha",
+    "card": "task-0001",
+    "lane": "propose",
+    "comment": "c1",
+    "comment_kind": "question",
+    "answers": None,
+    "comment_count": 1,
+    "open_questions": ["c1"],
+    "key": "task-0001:comment:c1",
+    "actor": "agent:planner",
+}
+
+
+def test_watch_prints_comment_and_run_lines_in_stream_order(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(
+        stream_of(("card.commented", COMMENT_EVENT), ("run.changed", RUN_EVENT))
+    )
+    text = run(capsys, "watch", "--all-boards", url=server.url)
+    first, second = text.out.splitlines()
+    assert first.split("\t")[3:5] == ["commented", "c1"]
+    assert second.split("\t")[3:6] == ["run", "r1", "claimed"]
+    as_json = run(capsys, "watch", "--all-boards", "--json", url=server.url)
+    kinds = [json.loads(line)["kind"] for line in as_json.out.splitlines()]
+    assert kinds == ["card.commented", "run.changed"]
+
+
+def test_question_is_a_flag_for_comments_and_takes_a_value_for_reports(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(Reply(200, {**RUN, "state": "needs-input"}))
+    reported = kaban(
+        capsys, server, "run", "report", "task-0001", "r1", "needs-input",
+        "--question", "c1",
+    )  # fmt: skip
+    assert reported.code == 0 and server.seen[-1].json()["question"] == "c1"
+    comment = {
+        "id": "c1",
+        "kind": "question",
+        "answers": None,
+        "author": "agent:test",
+        "created": "2026-11-28T10:00:00Z",
+        "text": "Why?",
+    }
+    asked_server = stand_in(Reply(201, comment))
+    asked = kaban(
+        capsys,
+        asked_server,
+        "card",
+        "comment",
+        "task-0001",
+        "--question",
+        "--text",
+        "Why?",
+    )
+    assert asked.code == 0, asked.err
+    assert asked_server.seen[-1].json()["kind"] == "question"

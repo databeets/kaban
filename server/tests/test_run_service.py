@@ -181,27 +181,31 @@ def test_reports_and_their_refusals() -> None:
     assert setup.service.get_card("alpha", card.id).revision == card.revision
 
 
-def test_the_question_seam_lets_a_question_through(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """What the merge with `add-card-comments` must keep: a named question that
-    the seam knows is accepted and stored; any other id is refused with 400."""
+def test_a_question_must_be_a_question_comment_of_the_card() -> None:
+    """Answered or not; a plain comment, an answer, another card's question or
+    an id the card does not have is refused with 400."""
     setup = Setup()
     card = card_in(setup)
-    run(setup.service.claim_run("alpha", card.id, 2, DISPATCHER))
-    monkeypatch.setattr(
-        BoardService,
-        "_is_question",
-        lambda self, board, card_id, comment_id: comment_id == "c2",
-    )
-    with pytest.raises(InvalidError):
-        run(
-            setup.service.report_run(
-                "alpha", card.id, "r1", "needs-input", DISPATCHER, question="c1"
-            )
+    other = card_in(setup)
+    service = setup.service
+    run(service.add_comment("alpha", card.id, "Hi", OWNER))  # c1, a comment
+    run(service.add_comment("alpha", card.id, "Which?", OWNER, kind="question"))
+    run(
+        service.add_comment(
+            "alpha", card.id, "This.", OWNER, kind="answer", answers="c2"
         )
+    )  # c3 answers c2
+    run(service.add_comment("alpha", other.id, "Other?", OWNER, kind="question"))
+    run(service.claim_run("alpha", card.id, 2, DISPATCHER))
+    for refused in ("c1", "c3", "c4", "c9"):
+        with pytest.raises(InvalidError):
+            run(
+                service.report_run(
+                    "alpha", card.id, "r1", "needs-input", DISPATCHER, question=refused
+                )
+            )
     asked = run(
-        setup.service.report_run(
+        service.report_run(
             "alpha", card.id, "r1", "needs-input", DISPATCHER, question="c2"
         )
     )

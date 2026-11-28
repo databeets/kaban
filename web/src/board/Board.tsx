@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { failureText } from "../api/client";
 import type { Failure } from "../api/client";
@@ -108,6 +116,11 @@ export function Board({
   const moveRevisions = useRef(new Map<string, number>());
   /** Set by the open panel to the handler of its own successful move. */
   const panelMoved = useRef<((card: Card) => void) | null>(null);
+  /**
+   * Where the focus goes when a move the panel asked for ends or its confirmation closes, instead
+   * of the panel's move control: `New comment`, after an answer sent the card back.
+   */
+  const panelFocusBack = useRef<{ id: string; element: HTMLElement } | null>(null);
   /** One coalesced read per card, for `card.updated` events. */
   const cardReaders = useRef(new Map<string, () => void>());
   /** The newest revision an edit event named while the page's own save of the card waited. */
@@ -223,6 +236,10 @@ export function Board({
           dispatch({ type: "eventReceived", event, now: clockSource.mono() });
           return;
         }
+        if (event.kind === "card.commented") {
+          dispatch({ type: "commented", event });
+          return;
+        }
         const state = stateRef.current;
         const known = state.cards[event.card];
         if (known === undefined) {
@@ -295,7 +312,10 @@ export function Board({
     later(() => {
       // While the card's panel is open the board is out of reach: its move control is the card.
       if (openCardId === id) {
-        document.querySelector<HTMLElement>("[data-panel-move]")?.focus();
+        const back = panelFocusBack.current;
+        panelFocusBack.current = null;
+        if (back !== null && back.id === id && back.element.isConnected) back.element.focus();
+        else document.querySelector<HTMLElement>("[data-panel-move]")?.focus();
         return;
       }
       const element = boardRef.current?.querySelector<HTMLElement>(cardSelector(id));
@@ -370,12 +390,35 @@ export function Board({
     });
   };
 
-  const requestMove = (id: string, to: LaneSlug, keyboard: boolean, revision?: number) => {
-    if (locked) return;
+  /**
+   * Why a move cannot start now, in words (the start of a sentence after "because"), or null
+   * when it can. The guard that cannot be forgotten: whatever asked, only a move the workflow
+   * allows goes on.
+   */
+  const moveRefusal = (id: string, to: LaneSlug): string | null => {
+    if (locked) return "the connection to the Kaban server is down";
     const card = state.cards[id];
-    if (card === undefined || state.pending[id] !== undefined || card.lane === to) return;
-    // The guard that cannot be forgotten: whatever asked, only a move the workflow allows goes on.
-    if (!view.allowedOf(id).includes(to)) return;
+    if (card === undefined) return "the board no longer holds the card";
+    if (state.pending[id] !== undefined) return "another move of the card is under way";
+    if (card.lane === to) return `it is already in ${view.nameOf(to)}`;
+    if (!view.allowedOf(id).includes(to)) {
+      return `it is now in ${view.nameOf(card.lane)}, from where it cannot go to ${view.nameOf(to)}`;
+    }
+    return null;
+  };
+
+  const requestMove = (
+    id: string,
+    to: LaneSlug,
+    keyboard: boolean,
+    revision?: number,
+    focusBack?: HTMLElement,
+  ): string | null => {
+    const refused = moveRefusal(id, to);
+    if (refused !== null) return refused;
+    const card = state.cards[id];
+    if (card === undefined) return null; // checked by `moveRefusal`
+    panelFocusBack.current = focusBack === undefined ? null : { id, element: focusBack };
     if (revision === undefined) moveRevisions.current.delete(id);
     else moveRevisions.current.set(id, revision);
     if (leavesGate(view.workflow, card.lane)) {
@@ -386,11 +429,21 @@ export function Board({
         from: card.lane,
         revision: card.revision,
       });
-      return;
+      return null;
     }
     startMove(id, to);
     if (keyboard) focusCard(id, false);
+    return null;
   };
+  // The panel asks for a move after an answer was saved: it must judge the board as it is then.
+  const requestMoveRef = useRef(requestMove);
+  useEffect(() => {
+    requestMoveRef.current = requestMove;
+  });
+  const requestMoveLatest = useCallback(
+    (...args: Parameters<typeof requestMove>) => requestMoveRef.current(...args),
+    [],
+  );
 
   const dnd = useDnd(
     (id, lane) => {
@@ -565,10 +618,11 @@ export function Board({
         askSeq={askSeq}
         sync={sync}
         movedRef={panelMoved}
-        requestMove={requestMove}
+        requestMove={requestMoveLatest}
         onClose={onCloseCard}
         onDirtyChange={onDirtyChange}
         root={panelRoot}
+        bus={bus}
       />
     );
 

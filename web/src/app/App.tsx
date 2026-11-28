@@ -359,6 +359,11 @@ function Shell() {
         bus.emit(event);
         return;
       }
+      // A comment changes no lane or revision: only the shown board and its panel follow it.
+      if (event.kind === "card.commented") {
+        bus.emit(event);
+        return;
+      }
       stampRef.current += 1;
       const result = applyEvent(indexRef.current, event, stampRef.current);
       // A card in a lane the held workflow lacks: that workflow may be out of date.

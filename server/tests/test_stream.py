@@ -417,3 +417,76 @@ def test_simultaneous_edits_of_one_revision_let_exactly_one_through(
         assert final["revision"] == 2
         assert subscription.queue.qsize() == 1
         server.hub.unsubscribe(subscription)
+
+
+# add-card-comments: `card.commented` on the stream (task 3.7)
+
+
+def test_a_move_a_comment_and_an_edit_arrive_in_order_to_two_subscribers(
+    tmp_path: Path,
+) -> None:
+    with (
+        running_server(tmp_path) as server,
+        httpx.Client(base_url=server.url) as api,
+        httpx.Client(base_url=server.url) as other,
+    ):
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        card = api.post(
+            "/api/v1/boards/alpha/cards", json={"title": "T", **OWNER}
+        ).json()
+        url = f"/api/v1/boards/alpha/cards/{card['id']}"
+        with (
+            api.stream("GET", "/api/v1/events/stream", timeout=5) as first,
+            other.stream("GET", "/api/v1/events/stream", timeout=5) as second,
+        ):
+            streams = [first.iter_lines(), second.iter_lines()]
+            received: list[list[Message]] = [[], []]
+
+            def read_each() -> None:
+                for messages, lines in zip(received, streams, strict=True):
+                    messages.append(read_message(lines))
+
+            api.post(f"{url}/move", json={"lane": "propose", **OWNER})
+            read_each()
+            api.post(f"{url}/comments", json={"text": "Which store?", **OWNER})
+            responded = time.monotonic()
+            read_each()
+            assert time.monotonic() - responded < 1
+            api.patch(url, json={"revision": 2, "title": "New", **OWNER})
+            read_each()
+        for messages in received:
+            kinds = [m.fields["event"] for m in messages]
+            assert kinds == ["card.moved", "card.commented", "card.updated"]
+            ids = [m.fields["id"] for m in messages]
+            assert ids == sorted(ids) and len(set(ids)) == 3
+            commented = messages[1]
+            assert commented.fields["id"] == commented.data["id"]
+            assert commented.data["kind"] == "card.commented"
+            assert commented.data["key"] == f"{card['id']}:comment:c1"
+            assert "Which store?" not in commented.fields["data"]
+        assert [m.fields["id"] for m in received[0]] == [
+            m.fields["id"] for m in received[1]
+        ]
+
+
+def test_a_filtered_stream_gets_only_its_boards_comment_events(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        cards = {}
+        for key in ("alpha", "beta"):
+            api.post("/api/v1/boards", json={"key": key, "name": key, **OWNER})
+            cards[key] = api.post(
+                f"/api/v1/boards/{key}/cards", json={"title": key, **OWNER}
+            ).json()
+        with api.stream(
+            "GET", "/api/v1/events/stream?board=alpha", timeout=5
+        ) as stream:
+            lines = stream.iter_lines()
+            for key in ("beta", "alpha"):
+                api.post(
+                    f"/api/v1/boards/{key}/cards/{cards[key]['id']}/comments",
+                    json={"text": "x", **OWNER},
+                )
+            first = read_message(lines)
+            assert first.fields["event"] == "card.commented"
+            assert first.data["board"] == "alpha"
+            assert first.data["card"] == cards["alpha"]["id"]

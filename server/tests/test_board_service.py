@@ -14,6 +14,7 @@ from kaban.board_service import (
     InvalidError,
     NotFoundError,
 )
+from kaban.comments import EMPTY_THREAD, Comment, CommentThread
 from kaban.events import Event, EventHub, EventIdGenerator, Subscription
 from kaban.identity import ActorClaim
 from kaban.markdown_store import MarkdownStore
@@ -44,6 +45,7 @@ class MemoryStore:
         self.runs: dict[tuple[str, str], RunHistory] = {}
         # Ids of cards whose runs file a person is pretended to have changed.
         self.hand_edited_runs: set[str] = set()
+        self.threads: dict[tuple[str, str], CommentThread] = {}
 
     def list_boards(self) -> list[Board]:
         return list(self.boards.values())
@@ -103,6 +105,16 @@ class MemoryStore:
         self.check_runs_file(board, card_id)
         self.saves += 1
         self.runs[(board, card_id)] = history
+
+    # Comments (the add-card-comments change): kept in memory, never refused
+    # for a changed file. The comment service tests use their own store.
+    def comment_thread(self, board: str, card_id: str) -> CommentThread:
+        return self.threads.get((board, card_id), EMPTY_THREAD)
+
+    def add_comment(self, board: str, card_id: str, comment: Comment) -> CommentThread:
+        thread = self.comment_thread(board, card_id).added(comment)
+        self.threads[(board, card_id)] = thread
+        return thread
 
 
 class FakeClock:
