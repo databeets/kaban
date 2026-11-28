@@ -45,7 +45,8 @@ These become part of the contract (first design, decision 1). A rewrite must kee
   - transition keys `from`, `to`, `by`;
   - actor keys `owner`, `dispatcher`;
   - the value sets: five kinds, two display hints, three actor kinds, `"*"` and `"@previous"`;
-  - every limit: the slug pattern and length, `updated` reserved, 2 to 20 lanes, 200 transitions, 50 names per kind, name and skill lengths;
+  - every limit: the slug pattern and length, `updated` reserved, 2 to 20 lanes, 200 transitions, 50 names per kind, name, skill, runner and actor name lengths, all counted in code points;
+  - the path of the fault in a refusal's message (`lanes[2].kind`), though not the rest of the message;
   - the request form (optional keys, `null` allowed where stated), and the response form (every key present).
 - **The default workflow,** exactly as the `board-workflows` spec writes it out.
 - **The endpoints:** `GET` and `PUT /api/v1/boards/<key>/workflow`, and `workflow` in a board create.
@@ -58,7 +59,7 @@ These become part of the contract (first design, decision 1). A rewrite must kee
 - **Matching rules:** a transition matches a move when its `from` is the card's lane or `"*"`, and its `to` is the target, `"*"`, or `"@previous"` with the target equal to `previous_lane`. A name counts as a kind by exact match; anything else is `agent`. A move to the current lane is not a transition.
 - **`previous_lane`** in card JSON and card files, and its reading as `null` when absent.
 - **The `workflow.replaced` event:** its six keys, SSE event type, board filter and place in the id order.
-- **The file:** `boards/<key>/workflow.yaml`, its content (decision 3), no file for a default board, read at start, never overwritten after a hand edit, and a refused start on invalid data.
+- **The file:** `boards/<key>/workflow.yaml`, its content and its form by syntax (decision 3: at most 262,144 bytes, no anchors, aliases, tags or merge keys, string scalars quoted or safe plain), no file for a default board, read at start, never overwritten after a hand edit, and a refused start on invalid data.
 
 A rewrite may change freely: key order and quoting in the YAML, flow or block style, the wording of error messages (including the 409 for lanes, as long as `lanes` is exact), how a changed file is detected, and the module layout.
 
@@ -89,7 +90,25 @@ Rejected:
 
 ### 3. The workflow file format
 
-`boards/<key>/workflow.yaml` holds one YAML document: the definition in the request form. The server writes only mappings, lists and strings, and leaves out `display` when it is `column`, `skill` and `runner` when unset, and empty actor lists. It writes `yaml.safe_dump(..., sort_keys=False, allow_unicode=True, default_flow_style=False)`, so every scalar that another YAML reader could take for something else is quoted, including `"*"`, `"@previous"` and words such as `yes`, `no`, `on` and `off`.
+`boards/<key>/workflow.yaml` holds one YAML document: the definition in the request form. The server writes only mappings, lists and strings, and leaves out `display` when it is `column`, `skill` and `runner` when unset, and empty actor lists. It writes `yaml.safe_dump(..., sort_keys=False, allow_unicode=True, default_flow_style=False)` with a string representer that double-quotes every string that is not a safe plain scalar (below). PyYAML on its own would leave `y`, `n` and `a:b` plain.
+
+**The form, stated by syntax (first amendment).** A file is valid only if all of these hold, judged on the YAML node tree, not on what a reader resolves:
+
+- It is at most 262,144 bytes of UTF-8, holding one document.
+- It is made only of mappings, sequences and scalars, with no anchors, aliases, explicit tags or `<<` merge keys. Comments are allowed.
+- Every scalar, key or value, is quoted (single or double), or plain and safe.
+- A safe plain scalar starts with a letter; holds only letters, digits, spaces, `-`, `_` and `.`; does not end with a space; and is not, ignoring case, `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null`.
+
+YAML 1.1 and YAML 1.2 read such a file the same way, so the format is free of any one reader. A checker tests it with any YAML library that reports scalar styles.
+
+**The size limit.** It is far above any valid definition, so the server can always load what it wrote. The largest valid definition comes to about 119 KB, worked out by hand:
+
+- 20 lanes with names, skills and runners at their limits, about 32 KB;
+- 200 transitions, about 26 KB;
+- 100 actor names of 100 code points, about 61 KB;
+- every character written as a six-byte escape.
+
+The 65,536 bytes first suggested would refuse to load some valid definitions; checking the written size on every write instead would make the limit depend on the writer's style, which a rewrite need not share. Lengths in the definition are counted in Unicode code points.
 
 Why YAML in a plain `.yaml` file:
 
@@ -99,12 +118,13 @@ Why YAML in a plain `.yaml` file:
 
 **Why only strings.** With no numbers, booleans, dates or nulls in the written file, YAML 1.1 readers (such as PyYAML) and YAML 1.2 readers (such as most libraries in other languages) read the same file the same way. So the format is free of anything specific to one language.
 
-**Reading.** The loader reads with `yaml.safe_load`, so no tags that build objects are possible, and then applies exactly the validation of a request (decision 5). These are refused, and the message says why:
+**Reading.** The loader first checks the size. It then composes the node tree (`yaml.compose` with the loader below) and checks the form above: node kinds, no anchor, alias, tag or merge key, and scalar styles. Only then does it build plain data and apply exactly the validation of a request (decision 5). These are refused, and the message names the file and says why:
 
-- A scalar that is not a string. An unquoted `no` or `on`, which PyYAML reads as a boolean, is refused with a message saying to quote it.
+- A plain scalar that is not safe. An unquoted `no`, `y`, `12` or `2026-01-01` is refused with a message saying to quote it, whatever the reader would resolve it to.
+- A key that is not a string, such as `1:`.
 - `null` where the request form does not allow it.
 - A repeated mapping key. PyYAML keeps the last one silently, so the loader uses a small `SafeLoader` subclass that refuses duplicates, matching the API's "No repeated keys".
-- An unquoted `*`, which YAML reads as an alias, so the file does not parse.
+- An unquoted `*`, which YAML reads as an alias, and any anchor or alias.
 
 **Example workflows.** Both are written below exactly as the builder ships them, as `examples/workflows/document-review.yaml` and `examples/workflows/factory.yaml` at the repository root, and as JSON they are what the specs' scenarios send. A unit test loads both files through the file loader, so the files cannot drift from the rules.
 
@@ -241,7 +261,7 @@ Rejected: validating only with Pydantic. The file loader must not import Pydanti
 
 `BoardService` is the only path for writes (first design, decision 21), so every entry point gets the rules: HTTP today, and a later MCP tool. Under the writer lock:
 
-- **`create_board(key, name, workflow | None)`:** 409 for an existing key, as today. Then it writes the workflow file (when given) and `board.md`, in that order. A crash between the two leaves a folder with `workflow.yaml` and no `board.md`. The loader already refuses to start on a board folder without a readable `board.md`, so that state is visible, never a board silently running with the default workflow. See risk 6.
+- **`create_board(key, name, workflow | None)`:** 409 for an existing key, as today, and 409 when `boards/<key>/workflow.yaml` already exists for a board the server does not hold, with or without a workflow in the request (first amendment). Nothing is written in either case. Then it writes the workflow file (when given) and `board.md`, in that order. A crash between the two leaves a folder with `workflow.yaml` and no `board.md`. The loader already refuses to start on a board folder without a readable `board.md`, so that state is visible, never a board silently running with the default workflow. See risk 6.
 - **`create_card`:** the lane is `workflow.start`.
 - **`move_card(board, card_id, lane, actor, revision)`**, in this order:
   1. 404 by the route.
@@ -255,13 +275,30 @@ Rejected: validating only with Pydantic. The file loader must not import Pydanti
 - **`get_workflow(board)`:** reads from memory.
 - **`replace_workflow(board, workflow, actor)`**, in this order:
   1. 404 by the route; 400 from parsing.
-  2. 403 if `actor_kind(actor)` under the current workflow is not `owner`.
+  2. 403 if `actor_kind(actor)` under the current workflow is not `owner`. This comes before every later step, including the no-op, so a non-owner learns nothing more about the board.
+  - Steps 3 to 5 follow the specs' precedence: lanes in use wins over a hand-edited file, and a hand-edited file wins over "changes nothing".
   3. 409 `LanesInUseError` with the lanes that hold cards and are missing from the new definition, in the current order. The error carries them as `lanes`.
   4. 409 if the workflow file changed on disk (decision 7).
   5. No-op if the new definition equals the current one.
   6. Write the file atomically, swap the workflow in memory, publish `workflow.replaced`.
 
 `api.py` maps `ForbiddenError` to 403 and `LanesInUseError` to 409 with `{"error", "lanes"}`. It adds both to the OpenAPI error responses. 403 is already listed there for the Origin check.
+
+**The API description (first amendment).** The OpenAPI document describes:
+
+- the full form as the 200 response schema of `GET` and `PUT /api/v1/boards/{board}/workflow`, with every key required and `skill` and `runner` nullable;
+- the request form as the `workflow` property of both request bodies;
+- the 409 of `PUT` with a body schema holding `error` and `lanes`, a list of strings.
+
+A test in `test_api.py` checks these. No black-box scenario does, because the standing specs do not test that document.
+
+**Paths in refusal messages (first amendment).** Every refusal of a definition carries the path of the first fault, with zero-based list positions: `lanes[2].kind`, `transitions[0].by`, `actors.owner[1]`. The path is the same whichever layer finds the fault:
+
+- `parse_workflow` builds it as it walks;
+- the request layer's messages for Pydantic errors render `loc` in the same form (`("workflow", "lanes", 2, "kind")` becomes `lanes[2].kind`, dropping the request's own `workflow` prefix);
+- the file loader's start message includes the same path after the file name.
+
+A unit test sends the same faulty definition through the request model and through `parse_workflow` and compares the paths.
 
 `Card.__post_init__` no longer checks membership in the seven lanes. It checks the slug pattern of `lane` and of `previous_lane` (when set), because the domain object does not know its board's workflow. Membership is checked by the service for writes and by the store for loads. So "the store can always load what it wrote" (first design, decision 21) still holds.
 
@@ -290,7 +327,7 @@ So no client sees anything new until it asks for it.
 
 ### 9. Request safety
 
-`safety.py`'s set of write methods becomes POST, PATCH and PUT, for the Origin (403) and content-type (415) checks. Nothing else changes. A cross-origin `PUT` already needs a CORS preflight, which the server never grants, so the Origin check is defence in depth, as for `PATCH` (edit design, decision 9).
+`safety.py`'s set of write methods becomes POST, PATCH and PUT, for the Origin (403) and content-type (415) checks, inside and outside the API space (`web-app-serving`, "Request safety still applies"). Nothing else changes. A cross-origin `PUT` already needs a CORS preflight, which the server never grants, so the Origin check is defence in depth, as for `PATCH` (edit design, decision 9).
 
 ### 10. Status codes
 
@@ -364,7 +401,7 @@ The builder must not build these:
 2. [The web board draws seven fixed lanes until the next change; on a board with its own workflow it shows wrong lanes and may hide cards] → no board the owner uses gets a workflow until the next change ships (Migration Plan).
 3. [`actor` is self-declared, so any client can claim `owner` or `dispatcher`] → stated in the specs and the README; the rules catch mistakes such as an agent moving its own card through a gate. Tokens are a later change.
 4. [A hand-written workflow file that breaks a rule stops the whole server, not just its board] → the same trade-off as card files today (edit design, decision 7, "honest advice"). The message names the file and the rule, and the README recommends `PUT` over editing the file. A tolerant loader is a later change for all files.
-5. [YAML pitfalls in hand-written files: an unquoted `*`, or `no` read as a boolean] → the loader refuses them with a message that says to quote. The examples show the quoting.
+5. [YAML pitfalls in hand-written files: an unquoted `*`, `no`, `y` or a number] → the loader refuses every plain scalar that is not safe, by syntax, with a message that says to quote. The examples show the quoting. A hand-written file that some reader would accept can still be refused; that is the price of reading the same in every language.
 6. [A crash between writing `workflow.yaml` and `board.md` on create leaves a board folder without `board.md`, and the next start is refused] → `board.md` is written last so the failure is visible instead of a board with the wrong workflow; the message names the folder, and removing it recovers (the create never answered 201, so no client relies on it). Atomic renames keep each file whole.
 7. [Cards that entered `needs-input` before this change have no `previous_lane`; after the owner's board adopts `factory`, `"@previous"` matches nothing for them, so they can only go to Archive] → in the Migration Plan, such cards are moved out before adopting. Every move made after this change is deployed records `previous_lane`, on default boards too.
 8. [403 is also the Origin refusal] → the two cannot meet: the Origin check runs first and only for foreign browser pages. The message tells them apart.

@@ -57,12 +57,13 @@ The change is done when, from outside the server, one can:
   - Changed requirement: "File format" (`previous_lane`).
   - Added requirement: files without a previous lane.
 - `request-safety`: changed requirements "Accepted requests", "JSON content type only" and "Origin check on writes" (PUT), and "Order of checks" (the workflow's refusals).
+- `web-app-serving`: changed requirement "Request safety still applies" (PUT outside the API space).
 
-`server-config` and the `web-*` capabilities do not change. The web board drawing a board's own lanes is the next change.
+`server-config` and the other `web-*` capabilities do not change. The web board drawing a board's own lanes is the next change.
 
 ## Order with the changes in flight
 
-This change is written against the specs as they will stand after `add-card-read-and-edit` and `add-command-line-client` are archived. Both are approved and being built; both are archived before this one is built.
+This change is written against the specs as they stand after `add-card-read-and-edit` and `add-command-line-client` were archived (both on 2026-11-28). Every MODIFIED block was checked against the standing text at the first amendment and matches it apart from this change's own edits.
 
 - From `add-card-read-and-edit` it takes `lane_revision`, the optional `revision` on a move, `card.updated`, the order "400, then 409", the refusal to overwrite a card file changed by hand, and the requirement texts of "Card fields", "Read one card", "Move a card", "Invalid move is refused without effect", "File format", "Live stream" and the three request-safety requirements, which this change modifies further. A delta for "Read one card" therefore applies only once that change is archived.
 - From `add-command-line-client` it takes the client that lowercases lane names and turns `_` and spaces into `-` before passing them on. The lane slug rule here keeps every slug reachable that way: slugs are lowercase and use hyphens only. The client needs no change. Its `watch` prints `card.moved` events only, so `workflow.replaced` does not reach its output, and a 403 refusal is its exit 1 ("refused").
@@ -108,8 +109,8 @@ The owner reviews this change once, at the end. Everything below was settled wit
 7. **Orchestrator: dependencies stay as they are.** The server does not refuse a move because of unfinished dependencies. "A blocked card does not start a run" belongs to the change that adds runs.
 8. **Orchestrator: events.** A move keeps emitting `card.moved` as today; whether replacing a workflow needs its own event was left to the planner (item 21).
 9. **Orchestrator: lane slugs have a fixed form and limits,** in the style of the board key rule (settled in item 10).
-10. **Lane slug form:** `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, 2 to 30 characters, and never `updated`. Reason: all seven of today's slugs fit; lowercase with hyphens is what the command-line client produces from forgiving input; `updated` would make a `card.moved` key look like a `card.updated` key.
-11. **Limits:** 2 to 20 lanes, at most 200 transitions, at most 50 names per actor kind, lane names of at most 40 characters, skill and runner names of at most 100. Reason: generous for any real board, and they keep a definition small enough to check and draw.
+10. **Lane slug form:** `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, 2 to 30 code points, and never `updated`. Reason: all seven of today's slugs fit; lowercase with hyphens is what the command-line client produces from forgiving input; `updated` would make a `card.moved` key look like a `card.updated` key.
+11. **Limits:** 2 to 20 lanes, at most 200 transitions, at most 50 names per actor kind, lane names of at most 40 code points, skill and runner names of at most 100 (actor names of at most 100, first amendment). Reason: generous for any real board, and they keep a definition small enough to check and draw.
 12. **The board object keeps exactly `key`, `name` and `created`.** The workflow is read at its own address. Reason: the standing exact-key scenarios for boards stay valid, and the list of boards stays small.
 13. **Replacement uses `PUT`,** so the JSON-only and Origin checks extend to `PUT`. Reason: a replacement is a whole, repeatable write, which is what `PUT` means; extending the checks is the same small step `add-card-read-and-edit` took for `PATCH`.
 14. **Only an `owner` may replace a workflow,** judged by the board's current workflow; any other kind gets 403. Reason: an agent rewriting the rules it is held to is exactly the kind of mistake the rules exist to catch. On a board with the default workflow, the actor name `owner` is the owner.
@@ -129,3 +130,31 @@ The owner reviews this change once, at the end. Everything below was settled wit
 28. **No revision check on a replacement;** the last replacement wins, under the server's one writer. Reason: one owner changes workflows rarely; a check can be added as an optional field later without breaking clients.
 29. **In the default workflow, Archive has the display hint `rail`,** every other lane `column`, and no lane names a skill or runner. Reason: the web board already shows Archive as a closed rail.
 30. **A lane's kind has no server behaviour in this slice** beyond the validation rules (a `done` lane is required, and the start lane is not `done`). Reason: what kinds drive (runs, waiting counts, watchers) arrives with later changes; Backlog, being a `queue`, will never count as waiting on the owner, because only `gate` lanes will.
+
+### First amendment (2026-11-28)
+
+These come from a code review of the build and from the verifier who wrote the checks. The orchestrator settled them as precision, without asking the owner. The build was confirmed to keep a board without a workflow behaving as before, and no wrong result was found in the workflow rules.
+
+31. **A hand-written file's left-out `display` reads as `column`,** like any left-out `display`. Reason: the scenario said `null`, against "Definitions in a request" and the full form.
+32. **The "Duplicate slugs" scenario adds a sixth lane with an existing slug,** so the duplicate is the only fault. Reason: renaming a lane also left transitions naming a lane that no longer existed.
+33. **A non-owner's replacement is refused with 403 before anything else about it is judged,** once the body is valid: before lanes in use, a hand-edited file, and "changes nothing". Reason: a replacement the actor may not make should not reveal anything else about the board. Body validation (400) stays first, as the order of checks says for every request.
+34. **A hand-edited workflow file is refused with 409 even when the replacement would change nothing.** Reason: the same rule as card files (a no-op edit after a hand edit is 409).
+35. **Lanes in use come before a hand-edited file:** a replacement that does both answers 409 with `lanes`. Reason: lanes in use is a workflow rule, and those come before the other conflicts in the order of checks.
+36. **The workflow file's form is stated by syntax, not by what a reader resolves.**
+    - It holds only mappings, lists and string scalars, with no anchors, aliases, tags or merge keys, and comments are allowed.
+    - A string scalar is quoted, or plain and "safe": it starts with a letter; holds only letters, digits, spaces, hyphens, underscores and full stops; does not end with a space; and is not, ignoring case, `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null`.
+    - A file that breaks any of this is invalid, and an invalid file stops the start.
+    - Reason: a checker can test this with any YAML reader that reports scalar styles, and YAML 1.1 and 1.2 read such a file the same way.
+37. **The file size limit is 262,144 bytes, not the 65,536 suggested.** Reason: the largest valid definition comes to about 119 KB, worked out by hand for this amendment:
+    - 20 lanes with names, skills and runners at their limits;
+    - 200 transitions;
+    - 100 actor names of 100 code points;
+    - each character written as a six-byte escape.
+
+    The file the server writes for a valid definition must always load again. 256 KiB keeps that true with room to spare.
+38. **Actor names in a workflow are at most 100 code points.** Reason: without a cap, actor names alone could exceed any file size limit, and no other text in a definition is unbounded.
+39. **A board create, with or without a workflow, is refused with 409 when `boards/<key>/workflow.yaml` already exists** for a board the server does not hold, and writes nothing. Reason: creating the board would silently adopt, or overwrite, a file a person left there.
+40. **Lengths of lane names, skills, runners, slugs and actor names are counted in Unicode code points.** Reason: one count that every language can reproduce.
+41. **A refused definition names the place of the fault** in its `error` (or in the start message), as a path with zero-based list positions such as `lanes[2].kind`, whichever part of the server finds it. The rest of the message is not part of the contract. Reason: a person fixing a twenty-lane definition needs the place, and both the request layer and the shared parser must produce the same path.
+42. **PUT outside the API space goes through the Origin and content-type checks,** as PATCH does (`web-app-serving`). Reason: one rule for every write method.
+43. **The API description** (the OpenAPI document the server serves) describes the full form that reading and replacing a workflow return, and the 409 body with `lanes`. No scenario: the standing specs do not test that document.
