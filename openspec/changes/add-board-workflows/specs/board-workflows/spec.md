@@ -34,7 +34,7 @@ A workflow definition returned by the API SHALL be a JSON object with exactly th
 - **THEN** the body has exactly the keys `start`, `lanes`, `transitions` and `actors`; every lane has exactly the keys `slug`, `name`, `kind`, `display`, `skill` and `runner`; every transition has exactly `from`, `to` and `by`; and `actors` has exactly `owner` and `dispatcher`
 
 ### Requirement: Lane fields
-Each lane SHALL have a `slug`, a `name` (a non-empty single-line string of at most 40 characters, for people), a `kind` (`queue`, `agent`, `gate`, `waiting` or `done`) and a `display` hint (`column`, or `rail`: show the lane as a closed rail with its card count). `skill` and `runner` SHALL each be a non-empty single-line string of at most 100 characters, or `null`. The server SHALL store and return them and SHALL NOT interpret them.
+Each lane SHALL have a `slug`, a `name` (a non-empty single-line string of at most 40 code points, for people), a `kind` (`queue`, `agent`, `gate`, `waiting` or `done`) and a `display` hint (`column`, or `rail`: show the lane as a closed rail with its card count). `skill` and `runner` SHALL each be a non-empty single-line string of at most 100 code points, or `null`. The server SHALL store and return them and SHALL NOT interpret them.
 
 #### Scenario: Lane fields are returned as given
 - **GIVEN** board `docs` was created with the `document-review` example
@@ -53,15 +53,19 @@ Each lane SHALL have a `slug`, a `name` (a non-empty single-line string of at mo
 - **AND** `GET /api/v1/boards` lists no board `docs` and the data directory has no `boards/docs/` folder
 
 #### Scenario: Lane name too long
-- **WHEN** a client creates board `docs` with the `document-review` example in which the lane `drafted` has a `name` of 41 characters
+- **WHEN** a client creates board `docs` with the `document-review` example in which the lane `drafted` has a `name` of 41 code points
 - **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `docs`
+
+#### Scenario: Lengths are counted in code points
+- **WHEN** a client creates board `docs` with the `document-review` example in which the lane `drafted` has a `name` of 40 copies of the character U+1F600 (160 bytes in UTF-8) and the lane `revising` a `skill` of 100 copies of U+00E9
+- **THEN** the response status is 201 and `GET /api/v1/boards/docs/workflow` returns that name and that skill unchanged
 
 #### Scenario: Unknown display hint is refused
 - **WHEN** a client creates board `docs` with the `document-review` example in which the lane `decided` has `display` `"hidden"`
 - **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `docs`
 
 ### Requirement: Lane slugs
-A lane slug SHALL match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and be 2 to 30 characters long: a lowercase letter, then lowercase letters and digits, in words joined by single hyphens. The slug `updated` SHALL NOT be used. Slugs SHALL be unique within a workflow, and a workflow SHALL have 2 to 20 lanes.
+A lane slug SHALL match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and be 2 to 30 code points long: a lowercase letter, then lowercase letters and digits, in words joined by single hyphens. The slug `updated` SHALL NOT be used. Slugs SHALL be unique within a workflow, and a workflow SHALL have 2 to 20 lanes.
 
 #### Scenario: Slug with an underscore
 - **WHEN** a client creates board `docs` with the `document-review` example in which the lane `drafted` has the slug `first_draft`, also in `start` and in its transition
@@ -72,11 +76,11 @@ A lane slug SHALL match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and be 2 to 30 character
 - **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `docs`
 
 #### Scenario: Duplicate slugs
-- **WHEN** a client creates board `docs` with the `document-review` example in which the lane `revising` has the slug `drafted`
+- **WHEN** a client creates board `docs` with the `document-review` example with one more lane at the end of `lanes`, `{"slug": "drafted", "name": "Drafted again", "kind": "queue"}`, and nothing else changed
 - **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `docs`
 
 #### Scenario: Longest slug and most lanes are accepted
-- **WHEN** a client creates board `wide` with a workflow of 20 lanes, the first with a slug of 30 characters and `kind` `"queue"`, the last of `kind` `"done"`, `start` naming the first, and one transition from the first to the last by `owner`
+- **WHEN** a client creates board `wide` with a workflow of 20 lanes, the first with a slug of 30 code points and `kind` `"queue"`, the last of `kind` `"done"`, `start` naming the first, and one transition from the first to the last by `owner`
 - **THEN** the response status is 201
 
 #### Scenario: Too many lanes
@@ -122,7 +126,7 @@ Each transition SHALL have `from` (a lane slug of the workflow, or `"*"` for eve
 - **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `docs`
 
 ### Requirement: Actor kinds
-`actors` SHALL list, for `owner` and for `dispatcher`, the actor names that count as that kind: at most 50 each, each following the rules for `actor`, and no name twice in the workflow. The `actor` of a request SHALL count as the kind whose list holds exactly that string, letter case included, and as `agent` when neither does. This guards against mistakes, not against a client that gives a false name.
+`actors` SHALL list, for `owner` and for `dispatcher`, the actor names that count as that kind: at most 50 each, each following the rules for `actor` and at most 100 code points long, and no name twice in the workflow. The `actor` of a request SHALL count as the kind whose list holds exactly that string, letter case included, and as `agent` when neither does. This guards against mistakes, not against a client that gives a false name.
 
 #### Scenario: An unlisted name counts as an agent
 - **GIVEN** board `docs` was created with the `document-review` example and card `<id>` is in `drafted`
@@ -136,6 +140,10 @@ Each transition SHALL have `from` (a lane slug of the workflow, or `"*"` for eve
 
 #### Scenario: A name under two kinds
 - **WHEN** a client creates board `docs` with the `document-review` example with `actors` `{"owner": ["owner"], "dispatcher": ["owner"]}`
+- **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `docs`
+
+#### Scenario: Actor name too long
+- **WHEN** a client creates board `docs` with the `document-review` example with `actors.owner` `["owner", <a name of 101 code points>]`
 - **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `docs`
 
 #### Scenario: Agent names cannot be listed
@@ -157,6 +165,17 @@ A definition in a request SHALL have the form returned by the API, except that `
 #### Scenario: Unknown key in a lane
 - **WHEN** a client creates board `docs` with the `document-review` example in which the lane `drafted` has the extra key `color` with the value `null`
 - **THEN** the response status is 400 and `GET /api/v1/boards` lists no board `docs`
+
+### Requirement: Refusals name the place
+When a definition is refused, in a request or in a workflow file, the `error` text (or the message on standard error) SHALL contain the path of the first value found wrong: keys joined by full stops, with each list position in square brackets counted from 0, such as `lanes[2].kind` for the kind of the third lane. The rest of the text is not part of the contract.
+
+#### Scenario: Error names the lane and the field
+- **WHEN** a client creates board `docs` with the `document-review` example in which the lane `revising`, the third lane, has `kind` `"robot"`
+- **THEN** the response status is 400 and `error` contains `lanes[2].kind`
+
+#### Scenario: Error names the transition
+- **WHEN** a client creates board `docs` with the `document-review` example in which the first transition has `by` `["reviewer"]`
+- **THEN** the response status is 400 and `error` contains `transitions[0].by`
 
 ### Requirement: The default workflow
 A board never given a workflow SHALL have the default workflow: start `inbox`; the lanes `inbox`, `propose`, `approve`, `implement`, `verify`, `needs-input` and `archive`, in that order, with the kinds queue, agent, gate, agent, gate, gate and done; `display` `rail` for `archive` and `column` for the others; no skill or runner; one transition from every lane to every lane by all three kinds; owner `owner`, dispatcher `dispatcher`.
@@ -286,7 +305,7 @@ A move to the lane the card is already in SHALL NOT be checked against the workf
 - **THEN** the response status is 404 and the data directory has no `boards/nosuch/` folder
 
 ### Requirement: Lanes that hold cards stay
-A replacement whose definition has no lane with the slug of a lane that holds at least one card SHALL be refused with 409 and a JSON body holding `error` and `lanes`, the slugs of those lanes in the current workflow's order, and SHALL change nothing and emit no event.
+A replacement whose definition has no lane with the slug of a lane that holds at least one card SHALL be refused with 409 and a JSON body holding `error` and `lanes`, the slugs of those lanes in the current workflow's order, and SHALL change nothing and emit no event. This refusal SHALL come before the refusal for a hand-edited workflow file.
 
 #### Scenario: Replacement would remove lanes with cards
 - **GIVEN** board `alpha` has the default workflow, one card in `implement`, one in `verify` and none in `approve`
@@ -299,14 +318,29 @@ A replacement whose definition has no lane with the slug of a lane that holds at
 - **WHEN** a client replaces its workflow with the `document-review` example without the lane `revising` and without the three transitions that name it
 - **THEN** the response status is 200 and the returned lanes do not include `revising`
 
+#### Scenario: Lanes in use before a hand-edited file
+- **GIVEN** the server is running, board `docs` was created with the `document-review` example, a card is in `drafted`, and a person then changes a lane name in `boards/docs/workflow.yaml`
+- **WHEN** a client replaces its workflow, with actor `owner`, with the `document-review` example in which the lane `drafted` has the slug `draft`, also in `start` and in its transition
+- **THEN** the response status is 409 with `lanes` `["drafted"]`, and the file still holds the person's change
+
 ### Requirement: Only the owner replaces a workflow
-A replacement whose `actor` does not count as `owner` under the board's current workflow SHALL be refused with 403 and the JSON error body, and SHALL change nothing and emit no event.
+A replacement whose `actor` does not count as `owner` under the board's current workflow SHALL be refused with 403 and the JSON error body, and SHALL change nothing and emit no event. Once the body is valid, this check SHALL come before every other judgement of the replacement: lanes that hold cards, a hand-edited file, and whether it changes anything.
 
 #### Scenario: Agent replaces the rules
 - **GIVEN** board `docs` was created with the `document-review` example
 - **WHEN** a client sends `PUT /api/v1/boards/docs/workflow` with `{"actor": "agent:writer", "workflow": <the document-review example with every transition by all three kinds>}`
 - **THEN** the response status is 403 with a JSON `error` body
 - **AND** `GET /api/v1/boards/docs/workflow` returns the same as before and `boards/docs/workflow.yaml` is byte-for-byte unchanged
+
+#### Scenario: Non-owner sending the same workflow
+- **GIVEN** board `docs` was created with the `document-review` example
+- **WHEN** a client replaces its workflow with the `document-review` example again, with actor `agent:writer`
+- **THEN** the response status is 403 with a JSON `error` body
+
+#### Scenario: Non-owner after a hand edit
+- **GIVEN** the server is running, board `docs` was created with the `document-review` example, and a person then changes a lane name in `boards/docs/workflow.yaml`
+- **WHEN** a client replaces its workflow with the `document-review` example, with actor `agent:writer`
+- **THEN** the response status is 403 and the file still holds the person's change
 
 ### Requirement: Replacement that changes nothing
 A replacement whose definition, in the form `GET` returns, equals the board's current workflow SHALL answer 200 with it, write nothing and emit no event.
@@ -322,7 +356,7 @@ A board given a workflow SHALL have it stored as `boards/<key>/workflow.yaml` in
 #### Scenario: Create writes the workflow file
 - **WHEN** a client creates board `docs` with the `document-review` example
 - **THEN** `boards/docs/workflow.yaml` exists next to `boards/docs/board.md`, parses as YAML to a mapping with the keys `start`, `lanes`, `transitions` and, optionally, `actors`, whose `start` is `drafted` and whose lane slugs are, in order, those of the example
-- **AND** every scalar in it parses as a string
+- **AND** the file has the form required by "Workflow file form"
 
 #### Scenario: Replacement rewrites the file
 - **GIVEN** board `docs` was created with the `document-review` example
@@ -332,6 +366,39 @@ A board given a workflow SHALL have it stored as `boards/<key>/workflow.yaml` in
 #### Scenario: No file for the default workflow
 - **WHEN** a client creates board `alpha` without a workflow and creates a card on it and moves it to `propose`
 - **THEN** the folder `boards/alpha/` holds `board.md` and `cards/` and no `workflow.yaml`
+
+### Requirement: Workflow file form
+A workflow file SHALL be at most 262,144 bytes of UTF-8 holding one YAML document made only of mappings, lists and scalars, with no anchors, aliases, tags or merge keys. Every scalar, key or value, SHALL be a string: quoted with single or double quotes, or plain and following "Plain scalars in a workflow file". Comments are allowed. A file that breaks this is invalid. The server SHALL write only such files.
+
+#### Scenario: Written file has the required form
+- **WHEN** a client creates board `docs` with the `document-review` example and board `build` with the `factory` example
+- **THEN** each `workflow.yaml` is at most 262,144 bytes, and read as a YAML node tree it holds only mappings, sequences and scalars, no anchor, alias or tag, and every plain scalar follows "Plain scalars in a workflow file"
+
+### Requirement: Plain scalars in a workflow file
+A plain (unquoted) scalar in a workflow file SHALL start with a letter, hold only letters, digits, spaces, hyphens, underscores and full stops, not end with a space, and not be, ignoring letter case, `y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false` or `null`. Any other string SHALL be quoted. A file with a plain scalar that breaks this rule is invalid.
+
+#### Scenario: Words that some readers take for booleans are quoted
+- **WHEN** a client creates board `docs` with the `document-review` example in which the lane `drafted` has the name `No` and the lane `revising` the runner `y`
+- **THEN** the response status is 201, and in `boards/docs/workflow.yaml` the scalars `No` and `y` are quoted
+
+#### Scenario: Unquoted boolean word in a hand-written file
+- **GIVEN** the server is stopped and `boards/docs/workflow.yaml` has been edited so that the lane `drafted` has the plain scalar `off` as its name
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, and its standard error contains `workflow.yaml`
+
+### Requirement: A leftover workflow file blocks a board create
+A board create, with or without a workflow, SHALL be refused with 409 and the JSON error body, and SHALL write nothing, when `boards/<key>/workflow.yaml` already exists in the data directory for a board the server does not hold.
+
+#### Scenario: Create without a workflow over a leftover file
+- **GIVEN** the server is running, no board `gamma` exists, and a person writes `boards/gamma/workflow.yaml`
+- **WHEN** a client sends `POST /api/v1/boards` with `{"key": "gamma", "name": "Gamma", "actor": "owner"}`
+- **THEN** the response status is 409 with a JSON `error` body
+- **AND** `GET /api/v1/boards` lists no board `gamma`, there is no `boards/gamma/board.md`, and the file is byte-for-byte unchanged
+
+#### Scenario: Create with a workflow over a leftover file
+- **GIVEN** the server is running, no board `gamma` exists, and a person writes `boards/gamma/workflow.yaml`
+- **WHEN** a client creates board `gamma` with the `document-review` example
+- **THEN** the response status is 409, there is no `boards/gamma/board.md`, and the file is byte-for-byte unchanged
 
 ### Requirement: Workflows survive a restart
 On start, the server SHALL serve each board with the workflow in its `workflow.yaml`, and each board without that file with the default workflow. A file written by hand in the form a request accepts SHALL be read like one the server wrote.
@@ -344,15 +411,30 @@ On start, the server SHALL serve each board with the workflow in its `workflow.y
 #### Scenario: Hand-written workflow file is read at start
 - **GIVEN** the server is stopped, board `alpha` exists with no workflow file and no cards, and a person copies `examples/workflows/document-review.yaml` to `boards/alpha/workflow.yaml`
 - **WHEN** the server is started and a client sends `GET /api/v1/boards/alpha/workflow`
-- **THEN** `start` is `"drafted"` and every lane has a `display`, a `skill` and a `runner` key, `null` where the file leaves them out
+- **THEN** `start` is `"drafted"`, every lane has the keys `display`, `skill` and `runner`, the lane `drafted` has `display` `"column"`, `skill` `null` and `runner` `null`, and the lane `decided` has `display` `"rail"`
 
 ### Requirement: Invalid workflow data stops the start
-When a board's `workflow.yaml` cannot be read or breaks a rule of this spec, or a card file names a lane its board's workflow does not have, the server SHALL exit with a non-zero status without listening, after writing a message on standard error that names the file, and SHALL change no file in the data directory.
+When a board's `workflow.yaml` cannot be read, or breaks a rule of this spec, including its form, or a card file names a lane its board's workflow does not have, the server SHALL exit with a non-zero status without listening, after writing a message on standard error that names the file, and SHALL change no file in the data directory.
 
 #### Scenario: Invalid workflow file
 - **GIVEN** the server is stopped and `boards/docs/workflow.yaml` has been edited so that no lane has kind `done`
 - **WHEN** the server is started on that data directory
 - **THEN** the process exits with a non-zero status without listening, its standard error contains `workflow.yaml`, and every file in the data directory is byte-for-byte unchanged
+
+#### Scenario: Workflow file with an alias
+- **GIVEN** the server is stopped and `boards/docs/workflow.yaml` has been edited so that the first lane carries the anchor `&first` and the alias `*first` is added as one more item at the end of `lanes`
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, its standard error contains `workflow.yaml`, and every file in the data directory is byte-for-byte unchanged
+
+#### Scenario: Workflow file with a key that is not a string
+- **GIVEN** the server is stopped and `boards/docs/workflow.yaml` has been edited to add the top-level entry `1: one`
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, and its standard error contains `workflow.yaml`
+
+#### Scenario: Workflow file too large
+- **GIVEN** the server is stopped and `boards/docs/workflow.yaml` has been padded with comment lines to 262,145 bytes, its definition unchanged
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, and its standard error contains `workflow.yaml`
 
 #### Scenario: Card in a lane the board does not have
 - **GIVEN** the server is stopped, board `alpha` has the default workflow and a card file under `boards/alpha/cards/` has been edited to `lane: drafted`
@@ -360,13 +442,18 @@ When a board's `workflow.yaml` cannot be read or breaks a rule of this spec, or 
 - **THEN** the process exits with a non-zero status without listening, its standard error names that card file, and every file in the data directory is byte-for-byte unchanged
 
 ### Requirement: Hand-edited workflow file is not overwritten
-When a board's `workflow.yaml` differs from what the server last read or wrote for that board, including a file that appeared for a board with the default workflow or that was removed, a replacement SHALL be refused with 409 and the JSON error body, SHALL leave the file as it is and emit no event. The server SHALL NOT pick up the change while it runs.
+When a board's `workflow.yaml` differs from what the server last read or wrote for that board, including a file that appeared for a board with the default workflow or that was removed, a replacement SHALL be refused with 409 and the JSON error body, also one that would change nothing, SHALL leave the file as it is and emit no event. The server SHALL NOT pick up the change while it runs.
 
 #### Scenario: Replacement after a hand edit
 - **GIVEN** the server is running, board `docs` was created with the `document-review` example, and a person then changes a lane name in `boards/docs/workflow.yaml`
 - **WHEN** a client replaces the workflow of `docs` with the `document-review` example, with actor `owner`
 - **THEN** the response status is 409 with a JSON `error` body
 - **AND** the file still holds the person's change, `GET /api/v1/boards/docs/workflow` returns the same as before the hand edit, and no event is emitted
+
+#### Scenario: Same workflow after a hand edit
+- **GIVEN** the server is running, board `docs` was created with the `document-review` example, and a person then changes a lane name in `boards/docs/workflow.yaml`
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example, unchanged, with actor `owner`
+- **THEN** the response status is 409 with a JSON `error` body and the file still holds the person's change
 
 #### Scenario: Hand-made file on a default board
 - **GIVEN** the server is running, board `alpha` has the default workflow, and a person then writes `boards/alpha/workflow.yaml`

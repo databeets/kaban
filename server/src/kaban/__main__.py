@@ -1,4 +1,4 @@
-"""The `kaban` command: read settings, build the app, run it on loopback."""
+"""The `kaban-server` command: read settings, build the app, run it on loopback."""
 
 import os
 import sys
@@ -20,7 +20,7 @@ CONFIG_ERROR_STATUS = 2
 
 def _fail(message: str) -> NoReturn:
     """Print one line to stderr and exit with the configuration-error status."""
-    print(f"kaban: {' '.join(message.split())}", file=sys.stderr)
+    print(f"kaban-server: {' '.join(message.split())}", file=sys.stderr)
     sys.exit(CONFIG_ERROR_STATUS)
 
 

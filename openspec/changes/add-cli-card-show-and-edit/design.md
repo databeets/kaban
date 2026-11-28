@@ -46,8 +46,8 @@ The builder's code for the client as it stands (read for this design, not change
 | `kaban_client/client.py` | `get_card(board, card_id)`; `edit_card(board, card_id, revision, changes, actor)`; `move_card(..., revision=None)`, which adds `revision` to the body only when given. |
 | `kaban_client/errors.py` | `ApiRefused` gains `card: JsonObject \| None = None`. |
 | `kaban_client/client.py` (`_answer_error`) | On a 409 whose body holds `card` as a JSON object, passes it into `ApiRefused`. |
-| `kaban_client/shapes.py` | `check_event` takes the event type and checks per kind: `card.moved` as today; `card.updated` requires `at`, `board`, `card`, `lane`, `actor` as strings and `fields` as a list of strings. |
-| `kaban_client/stream.py` | `EVENT_TYPES = ("card.moved", "card.updated")`; other types are skipped as today. |
+| `kaban_client/shapes.py` | `check_event` takes the event type and checks per kind, only the keys the text line prints: `card.moved` as today; `card.updated` requires `at`, `board`, `card`, `lane`, `actor` as strings and `fields` as a list of strings. Extra keys are never checked. `check_one_card` for the single-card read: `check_card`, plus `revision` an integer of at least 1 and not a boolean, and `body` a string. |
+| `kaban_client/stream.py` | `parse_events(lines, wanted)` yields `(type, data)` for the message types in `wanted`, parsing and checking only those; other types are skipped unparsed, as today. |
 | `kaban_cli/parser.py` | Subcommands `card show <id>` and `card edit <id>`; `--revision` on `card edit` and `card move`, and `--latest` on `card edit`, the two of `card edit` in a required mutually exclusive group; `--title`, `--clear` (append) and the shared field and body options on `card edit`; the edit help text of decision 4; `card show` and `card edit` in the command list. |
 | `kaban_cli/commands.py` | `card_show`, `card_edit`; `card_move` passes `--revision`. The field options are declared once and shared by `card add` and `card edit`. |
 | `kaban_cli/output.py` | `card_details(card)` (decision 6); `edited_line(card, based_on)`; `event_line` for both kinds (decision 8); `print_error` takes an optional `card`. |
@@ -64,8 +64,8 @@ Rejected: a separate `kaban_cli/edit.py`. The edit command is about forty lines 
 
 1. **Board and actor**, as for every write (`settings.board_key`, `settings.actor_name`). A missing one is exit 2.
 2. **Set fields**: `--title`, each field option given (with `card add`'s integer and number parsers, so `--impact two` fails in `argparse` with exit 2), `--depends-on` as a list in the order given.
-3. **Body**: `_body_text(args)`, shared with `card add`, then for `card edit` only: empty contents from `--body-file` raise `UsageError` ("--body-file gave no text; to empty the body, use --body \"\""). `--body ""` is not a file and passes.
-4. **Cleared fields**: each `--clear` value is normalised by replacing `_` with `-` and looked up in the table of field option names (`type`, `goal`, `impact`, `urgency`, `source`, `repo`, `change`, `depends-on`, `ai-budget-usd`, `external-ref`). An unknown name is `UsageError`, naming the names that can be cleared. A known one maps to the API key (`-` to `_`) with value `None`, sent as JSON `null`.
+3. **Body**: `_body_text(args)`, shared with `card add`. It reads at most 1,048,576 + 1 bytes from the file or standard input; more than 1,048,576 is `UsageError` ("--body-file holds more than 1,048,576 bytes"), for both commands, before the UTF-8 check. Then, for `card edit` only: empty contents from `--body-file` raise `UsageError` ("--body-file gave no text; to empty the body, use --body \"\""). `--body ""` is not a file and passes.
+4. **Cleared fields**: each `--clear` value is normalised by replacing `_` with `-` and looked up in the table of field option names (`type`, `goal`, `impact`, `urgency`, `source`, `repo`, `change`, `depends-on`, `ai-budget-usd`, `external-ref`). An unknown name is `UsageError`, naming the names that can be cleared. A known one maps to the API key (`-` to `_`) with value `None`, sent as JSON `null`. The cleared keys are a set, so `--clear external-ref --clear external_ref` clears the field once and sends one key.
 5. **Set and cleared at once**: if a cleared key is also set, `UsageError`.
 6. **Nothing named**: if `changes` is empty, `UsageError`.
 
@@ -85,7 +85,7 @@ card = client.edit_card(board, id, revision, changes, actor)
 ```
 
 - Two independent requests, each with its own 10-second limit on the clock (`cli-basics`, "Server unreachable"). There is no overall limit for the pair, because the edit command has no `--timeout`, and two bounded requests are bounded.
-- The read uses `check_card`, which already requires `revision`. The client sends that value as it came. A value that is not a positive integer is not checked here; the server refuses it with 400, which is exit 1. This cannot happen with a server that passes the API's checks.
+- The read, for `card show` and for `card edit --latest`, uses `check_one_card`: a `revision` that is not an integer of at least 1 (a boolean, a fraction or a string), or a `body` that is missing or not a string, is `UnexpectedAnswer` with the answer's status, exit 6. So `--latest` never sends an edit based on a revision it could not trust, and `card show` never prints a card without its text.
 - `--latest` protects against exactly one race: someone else's write between the client's own read and its write. It does not protect a caller who read the card earlier and decided on what it read; that caller passes `--revision`. Because `--latest` has to be typed, choosing it is a deliberate act, never the result of a forgotten option.
 
 Rejected:
@@ -106,7 +106,7 @@ The JSON error today is `{"error": <text>, "status": <status>}` (`cli-basics`). 
 - a script tells a stale revision (with `card`) from a hand-edited file (without) by the key's presence, with no need to parse the message;
 - the card is passed on as parsed, not checked or reshaped, like every other JSON the client prints. It goes through `json_text`, as `--json` output does.
 
-In `_answer_error`, `card` is taken only for status 409 and only when it is a JSON object. Any other `card` value is ignored, and the refusal is still a 409 with exit 5. A refusal is judged by its `error` text alone, as today, so a malformed `card` never turns a conflict into exit 6.
+In `_answer_error`, `card` is taken only for status 409 and only when it is a JSON object, whichever command made the request; for every other status it is never taken, even when the body holds one. Any other `card` value is ignored, and the refusal is still a 409 with exit 5. A refusal is judged by its `error` text alone, as today, so a malformed `card` never turns a conflict into exit 6.
 
 In text mode, `print_error` writes `kaban: <error> (the card is now at revision <n>)` on one line, where `<n>` is the card's `revision` passed through `safe()` like all answer text. When the card has no `revision`, the parenthesis is left out.
 
@@ -146,7 +146,7 @@ Question: files or a database?
 - Every field is printed, `-` for one that is not set (`null`, an empty `depends_on`, or a key the answer lacks; only `id`, `lane`, `title` and `revision` are required, by the existing `check_card`), so every card has the same 18 lines and a person can find a field at the same place. A string value that is literally `-` looks the same as an unset one. Text output is not a contract, and `--json` tells them apart.
 - Values: strings as they are, passed through `safe()`; integers in decimal; `ai_budget_usd` with Python's `repr` of the float (`2.5`, `1.0`), the shortest form that reads back as the same number; `depends_on` joined by `, `.
 - The body follows one empty line, in full, never shortened, wrapped or paged, because a long card is what `card show` is for, and the reader may be a script or an agent that wants the whole text. When the body does not end with a line feed, one is added, so the shell prompt starts on its own line. An empty body prints nothing after the field lines, and no empty line, so "the card has no text" is visible at once.
-- Escaping: the field values go through `safe()` as usual. The body goes through `safe(body, keep="\n\t")`: the line feeds and tabs are what make a Markdown body readable, and neither can rewrite the terminal. Carriage return is still escaped, since it can make a line overwrite the one before it. This is the one exception the modified "Control characters in text output" requirement allows.
+- Escaping: the field values go through `safe()` as usual. The body goes through `safe(body, keep="\n\t")`: the line feeds and tabs are what make a Markdown body readable, and neither can rewrite the terminal. Carriage return is still escaped, since it can make a line overwrite the one before it. The set `safe()` escapes gains U+061C, U+200E and U+200F (direction marks, which reorder text like the overrides) and U+2028 and U+2029 (line and paragraph separators, which some terminals and viewers show as a line break, so a title could fake a field line). This is the one exception the modified "Control characters in text output" requirement allows.
 
 Rejected: printing only the fields that are set (shorter, but a person cannot tell a missing field from one the client forgot), YAML frontmatter (it suggests the output is a card file, which it is not quite), and a table (the body does not fit one).
 
@@ -158,11 +158,11 @@ Rejected: printing only the fields that are set (shorter, but a person cannot te
 
 ### 8. Two event kinds on one stream
 
-`parse_events` keeps its structure. It yields the data of every message whose type is in `EVENT_TYPES`, after `check_event(type, data)`. That check also requires the data's `kind` to equal the message's type, so a message cannot claim one kind and carry another. A malformed message of either kind is `UnexpectedAnswer` with status 200, exit 6, as today. Messages of any other type are dropped, as today: this keeps `watch` working against a later server that adds a kind.
+`parse_events` keeps its structure, with one change: each consumer names the message types it acts on, and only those messages are parsed and checked (`check_event(type, data)`, which checks only the keys the text line prints). Every other message is dropped without being parsed, so an event a command ignores can never fail it, however malformed. Extra keys are never an error. A malformed message of a type the consumer acts on is `UnexpectedAnswer` with status 200, exit 6, as today. This also keeps `watch` working against a later server that adds a kind.
 
-The consumers branch on `kind`:
+The consumers branch on the message's type:
 
-- `watch` prints both kinds. With `--json`, the object as received. As text, a move keeps its line, and an edit gets the same first three columns, then `updated` where a move has its old lane, then the lane, the actor, and the changed field names joined by `,`:
+- `watch` asks for both types and prints both. With `--json`, the object as received. As text, a move keeps its line, and an edit gets the same first three columns, then `updated` where a move has its old lane, then the lane, the actor, and the changed field names joined by `,`:
 
   ```
   2026-11-28T10:12:03Z<TAB>factory<TAB>task-0042<TAB>inbox<TAB>propose<TAB>agent:triage
@@ -170,7 +170,7 @@ The consumers branch on `kind`:
   ```
 
   `cut -f5` gives the lane for both kinds. No lane is called `updated`, so the fourth column cannot be mistaken.
-- `card wait` ignores every event whose `kind` is not `card.moved`. An edit cannot change the lane, so it can never be what the wait is for, and matching only moves keeps the loop's meaning exact even if a server sent an edit event naming the target lane.
+- `card wait` asks for `card.moved` only, so `card.updated` messages are dropped unparsed. An edit cannot change the lane, so it can never be what the wait is for, and matching only moves keeps the loop's meaning exact even if a server sent an edit event naming the target lane.
 
 No `--kind` option on `watch`: a script filters on `kind` in one expression, and the option can be added later without breaking anyone.
 

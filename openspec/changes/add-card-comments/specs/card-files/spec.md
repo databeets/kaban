@@ -1,0 +1,113 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Comments file
+A card's comments SHALL be stored in one file `boards/<board>/cards/<id>.comments.jsonl` in the data directory, beside the card's own file. The server SHALL create it with the card's first comment; a card that has no comments SHALL have no such file.
+
+#### Scenario: No file before the first comment
+- **WHEN** a client creates a card `<id>` on `alpha`
+- **THEN** the data directory has no file `boards/alpha/cards/<id>.comments.jsonl`
+
+#### Scenario: First comment creates the file
+- **GIVEN** a card `<id>` on `alpha` with no comments
+- **WHEN** a client adds a comment to it and receives the 201 response
+- **THEN** the data directory has the regular file `boards/alpha/cards/<id>.comments.jsonl`
+
+### Requirement: Comments file format
+A comments file SHALL be UTF-8 text holding one line per comment, in the order the comments were added, and nothing else. Each line SHALL be one JSON object equal to the comment as the API returns it, with the keys in the order `id`, `kind`, `answers`, `author`, `created`, `text`, and SHALL end with a line feed.
+
+#### Scenario: File matches the comments
+- **GIVEN** a card `<id>` on `alpha` with no comments
+- **WHEN** a client adds a question and then its answer, receiving the two 201 responses
+- **THEN** `boards/alpha/cards/<id>.comments.jsonl` ends with a line feed and holds exactly two lines, the first parsing as JSON equal to the first response and the second equal to the second response
+- **AND** in each line the keys appear in the order `id`, `kind`, `answers`, `author`, `created`, `text`
+
+### Requirement: One comment per line
+In a comments file, the only control character SHALL be the line feed that ends each line, and the file SHALL hold no raw U+2028 or U+2029. Such characters in a comment's text SHALL be written as JSON escapes.
+
+#### Scenario: Line breaks and separators in a comment
+- **GIVEN** a card `<id>` on `alpha` with no comments
+- **WHEN** a client adds a comment with `"text": "one\ntwo\tthree\u2028four"` (JSON escapes, so the text holds a real line feed, tab and U+2028)
+- **THEN** the comments file holds exactly one line, which contains no tab and no U+2028, and which parses as JSON whose `text` is exactly the text sent
+
+### Requirement: Comments file is current when the response is sent
+When the server answers an added comment with 201, the comments file SHALL already hold that comment as returned.
+
+#### Scenario: File holds the new comment
+- **GIVEN** card `<id>` on `alpha` has two comments
+- **WHEN** a client adds a third and receives the 201 response
+- **THEN** the comments file's third line parses as JSON equal to that response
+
+### Requirement: Comments survive a restart
+On start, the server SHALL serve every card's comments from its comments file, with the same values, the same `comment_count` and `open_questions` on the card, and SHALL give the card's next comment the id one above the highest id in the file.
+
+#### Scenario: Restart keeps comments
+- **GIVEN** card `<id>` on `alpha` has a comment and a question, and the server was then stopped
+- **WHEN** the server is started again on the same data directory
+- **THEN** `GET /api/v1/boards/alpha/cards/<id>/comments` answers the same two comments as before, and the card has `comment_count` 2 and `open_questions` `["c2"]`
+- **AND** the next comment added to `<id>` gets the id `c3`
+
+#### Scenario: A line written by hand is read at start
+- **GIVEN** card `<id>` on `alpha` has the question `c1`, the server is stopped, and a person appends to its comments file the line `{"id": "c2", "kind": "answer", "answers": "c1", "author": "owner", "created": "2026-01-02T03:04:05Z", "text": "By hand."}` and a line feed
+- **WHEN** the server is started again
+- **THEN** the card's comments are `c1` and `c2`, with `c2`'s `text` `"By hand."`, and the card's `open_questions` is `[]`
+- **AND** the comments file is byte-for-byte as the person left it
+
+### Requirement: Valid comments file
+A comments file SHALL be valid when every line is a JSON object with exactly the six comment keys, each value follows the rules of `card-comments`, ids increase from line to line, each answer names a question on an earlier line that no earlier line answers, the file has at most 500 lines and 10 MiB of text, and ends with a line feed. An empty file SHALL be valid and hold no comments.
+
+#### Scenario: Empty comments file
+- **GIVEN** the server is stopped and a person creates an empty file `boards/alpha/cards/<id>.comments.jsonl` for an existing card `<id>`
+- **WHEN** the server is started
+- **THEN** the server starts, `<id>` has `comment_count` 0, and its next comment gets the id `c1`
+
+#### Scenario: Ids that do not increase
+- **GIVEN** the server is stopped, and the comments file of card `<id>` on `alpha` holds a line with `"id": "c2"` followed by a line with `"id": "c1"`, both otherwise valid
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, and its standard error names that comments file
+
+### Requirement: Invalid comments file stops the start
+When a comments file is not a valid comments file, cannot be read, is not a regular file, or belongs to no card (no card file with the same id in the same folder), the server SHALL exit with a non-zero status without listening, after writing a message on standard error that names the file, and SHALL change no file in the data directory.
+
+#### Scenario: A line that is not JSON
+- **GIVEN** the server is stopped and a person appends the line `remember the milk` to the comments file of card `<id>` on `alpha`
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, its standard error names that comments file, and every file in the data directory is byte-for-byte unchanged
+
+#### Scenario: Comments file without a card
+- **GIVEN** the server is stopped and no card `task-9999` exists, and a person creates `boards/alpha/cards/task-9999.comments.jsonl` holding one valid comment line
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, and its standard error names that file
+
+#### Scenario: Last line cut short
+- **GIVEN** the server is stopped and the comments file of card `<id>` on `alpha` ends with a valid comment line that has no line feed after it
+- **WHEN** the server is started on that data directory
+- **THEN** the process exits with a non-zero status without listening, and its standard error names that comments file
+
+### Requirement: Hand-edited comments file is not overwritten
+When a card's comments file differs from what the server last read or wrote for it, including a file that was deleted, is no longer a regular file, or appeared for a card the server holds no comments for, adding a comment to that card SHALL be refused with 409 and the JSON error body, SHALL leave the file as it is, and SHALL emit no event.
+
+#### Scenario: Line appended while the server runs
+- **GIVEN** the server is running, card `<id>` on `alpha` has the comment `c1`, and a person then appends a valid line with id `c2` to its comments file
+- **WHEN** a client adds a comment to `<id>`
+- **THEN** the response status is 409 with a JSON `error` body
+- **AND** the comments file still holds exactly the person's two lines and no event is emitted
+
+#### Scenario: Comments file deleted
+- **GIVEN** the server is running, card `<id>` on `alpha` has the comment `c1`, and a person deletes its comments file
+- **WHEN** a client adds a comment to `<id>`
+- **THEN** the response status is 409 and the comments file was not recreated
+
+#### Scenario: Comments file made by hand for a card without comments
+- **GIVEN** the server is running, card `<id>` on `alpha` has no comments, and a person creates its comments file with one valid line
+- **WHEN** a client adds a comment to `<id>`
+- **THEN** the response status is 409 and the file still holds exactly the person's line
+
+### Requirement: Hand edits are read at the next start only
+While the server runs, it SHALL answer a card's comments, `comment_count` and `open_questions` from what it last read or wrote, whatever the comments file now holds.
+
+#### Scenario: Reads after a hand edit
+- **GIVEN** the server is running, card `<id>` on `alpha` has the comment `c1`, and a person then appends a valid question line with id `c2` to its comments file
+- **WHEN** a client sends `GET /api/v1/boards/alpha/cards/<id>/comments` and `GET /api/v1/boards/alpha/cards/<id>`
+- **THEN** the comments are exactly `c1`, and the card has `comment_count` 1 and `open_questions` `[]`

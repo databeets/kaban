@@ -41,13 +41,13 @@ None.
 These three capabilities are created by `add-command-line-client`, which is being built now and is archived before this change is built (see Impact, Order).
 
 - `cli-basics`:
-  - Changed: "Command and help" (names `card show` and `card edit`), "Board setting" and "Actor" (cover the new commands), "Control characters in text output" (the line feeds and tabs of a body printed by `card show` are kept), "Errors carry the server's message" (refers to the conflict card).
+  - Changed: "Command and help" (names `card show` and `card edit`), "Board setting" and "Actor" (cover the new commands), "Control characters in text output" (the line feeds and tabs of a body printed by `card show` are kept; direction marks and line and paragraph separators are escaped too), "Errors carry the server's message" (refers to the conflict card).
   - Added: "A conflict carries the current card".
 - `cli-boards-and-cards`:
-  - Added: show a card; its text layout; the body in text output; edit a card; edit field options; clearing a field; the edit's body; the revision an edit is based on (exactly one of `--revision` and `--latest`); an edit at a stated revision; an edit at the latest revision; the help on `--latest`; an edit must name a field; edit output; edit of a card that does not exist; a move based on a revision.
+  - Added: show a card; its text layout; the body in text output; edit a card; edit field options; clearing a field; the edit's body; the size of a body source; a card read that is not usable; the revision an edit is based on (exactly one of `--revision` and `--latest`); an edit at a stated revision; an edit at the latest revision; the help on `--latest`; an edit must name a field; edit output; edit of a card that does not exist; a move based on a revision.
 - `cli-events`:
-  - Changed: "Watch events" (prints `card.updated` too, skips other kinds).
-  - Added: text and JSON form of an edit event in `watch`; `card wait` ignores edits.
+  - Changed: "Watch events" (prints `card.updated` too, skips other kinds, checks only the keys it prints).
+  - Added: text and JSON form of an edit event in `watch`; `card wait` ignores edits, malformed or not.
 
 The client consumes the API as `add-card-read-and-edit` defines it (`cards`, `card-events`, `card-files`, `request-safety`) and changes nothing on the server.
 
@@ -89,3 +89,12 @@ Planner's decisions:
 18. **A 409 holding `card` as a JSON object** passes that object on in the JSON error. A 409 without it (a hand-edited card file) has no `card` key, so a script tells the two conflicts apart by its presence. The rule applies to every command, so a stale `card move --revision` carries the card too.
 19. **The text message of a conflict with a card** is the server's `error` text followed by the card's current revision, on one line.
 20. **`card wait` reacts to `card.moved` events only.** An edit never changes the lane, so it cannot be what the wait is for.
+
+Added at the first amendment, after an independent code review of the build. These were settled by the orchestrator as precision, not by the owner:
+
+21. **A repeated `--clear`** of the same field, in either spelling (`-` or `_`), is the same as clearing it once. Setting and clearing the same field stays a usage error.
+22. **The size of a body source:** the client reads at most 1,048,576 bytes of body through `--body-file`, from a file or standard input, in `card add` and `card edit`. A longer source is a usage error, exit 2, with no request. It is a new requirement, "Size of a body source", beside the standing "Card body" requirement, which is left unchanged.
+23. **A card read that is not usable:** an answer to the client's read of one card whose `revision` is not a JSON integer of at least 1, or whose `body` is missing or not a string, is an unexpected answer, exit 6. After such a read, `card edit --latest` sends no edit.
+24. **More characters escaped in text output:** the direction marks U+200E, U+200F and U+061C and the line and paragraph separators U+2028 and U+2029, in the same `\uXXXX` form, so that a title cannot fake a field line in `card show`.
+25. **Events the client ignores are not validated:** `card wait` acts on moves only and never fails on an edit event, whatever its data; `watch` checks only the keys it prints as text, and an extra key in an event is never an error.
+26. **The conflict's card** is carried in the JSON error for any refusal with status 409 whose body holds a `card` object, from any command, and never otherwise.
