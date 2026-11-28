@@ -273,9 +273,9 @@ In a JSON error object, `status` SHALL be the HTTP status of the answer whenever
 Without `--json`, each character taken from an answer that is a control character (U+0000 to U+001F, U+007F to U+009F) or a bidirectional embedding, override or isolate character (U+202A to U+202E, U+2066 to U+2069) SHALL be written as `\u` and its four lowercase hexadecimal digits, on standard output and standard error. Characters the client adds itself, such as tabs between columns, are not changed.
 
 #### Scenario: Escape sequences in a board name
-- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards` with status 200 and `{"boards": [{"key": "zeta", "name": "Z\u001b]0;x\u0007‮Y", "created": "2026-01-02T03:04:05Z"}]}` (JSON escapes, so the name holds a real ESC, BEL and U+202E)
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards` with status 200 and `{"boards": [{"key": "zeta", "name": "Z\u001b]0;x\u0007\u202eY", "created": "2026-01-02T03:04:05Z"}]}` (JSON escapes, so the name holds a real ESC (U+001B), BEL (U+0007) and the character U+202E, RIGHT-TO-LEFT OVERRIDE)
 - **WHEN** the checker runs `kaban board list --url http://127.0.0.1:Q`
-- **THEN** the exit code is 0, standard output holds none of the characters U+001B, U+0007 and U+202E, and it contains the plain text `Z\u001b]0;x\u0007‮Y` (with real backslashes)
+- **THEN** the exit code is 0, standard output holds none of the characters U+001B, U+0007 and U+202E, and it contains the plain text `Z\u001b]0;x\u0007\u202eY` (with real backslashes, the six characters `\`, `u`, `2`, `0`, `2`, `e` standing for U+202E)
 
 #### Scenario: A tab in a title stays in its column
 - **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards` with status 200 and `{"cards": [{"id": "task-0001", "lane": "inbox", "title": "A\tB", "revision": 1}]}` (a JSON escape, so the title holds a real tab)
