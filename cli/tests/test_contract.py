@@ -15,6 +15,9 @@ from kaban_cli.commands import CARD_FIELDS
 from kaban_client.lanes import normalise_lane
 
 SNAPSHOT = Path(__file__).parent / "openapi.snapshot.json"
+# Saved from a server with identity on (KABAN_TOKENS_FILE set), where `actor`
+# is optional.
+IDENTITY_SNAPSHOT = Path(__file__).parent / "openapi.identity.snapshot.json"
 
 # (method, path as the document spells it) for every call the client makes.
 CALLS = [
@@ -165,23 +168,24 @@ def test_a_lane_that_normalising_would_change_is_caught() -> None:
     assert any("normalising" in problem for problem in problems(document))
 
 
-def without_required_actor(document: dict[str, Any]) -> dict[str, Any]:
-    """The document as a server with identity on describes the write bodies."""
-    copied = copy.deepcopy(document)
+def identity_snapshot() -> dict[str, Any]:
+    document: dict[str, Any] = json.loads(IDENTITY_SNAPSHOT.read_text(encoding="utf-8"))
+    return document
+
+
+def test_the_client_matches_a_server_with_identity_on() -> None:
+    document = identity_snapshot()
+    assert problems(document) == []
     for method, path in ALWAYS_SENT:
-        schema = copied["paths"][path][method]["requestBody"]["content"][
-            "application/json"
-        ]["schema"]
-        schema["required"] = [k for k in schema.get("required", []) if k != "actor"]
-    return copied
-
-
-def test_the_optional_actor_of_identity_on_is_accepted() -> None:
-    assert problems(without_required_actor(snapshot())) == []
+        assert "actor" not in request_required(document, (method, path)), path
+        assert "actor" in request_required(snapshot(), (method, path)), path
+        operation = document["paths"][path][method]
+        assert operation["security"] == [{"bearer": []}], path
+        assert {"401", "403", "503"} <= set(operation["responses"]), path
 
 
 def test_a_write_that_needs_more_than_the_client_sends_is_caught() -> None:
-    document = without_required_actor(snapshot())
+    document = copy.deepcopy(identity_snapshot())
     method, path = CREATE_CARD
     schema = document["paths"][path][method]["requestBody"]["content"][
         "application/json"

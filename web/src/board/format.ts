@@ -44,3 +44,11 @@ export function relativeTime(iso: string, now: number): string {
 export function cardSelector(id: string): string {
   return `[data-card-id="${id.replace(/["\\]/g, "\\$&")}"]`;
 }
+
+/** A timestamp as local date and time, `YYYY-MM-DD HH:MM`, for the card panel. */
+export function formatStamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${String(date.getFullYear())}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}

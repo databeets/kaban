@@ -75,7 +75,25 @@ describe("with a token held", () => {
     ]);
   });
 
-  test("an edit (PATCH) and a replacement (PUT) carry it; the app has no such call yet", () => {
+  test("the panel's edit (PATCH) carries it, and its card read does not", async () => {
+    const { client, calls } = setup(token, (_path, init) =>
+      reply(200, { ...card, body: "", revision: init.method === "PATCH" ? 3 : 2 }),
+    );
+    expect((await client.getCard("alpha", "task-0001")).ok).toBe(true);
+    expect((await client.editCard("alpha", "task-0001", { revision: 2, goal: "g" })).ok).toBe(true);
+    expect(calls.map((call) => [call.init.method, authorization(call.init)])).toEqual([
+      ["GET", undefined],
+      ["PATCH", `Bearer ${token}`],
+    ]);
+  });
+
+  test("a 401 on the edit says that a token was sent, not a conflict", async () => {
+    const { client } = setup(token, () => reply(401, REFUSAL));
+    const result = await client.editCard("alpha", "task-0001", { revision: 2, goal: "g" });
+    expect(!result.ok && accessTokenRefused(result)).toEqual({ hadToken: true });
+  });
+
+  test("a PUT would carry it too", () => {
     expect(requestHeaders("PATCH", true, token)).toEqual({
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,

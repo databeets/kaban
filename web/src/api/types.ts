@@ -23,14 +23,20 @@ export interface Card {
   ai_budget_usd: number | null;
   external_ref: string | null;
   revision: number;
+  /**
+   * The revision at which the card entered its lane. Read as optional and not checked, so that an
+   * older server's answers still count as cards; nothing here uses it.
+   */
+  lane_revision?: number;
   created: string;
   updated: string;
 }
 
-/** A card as the create endpoint returns it. */
+/** A card as the create, read-one and edit endpoints return it. */
 export interface CardCreated extends Card {
   body: string;
 }
+export type CardDetail = CardCreated;
 
 export interface CardMovedEvent {
   id: string;
@@ -45,6 +51,23 @@ export interface CardMovedEvent {
   key: string;
   actor: string;
 }
+
+export interface CardUpdatedEvent {
+  id: string;
+  at: string;
+  source: string;
+  kind: "card.updated";
+  board: string;
+  card: string;
+  lane: LaneSlug;
+  revision: number;
+  /** The names of the changed fields, without values. */
+  fields: string[];
+  key: string;
+  actor: string;
+}
+
+export type CardEvent = CardMovedEvent | CardUpdatedEvent;
 
 export interface BoardCreate {
   key: string;
@@ -68,7 +91,30 @@ export interface CardCreate {
 export interface CardMove {
   lane: LaneSlug;
   actor: string;
+  /** The revision the move is based on; sent only when the caller knows one. */
+  revision?: number;
 }
+
+/** What a client may change; a named field is replaced whole and `null` clears it. */
+export interface CardEdit {
+  revision: number;
+  actor: string;
+  title?: string;
+  body?: string;
+  type?: string | null;
+  goal?: string | null;
+  impact?: number | null;
+  urgency?: number | null;
+  source?: string | null;
+  repo?: string | null;
+  change?: string | null;
+  depends_on?: string[];
+  ai_budget_usd?: number | null;
+  external_ref?: string | null;
+}
+
+/** The fields of `CardEdit` other than `revision` and `actor`. */
+export type EditableField = Exclude<keyof CardEdit, "revision" | "actor">;
 
 export interface ApiError {
   error: string;
@@ -87,7 +133,7 @@ export const boardFields: Record<keyof Board, readonly JsonType[]> = {
   created: ["string"],
 };
 
-export const cardFields: Record<keyof Card, readonly JsonType[]> = {
+export const cardFields: Record<Exclude<keyof Card, "lane_revision">, readonly JsonType[]> = {
   id: ["string"],
   board: ["string"],
   title: ["string"],
@@ -107,7 +153,10 @@ export const cardFields: Record<keyof Card, readonly JsonType[]> = {
   updated: ["string"],
 };
 
-export const cardCreatedFields: Record<keyof CardCreated, readonly JsonType[]> = {
+export const cardCreatedFields: Record<
+  Exclude<keyof CardCreated, "lane_revision">,
+  readonly JsonType[]
+> = {
   ...cardFields,
   body: ["string"],
 };
@@ -145,7 +194,25 @@ export const cardCreateUnused: readonly string[] = [
 export const cardMoveFields: Record<keyof CardMove, readonly JsonType[]> = {
   lane: ["string"],
   actor: ["string"],
+  revision: ["integer", "null"],
 };
 export const cardMoveRequired: readonly (keyof CardMove)[] = ["lane", "actor"];
-/** Keys of the server's move schema that this app never sends (a move without a revision). */
-export const cardMoveUnused: readonly string[] = ["revision"];
+
+/** As the server's schema declares them: `null` is allowed by the schema, and checked at run time. */
+export const cardEditFields: Record<keyof CardEdit, readonly JsonType[]> = {
+  revision: ["integer"],
+  actor: ["string"],
+  title: ["string", "null"],
+  body: ["string", "null"],
+  type: ["string", "null"],
+  goal: ["string", "null"],
+  impact: ["integer", "null"],
+  urgency: ["integer", "null"],
+  source: ["string", "null"],
+  repo: ["string", "null"],
+  change: ["string", "null"],
+  depends_on: ["array", "null"],
+  ai_budget_usd: ["number", "null"],
+  external_ref: ["string", "null"],
+};
+export const cardEditRequired: readonly (keyof CardEdit)[] = ["revision", "actor"];

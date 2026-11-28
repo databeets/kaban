@@ -23,14 +23,14 @@ The change is done when, from outside the server, one can:
 - **Hand edits are taken up while the server runs.** When the file of a card the server holds changes and is a valid card file whose own fields pass the edit rules, the server takes the file's own fields as the card's new values:
   - within 3 seconds of the change, or at the next read, edit or move of that card, whichever is first;
   - as an edit by the actor `hand-edit`: revision up by one, `updated` set, one `card.updated` event naming the changed fields, and the file rewritten with the new revision;
-  - the keys no client may set (`id`, `board`, `lane`, `revision`, `lane_revision`, `created`, `updated`) are ignored in a hand edit and written back as the server holds them; the lane still changes only through a move;
+  - the keys no client may set (`id`, `board`, `lane`, `previous_lane`, `revision`, `lane_revision`, `created`, `updated`) are ignored in a hand edit and written back as the server holds them; the lane still changes only through a move;
   - a change that alters no card value (an added property, other quoting, line endings) is not written over, raises nothing and emits nothing;
   - a client's edit or move based on the old revision is stale, as for any other edit; a move without a revision applies on top of the hand edit.
 - **The never-overwrite rule stays for invalid files.** A held card whose file is missing, unreadable, not a valid card file, or whose own fields break the edit rules keeps answering reads as the server last held it, is listed as a problem, and its moves and edits answer 409 with the file left alone. Once the file is valid again it is taken up.
 - **One bad card file no longer stops the start.** A card file that is not a valid card file at start is reported on standard error and the server starts. That card is **unavailable**: it is not in card lists, reading, editing or moving it answers 409 with the reason, its number is never given to a new card, a stored dependency on it is kept, and a new dependency on it is refused like one on a missing card. A bad board file still stops the start, as now.
 - **Card file problems are listed.** `GET /api/v1/boards/<board>/card-problems` answers each card file of that board the server cannot use, with the card id, the file's path in the data directory and the reason. The web board shows them above the lanes.
 - **Files the server does not hold are read at start only.** A card file that appears while the server runs for an id it does not hold, or a file that was unavailable at start and has since been fixed, is read at the next start.
-- **Not in this change:** the same tolerance for comment files (`add-card-comments`) and workflow files (`add-board-workflows`); both keep their strict rules. Also not: watching the folder for new cards, a way to see kept keys through the API, and the command-line client listing problems.
+- **Not in this change:** the same tolerance for comment files (`add-card-comments`) and workflow files (`board-workflows`); both keep their strict rules. Also not: watching the folder for new cards, a way to see kept keys through the API, and the command-line client listing problems.
 
 **BREAKING, for checks of the old rule only:** a valid hand edit no longer blocks the card. The standing scenarios of "Hand-edited file is not overwritten" now use invalid hand edits; checks written from the old scenarios with a valid hand edit (a changed title or body) must be updated with this change.
 
@@ -43,8 +43,9 @@ None.
 ### Modified Capabilities
 
 - `card-files`:
-  - Changed requirement: "Hand-edited file is not overwritten" (only a file that is not a valid hand edit is refused).
+  - Changed requirements: "Hand-edited file is not overwritten" (only a file that is not a valid hand edit is refused), "File format" (no other keys but those kept from the file; new scenario with a kept key) and "Obsidian-compatible properties" (binds the keys the server writes of its own; kept keys are written as the person wrote them; new scenario with a kept `tags`).
   - Added requirements: keys the server does not know, kept keys on rewrite, Windows line endings, byte order mark, tolerant values, valid card file, invalid card file does not stop the start, card file problems, hand edits are taken up, fields a hand edit cannot change, hand edit that changes no card value, writes after a hand edit, taking up is not part of the request, invalid hand edit keeps the held card, files the server does not hold.
+- `board-workflows`: changed requirements "Invalid workflow data stops the start" (a card file naming a lane its board's workflow does not have no longer stops the start: that card is unavailable; its scenario now shows this) and "Lanes that hold cards stay" (an unavailable card holds the lane its file's frontmatter names; two new scenarios).
 - `cards`: added requirements "Unavailable card", "Numbers of unavailable cards" and "Dependencies on an unavailable card".
 - `card-events`: added requirement "Hand edit emits card.updated".
 - `boards`: added requirement "Invalid board file stops the start" (today's behaviour, now stated).
@@ -58,7 +59,8 @@ None.
 - **Web:** a section above the lanes listing the shown board's card file problems; `src/api/types.ts`, its contract test and the OpenAPI snapshot.
 - **Command-line client:** no code change; its OpenAPI snapshot is refreshed. `card show`, `card edit` and `card move` of an unavailable card exit 5 with the server's message, as for any 409 without `card`.
 - **Clients of the stream:** `card.updated` events with actor `hand-edit` appear; every client already handles `card.updated`. The web board shows a hand edit live once `add-web-card-panel` ("Edits made elsewhere") is built; until then on its next list read (see design, decision 10).
-- **Changes in flight:** `add-board-workflows` says a card file naming a lane its board does not have stops the start; with this change such a file should make the card unavailable instead. See design, decision 11.
+- **Board workflows (archived):** a card file naming a lane its board's workflow does not have no longer stops the start; that card is unavailable, like any other invalid card file. A workflow replacement still may not remove a lane that holds cards, and an unavailable card whose file names that lane counts. See design, decision 11.
+- **Changes to be built first:** `add-card-comments`, `add-runs` and `add-actor-identity` also touch `card-files` and `cards`; the MODIFIED blocks here are re-based on the standing specs right before the build (task 0.1).
 
 ## Remaining assumptions
 
@@ -81,3 +83,5 @@ Decided while writing, in the owner's place (per-change approval is suspended; h
 15. **The web section** is plain text above the lanes, titled `Card files with problems`, and silent when the list is empty or cannot be read.
 16. **Board files stay strict,** unknown keys included: a board file is written by the server alone and holds three keys, and a board that cannot be read leaves its cards without a home. The new `boards` requirement states today's behaviour so a check can hold it.
 17. **The web board shows no mark on a card whose hand edit is invalid;** the section above the lanes names it. A mark on the tile would touch the card face, which three changes in flight modify.
+18. **An unavailable card holds the lane its file names** for the rule that a workflow replacement may not remove a lane holding cards, when the file's frontmatter can be read as a mapping with a string `lane`. That is the safe reading: removing the lane would leave the card unavailable for one more reason after it is fixed. A file whose frontmatter cannot be read names no lane and holds none, since there is nothing to protect.
+19. **`previous_lane` is put back like `lane`:** a client never sets it, it decides where `@previous` moves go, so a hand change of it is ignored and written back, and a hand-added one on a card without it is removed.

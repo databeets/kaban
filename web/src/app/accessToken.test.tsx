@@ -38,13 +38,31 @@ function identityServer(tokens: string[] | null, cards: Card[]) {
     const headers = (init.headers ?? {}) as Record<string, string>;
     const authorization = headers["Authorization"];
     seen.push({ method, path, authorization });
+    const one = /\/cards\/(task-[0-9]+)$/.exec(path);
+    const found = cards.find((candidate) => candidate.id === one?.[1]);
     if (method === "GET") {
       if (path === "/api/v1/boards") return answer(200, { boards: [board("alpha")] });
+      if (one !== null) {
+        return found === undefined
+          ? answer(404, { error: "card not found" })
+          : answer(200, { ...found, body: "" });
+      }
       return answer(200, { cards });
     }
     if (tokens !== null) {
       const token = authorization?.replace(/^Bearer /, "") ?? "";
       if (!valid.has(token)) return answer(401, { error: REFUSAL });
+    }
+    if (method === "PATCH" && found !== undefined) {
+      const edit = JSON.parse(init.body as string) as Record<string, unknown>;
+      if (edit["revision"] !== found.revision) {
+        return answer(409, { error: "stale", card: { ...found, body: "" } });
+      }
+      const changes = Object.fromEntries(
+        Object.entries(edit).filter(([key]) => key !== "revision" && key !== "actor"),
+      );
+      Object.assign(found, changes, { revision: found.revision + 1 });
+      return answer(200, { ...found, body: "" });
     }
     const move = /\/cards\/([^/]+)\/move$/.exec(path);
     if (move !== null) {
@@ -63,13 +81,14 @@ function identityServer(tokens: string[] | null, cards: Card[]) {
   return { seen, fetchImpl, writes: () => seen.filter((request) => request.method !== "GET") };
 }
 
-async function openBoard(tokens: string[] | null) {
-  const cards = [makeCard({ id: A })];
+async function openBoard(tokens: string[] | null, path = "/boards/alpha") {
+  const cards = [makeCard({ id: A, revision: 1 })];
   const server = identityServer(tokens, cards);
   const fake = new FakeServer([board("alpha")], cards);
   fake.client = createClient(server.fetchImpl);
-  const page = await renderApp(fake, { path: "/boards/alpha" });
-  return { server, page, user: userEvent.setup() };
+  const page = await renderApp(fake, { path });
+  await settle(8);
+  return { server, page, cards, user: userEvent.setup() };
 }
 
 const lane = (name: string) => screen.getByRole("group", { name });
@@ -423,5 +442,122 @@ describe("a saved token refused", () => {
     expect(tokenDialog()).toBeTruthy();
     expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBe(X);
     expect(everythingShown()).not.toContain(X.slice("kaban_".length));
+  });
+});
+
+// The card panel's writes carry the token like the board's
+
+const panel = () => screen.getByRole("dialog", { name: /^task-/ });
+const panelField = (name: string) => within(panel()).getByLabelText<HTMLInputElement>(name);
+const panelSave = () =>
+  within(panel()).getByRole<HTMLButtonElement>("button", { name: /^Sav(e|ing)$/ });
+
+/** Lets the shell's notice and dialog follow the panel's own handling of the answer. */
+async function afterAnswer() {
+  await settle(8);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await settle(4);
+}
+
+describe("the card panel with identity", () => {
+  test("without identity, a panel edit carries no Authorization header", async () => {
+    const { server, user } = await openBoard(null, `/boards/alpha/cards/${A}`);
+    await user.type(panelField("Goal"), "g2");
+    await user.click(panelSave());
+    await afterAnswer();
+    expect(server.writes()).toEqual([
+      { method: "PATCH", path: `/api/v1/boards/alpha/cards/${A}`, authorization: undefined },
+    ]);
+    expect(screen.queryByRole("button", { name: "Access token" })).toBeNull();
+  });
+
+  test("a refused edit keeps the draft and opens the token dialog; the retry carries the token", async () => {
+    const { server, cards, user } = await openBoard([O], `/boards/alpha/cards/${A}`);
+    await user.type(panelField("Goal"), "Draft");
+    await user.click(panelSave());
+    await afterAnswer();
+    // The panel's own handling of a refused save: open, every field as typed, the error shown.
+    expect(panelField("Goal").value).toBe("Draft");
+    expect(within(panel()).getByText(new RegExp(REFUSAL.replace(/[<>]/g, ".")))).toBeTruthy();
+    expect(panelSave().disabled).toBe(false);
+    // Then the shell's: a notice, and the dialog with the focus in Token.
+    expect(notices()).toContain("access token");
+    const dialog = tokenDialog() as HTMLElement;
+    expect(dialog).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByLabelText("Token"));
+    await user.paste(O);
+    await user.click(within(dialog).getByRole("button", { name: "Save token" }));
+    expect(tokenDialog()).toBeNull();
+    expect(panelField("Goal").value).toBe("Draft");
+    await user.click(panelSave());
+    await afterAnswer();
+    expect(server.writes().map((request) => [request.method, request.authorization])).toEqual([
+      ["PATCH", undefined],
+      ["PATCH", `Bearer ${O}`],
+    ]);
+    expect(cards[0]?.goal).toBe("Draft");
+    expect(tokenDialog()).toBeNull();
+  });
+
+  test("create and edit carry the token (the web-access-token scenario in full)", async () => {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, O);
+    const { server, cards, user } = await openBoard([O]);
+    await user.click(screen.getByRole("button", { name: /New card/ }));
+    await user.type(screen.getByLabelText("Title"), "Plain{Enter}");
+    await settle(8);
+    await user.keyboard("{Escape}");
+    // Open the card's panel with a click on its title, as the user does.
+    await user.click(within(cardOf(A)).getByText(cards[0]?.title ?? ""));
+    await settle(8);
+    await user.type(panelField("Goal"), "g2");
+    await user.click(panelSave());
+    await afterAnswer();
+    expect(server.writes().map((request) => [request.method, request.authorization])).toEqual([
+      ["POST", `Bearer ${O}`],
+      ["PATCH", `Bearer ${O}`],
+    ]);
+    expect(tokenDialog()).toBeNull();
+  });
+
+  test("a move from the panel carries the token", async () => {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, O);
+    const { server, user } = await openBoard([O], `/boards/alpha/cards/${A}`);
+    await user.click(within(panel()).getByRole("button", { name: `Move ${A}` }));
+    await user.click(within(panel()).getByRole("menuitem", { name: "Propose" }));
+    await afterAnswer();
+    expect(server.writes()).toEqual([
+      {
+        method: "POST",
+        path: `/api/v1/boards/alpha/cards/${A}/move`,
+        authorization: `Bearer ${O}`,
+      },
+    ]);
+  });
+
+  test("a move from the panel refused for the token opens the dialog over the panel", async () => {
+    const { user } = await openBoard([O], `/boards/alpha/cards/${A}`);
+    await user.type(panelField("Goal"), "Draft");
+    await user.click(within(panel()).getByRole("button", { name: `Move ${A}` }));
+    await user.click(within(panel()).getByRole("menuitem", { name: "Propose" }));
+    await afterAnswer();
+    expect(tokenDialog()).toBeTruthy();
+    expect(panelField("Goal").value).toBe("Draft");
+    // Escape closes the token dialog only; the panel and its draft stay.
+    await user.keyboard("{Escape}");
+    expect(tokenDialog()).toBeNull();
+    expect(panelField("Goal").value).toBe("Draft");
+  });
+
+  test("a saved token refused on a panel edit says refused, and the draft stays", async () => {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, X);
+    const { user } = await openBoard([O], `/boards/alpha/cards/${A}`);
+    await user.type(panelField("Goal"), "Draft");
+    await user.click(panelSave());
+    await afterAnswer();
+    expect(notices()).toContain("refused");
+    expect(tokenDialog()).toBeTruthy();
+    expect(panelField("Goal").value).toBe("Draft");
   });
 });

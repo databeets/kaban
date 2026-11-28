@@ -86,7 +86,7 @@ The server SHALL use aging limits only in the overview (the `overview` spec). It
 ## MODIFIED Requirements
 
 ### Requirement: Workflow definition shape
-A workflow definition returned by the API SHALL be a JSON object with exactly the keys `start`, `lanes`, `transitions`, `actors`, `outcomes` and `aging`. `lanes` SHALL list the lanes in board order, each an object with exactly `slug`, `name`, `kind`, `display`, `skill` and `runner`. Each transition SHALL be an object with exactly `from`, `to` and `by`. `actors` SHALL be an object with exactly `owner` and `dispatcher`, each a list of strings. `outcomes` and `aging` SHALL be as "Outcomes" and "Aging limits" say.
+A workflow definition returned by the API SHALL be a JSON object with exactly the keys `start`, `lanes`, `transitions`, `actors`, `outcomes` and `aging`. `lanes` SHALL list the lanes in board order, each an object with exactly `slug`, `name`, `kind`, `display`, `skill` and `runner`. Each transition SHALL have exactly `from`, `to` and `by`. `actors` SHALL have exactly `owner` and `dispatcher`, each a list of strings. `outcomes` and `aging` SHALL be as "Outcomes" and "Aging limits" say.
 
 #### Scenario: Keys of a returned definition
 - **GIVEN** board `docs` was created with the `document-review` example

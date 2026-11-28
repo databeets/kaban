@@ -11,7 +11,8 @@ What exists:
 - **`server/src/kaban/board_service.py`** runs every write under one `asyncio.Lock` (first design, decision 9), builds cards through the domain constructors (decision 21), and publishes `card.moved` and `card.updated` events.
 - **`server/src/kaban/api.py`** has the `known_board` and `known_card` dependencies (404 before the body is read) and maps `ConflictError` to 409 and `StaleRevisionError` to 409 with `card`.
 - **`web/src/app/App.tsx`** reads every board's cards on each open of the stream; **`web/src/board/Board.tsx`** reads the shown board's cards when it is opened.
-- **Changes in flight:** `add-board-workflows` adds `previous_lane` (a key only the server sets) and makes a card in a lane its board lacks stop the start; `add-card-comments` adds comments files beside card files, strict at start and never overwritten. Neither touches the card file reader beyond its own key.
+- **Board workflows (archived, standing `board-workflows` spec):** cards have `previous_lane`, a key only the server sets; a card file naming a lane its board's workflow lacks stops the start today ("Invalid workflow data stops the start"); a replacement may not drop a lane that holds cards ("Lanes that hold cards stay").
+- **Changes to be built before this one:** `add-card-comments` adds comments files beside card files, strict at start and never overwritten; `add-runs` and `add-actor-identity` also touch `card-files` and `cards`. The MODIFIED blocks are re-based on the standing specs right before the build (task 0.1).
 
 ## Goals / Non-Goals
 
@@ -91,7 +92,7 @@ Rejected:
 `take_up` compares the file with the fingerprint. If equal, nothing happens. Otherwise it reads the file (decision 1) and decides:
 
 1. **File missing, unreadable, not regular, or not a valid card file, or own fields that break the edit rules** (built through the domain constructor with the held card's bookkeeping, then `_check_dependencies` with `edited_card`, as an API edit of the changed fields would be): record a problem for that card, keep the held card and its fingerprint. Moves and edits keep failing `check_card_file` with 409, as today (decision 7 of the edit design, still the guard right before every write).
-2. **Valid:** clear the card's problem. Build the candidate card from the file's **own fields** (`title`, `body`, and the optional fields) and the held card's `id`, `board`, `lane`, `revision`, `lane_revision`, `created`, `updated` (and `previous_lane` once `add-board-workflows` is built). Compute the changed own fields.
+2. **Valid:** clear the card's problem. Build the candidate card from the file's **own fields** (`title`, `body`, and the optional fields) and the held card's `id`, `board`, `lane`, `revision`, `lane_revision`, `previous_lane`, `created`, `updated`. Compute the changed own fields.
    - **Some changed:** revision + 1, `updated` = now, write the file (kept entries from the file just read), update memory and fingerprint, publish `card.updated` with actor `hand-edit` and the sorted changed names.
    - **None changed, but the file's bookkeeping, read as at start (a missing `lane_revision` reads as `revision`), differs from the held card's, or is missing or invalid:** write the file with the held values and the file's kept entries; no revision, no event.
    - **Nothing differs:** keep the file as it is; store its kept entries and fingerprint.
@@ -103,7 +104,7 @@ A take-up triggered by a request runs before that request's own checks and is no
 Rejected:
 
 - Refusing a hand edit that changes `lane`, `revision` or other bookkeeping: an editor that saves an old buffer after the server rewrote the file would put the card in the problem list for a number nobody meant to change (proposal, assumption 8).
-- Taking up a hand-changed `lane` as a move: needs the workflow's transitions and actor kinds (`add-board-workflows`) for an actor that is a file.
+- Taking up a hand-changed `lane` as a move: needs the workflow's transitions and actor kinds (`board-workflows`) for an actor that is a file.
 
 ### 6. Unavailable cards in the API
 
@@ -135,9 +136,13 @@ Rejected: putting problems into the notices region (they are not transient), or 
 
 A taken-up hand edit emits `card.updated`. The standing web board does not handle `card.updated` (edit design, decision 8): it shows the new title on its next list read (a create event, a reconnect, a return to the page). `add-web-card-panel` adds "Edits made elsewhere", which reads the card on `card.updated` and shows it within two seconds; with it built, a hand edit shows on the board within about 5 seconds of the save, with no request from the person. This change adds no web requirement for it, to avoid a second requirement for the same behaviour.
 
-### 11. Fit with the changes in flight
+### 11. Fit with board workflows and the changes built before this one
 
-- **`add-board-workflows`:** its requirement "Invalid workflow data stops the start" includes "a card file names a lane its board's workflow does not have". Under this change that card should be unavailable instead, like a card with any other invalid value. Whichever change is built second makes the card-lane check part of the card reader (decision 1), not of the start, and the planner amends that change's scenario "Card in a lane the board does not have". Its `previous_lane` joins the fields a hand edit cannot change. Its workflow files stay strict.
+- **A card in a lane its board lacks is unavailable.** The membership check moves from the start (where it stops the server today) into the card reader of decision 1: "Valid card file" requires `lane` to be a lane of the board's workflow, so the file becomes an unavailable card whose `error` names the lane. "Invalid workflow data stops the start" is modified to leave only the workflow file's own faults there, and its scenario "Card in a lane the board does not have" now shows the start succeeding. The workflow must therefore be loaded before the board's cards, which `_load_board` already does.
+- **Replacing a workflow while a card is unavailable.** "Lanes that hold cards stay" counts an unavailable card in the lane its file names. At start the store keeps, beside each unavailable entry, the `lane` value when the frontmatter loads as a mapping with a string `lane` (any slug, valid or not), and `None` otherwise; the replacement check adds those lanes to the held cards' lanes. Safe reading: a lane a person still refers to is not removed under them; a file with no readable lane holds nothing.
+- **`previous_lane`** is one of the fields a hand edit cannot change, put back like `lane`; a hand-added one on a card that has none is removed at the write-back (`card-files`, "Fields a hand edit cannot change", two scenarios).
+- **"File format" and "Obsidian-compatible properties"** are modified so that each is true read alone: the first allows no other keys but those kept from the file, the second binds the keys the server writes of its own. "Keys the server does not know" keeps only what is new (read, not shown, kept).
+- **`add-card-comments`:** a comments file belongs to a card when a card file with the same id exists in the same folder; an unavailable card has its file, so its comments file still belongs to it. Adding a comment to an unavailable card should answer 409 like an edit; the re-base before the build settles where that is said. Comments files and workflow files stay strict.
 - **`add-card-comments`:** a comments file belongs to a card when a card file with the same id exists in the same folder; an unavailable card has its file, so its comments file still belongs to it and is read as that change says. Adding a comment to an unavailable card is that change's question; it should answer 409 like an edit. Comments files stay strict.
 - **"File format" and "Obsidian-compatible properties"** still say "no other keys" and "a flat mapping". The added requirement "Keys the server does not know" states that both apply to the server's own keys. When this change is archived, those two texts should be read with that limit; a later spec cleanup can fold it in.
 

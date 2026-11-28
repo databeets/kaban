@@ -2,7 +2,7 @@
 
 Kaban is a kanban board that acts as the system of record for a personal "AI factory". Cards move through lanes (Inbox, Propose, Approve, Implement, Verify, Needs input, Archive), and moving a card triggers AI agent work.
 
-Status: first backend slice built (boards, cards, move events) and the first web board slice built; see `openspec/changes/`.
+Status: first backend slice built (boards, cards, move events, reading and editing a card) and the web board built, including a card panel; see `openspec/changes/`.
 
 Stack: Python managed with `uv` (for now).
 
@@ -334,11 +334,13 @@ uv run mypy
 uv run pytest
 ```
 
-The tests include a contract check against `cli/tests/openapi.snapshot.json`, a saved copy of the server's OpenAPI document. After any change to the server's API, start the server and run `uv run python scripts/snapshot_openapi.py [address]` from `cli/` to refresh it. An end-to-end test starts the real server with `uv run --project ../server kaban-server`.
+The tests include a contract check against `cli/tests/openapi.snapshot.json`, a saved copy of the server's OpenAPI document. After any change to the server's API, start the server and run `uv run python scripts/snapshot_openapi.py [address]` from `cli/` to refresh it. Save a second copy from a server with actor identity on (`KABAN_TOKENS_FILE` set; a file with no tokens will do) with `uv run python scripts/snapshot_openapi.py <address> openapi.identity.snapshot.json`: the contract tests read both. An end-to-end test starts the real server with `uv run --project ../server kaban-server`.
 
 ## Web app
 
 The board is a single-page app in `web/` (React, TypeScript and Vite). Node 26 and npm 11 are needed for development only; the built app is static files. Everything below runs from `web/`.
+
+A card opens in a panel over the board: click it, or press Enter while it has keyboard focus. The panel shows all of the card, including its text, as plain text, and edits and saves it (`Save`, or Control or Command with Enter). The open card is part of the address, `/boards/<key>/cards/<id>`, so a reload or a pasted address shows the same card, and the browser's back button closes the panel. The panel needs a server with the change `add-card-read-and-edit` (reading and editing one card, the `revision` of a move, and `card.updated` events); an older server cannot read a card for it.
 
 ```
 npm ci
@@ -359,7 +361,7 @@ Against a server with actor identity on, the board asks for an access token the 
 
 The preview server sends the same `Content-Security-Policy` and `X-Content-Type-Options: nosniff` as the Kaban server will when it serves the app (the policy allows no inline scripts or styles, no `eval` and no form submission). The development server does not, because its live-reload code is injected inline, so check policy problems on the preview server. The server itself serves the built app only after the change `add-web-app-serving`; until then use the two commands above.
 
-The app's API types are written by hand in `src/api/types.ts` and checked against the server's OpenAPI document. With a server running, `npm run api:snapshot` saves that document to `src/api/openapi.snapshot.json` (it uses `KABAN_PORT` too); the contract test reads the saved file.
+The app's API types are written by hand in `src/api/types.ts` and checked against the server's OpenAPI document. With a server running, `npm run api:snapshot` saves that document to `src/api/openapi.snapshot.json` (it uses `KABAN_PORT` too); the contract test reads the saved file. Save the copy from a server with actor identity on with `npm run api:snapshot openapi.identity.snapshot.json`; the contract test reads both.
 
 Quality gate, all of which must exit 0 (`npm run check` runs them in this order, then `npm run check:contrast`):
 

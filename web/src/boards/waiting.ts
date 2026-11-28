@@ -1,4 +1,4 @@
-import type { Card, CardMovedEvent } from "../api/types";
+import type { Card, CardEvent } from "../api/types";
 import { WAITING_LANES } from "../lanes";
 import type { LaneSlug } from "../lanes";
 
@@ -52,7 +52,7 @@ export function keepBoards(index: WaitingIndex, keys: readonly string[]): Waitin
 
 export function applyEvent(
   index: WaitingIndex,
-  event: CardMovedEvent,
+  event: CardEvent,
   stamp: number = 0,
 ): { index: WaitingIndex; unknownBoard: boolean } {
   const board = index[event.board];

@@ -6,10 +6,10 @@ class FakeSource implements EventSourceLike {
   onopen: ((event: Event) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
   closed = false;
-  listeners: ((event: MessageEvent<string>) => void)[] = [];
+  listeners: { type: string; listener: (event: MessageEvent<string>) => void }[] = [];
   constructor(readonly url: string) {}
-  addEventListener(_type: "card.moved", listener: (event: MessageEvent<string>) => void) {
-    this.listeners.push(listener);
+  addEventListener(type: string, listener: (event: MessageEvent<string>) => void) {
+    this.listeners.push({ type, listener });
   }
   close() {
     this.closed = true;
@@ -20,8 +20,10 @@ class FakeSource implements EventSourceLike {
   fail() {
     this.onerror?.(new Event("error"));
   }
-  send(data: string) {
-    for (const listener of this.listeners) listener(new MessageEvent("card.moved", { data }));
+  send(data: string, type: "card.moved" | "card.updated" = "card.moved") {
+    for (const entry of this.listeners) {
+      if (entry.type === type) entry.listener(new MessageEvent(type, { data }));
+    }
   }
 }
 
@@ -230,7 +232,71 @@ describe("one stream for the page", () => {
 
 describe("parseEvent", () => {
   test("accepts a create event with from null", () => {
-    expect(parseEvent(eventJson({ from: null, lane: "inbox", revision: 1 }))?.from).toBeNull();
+    const event = parseEvent(eventJson({ from: null, lane: "inbox", revision: 1 }));
+    expect(event?.kind === "card.moved" ? event.from : undefined).toBeNull();
+  });
+
+  test("accepts a well-formed card.updated with its field names", () => {
+    expect(parseEvent(updatedJson())).toEqual({
+      id: "e2",
+      at: "2026-01-02T00:00:00Z",
+      source: "board",
+      kind: "card.updated",
+      board: "alpha",
+      card: "task-0001",
+      lane: "propose",
+      revision: 3,
+      fields: ["goal", "title"],
+      key: "task-0001:updated:3",
+      actor: "x",
+    });
+  });
+
+  test.each([
+    ["a card id that is not one", { card: "nonsense" }],
+    ["no fields", { fields: undefined }],
+    ["fields that are not names", { fields: ["goal", 7] }],
+    ["a lane that does not exist", { lane: "done" }],
+    ["a revision that is not an integer", { revision: 3.5 }],
+    ["no board", { board: undefined }],
+  ])("drops a card.updated with %s", (_name, overrides) => {
+    expect(parseEvent(updatedJson(overrides))).toBeNull();
+  });
+
+  test("a card.moved is still read as before, and a move needs its from", () => {
+    expect(parseEvent(eventJson())?.kind).toBe("card.moved");
+    expect(parseEvent(eventJson({ from: "done" }))).toBeNull();
+  });
+});
+
+const updatedJson = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    id: "e2",
+    at: "2026-01-02T00:00:00Z",
+    source: "board",
+    kind: "card.updated",
+    board: "alpha",
+    card: "task-0001",
+    lane: "propose",
+    revision: 3,
+    fields: ["goal", "title"],
+    key: "task-0001:updated:3",
+    actor: "x",
+    ...overrides,
+  });
+
+describe("both kinds of event reach the handler", () => {
+  test("a card.updated message is delivered, and a malformed one is not", () => {
+    const { stream, sources, events } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(updatedJson(), "card.updated");
+    sources[0]?.send(updatedJson({ card: "bad" }), "card.updated");
+    sources[0]?.send(eventJson());
+    expect(events.map((event) => (event as { kind: string }).kind)).toEqual([
+      "card.updated",
+      "card.moved",
+    ]);
   });
 });
 

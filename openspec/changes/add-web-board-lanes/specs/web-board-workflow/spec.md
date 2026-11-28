@@ -36,7 +36,7 @@ When the read of the shown board's workflow gets no usable answer (the connectio
 - **THEN** the page shows text containing `Could not reach the Kaban server` and a control named `Retry`, and no lane
 
 ### Requirement: Refused workflow read
-When the read of the shown board's workflow is refused with any other non-success status, the app SHALL show the API's `error` text, or the status when there is none, a control named `Retry`, and no lanes, and SHALL NOT say that the Kaban server cannot be reached. It SHALL read the workflow again on `Retry` and when the stream next connects, and show the board once a read succeeds.
+When the read of the shown board's workflow is refused with any other non-success status, the app SHALL show the API's `error` text, or the status when there is none, a control named `Retry`, and no lanes, and SHALL NOT say that the Kaban server cannot be reached. It SHALL read the workflow again on `Retry` and when the stream next connects after having been lost, and show the board once a read succeeds.
 
 #### Scenario: Workflow read refused with 500
 - **GIVEN** the API answers the page's first `GET /api/v1/boards/docs/workflow` with 500 and `{"error": "store failed"}`, and later ones normally

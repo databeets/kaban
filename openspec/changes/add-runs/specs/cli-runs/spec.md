@@ -35,10 +35,28 @@ Gives a dispatcher and an agent working from a shell the `kaban run` commands th
 - **WHEN** the checker runs `kaban run claim <id> --lane-revision 2 --board alpha --actor dispatcher`
 - **THEN** the exit code is 5, standard output is empty, standard error contains the `error` text the API answers for the same claim, and the card through the API has exactly one run
 
+#### Scenario: The visit's run as JSON
+- **GIVEN** card `<id>` in `propose` was claimed through the API with actor `dispatcher`, and `R` is the `run` of the API's 409 answer to the same claim
+- **WHEN** the checker runs `kaban run claim <id> --lane-revision 2 --board alpha --actor dispatcher --json`
+- **THEN** the exit code is 5, standard output is empty, and standard error is one JSON object with exactly the keys `error`, `status` and `run`: `status` 409 and `run` equal to `R`
+
 #### Scenario: Not a dispatcher
 - **GIVEN** card `<id>` in `propose`
 - **WHEN** the checker runs `kaban run claim <id> --lane-revision 2 --board alpha --actor owner`
 - **THEN** the exit code is 1, standard output is empty, and the card through the API has no runs
+
+### Requirement: A refused claim names the visit's run
+For a claim refused with 409 whose body holds `run` as a JSON object, `run claim` SHALL with `--json` add the key `run` to the JSON error object, equal to that `run`, as an exception to "Errors carry the server's message"; without `--json`, its one line on standard error SHALL also hold the run's id, state and `claimed_by`. No other error object SHALL hold `run`.
+
+#### Scenario: The visit's run as text
+- **GIVEN** card `<id>` in `propose` has run `r1`, claimed through the API by `dispatcher`, on which `failed` was reported
+- **WHEN** the checker runs `kaban run claim <id> --lane-revision 2 --board alpha --actor dispatcher`
+- **THEN** the exit code is 5, standard output is empty, and standard error is one line holding `r1`, `failed` and `dispatcher`
+
+#### Scenario: No run in other refusals
+- **GIVEN** card `<id>` is in `inbox` on `alpha` at `lane_revision` 1
+- **WHEN** the checker runs `kaban run claim <id> --lane-revision 1 --board alpha --actor dispatcher --json`
+- **THEN** the exit code is 5 and standard error is one JSON object with exactly the keys `error` and `status`
 
 ### Requirement: Mark a run running
 `kaban run start <card> <run>` SHALL send `POST /api/v1/boards/<board>/cards/<card>/runs/<run>/report` with exactly the actor and `"state": "running"`. With `--json`, standard output SHALL be the run as answered.
@@ -96,9 +114,9 @@ Gives a dispatcher and an agent working from a shell the `kaban run` commands th
 `run start` and `run report` SHALL exit 5 when the server refuses with 409, 4 when the card or the run does not exist, and 1 when it refuses with 400 or 403, each with the server's message on standard error and nothing on standard output.
 
 #### Scenario: Ended, unknown and not allowed
-- **GIVEN** card `<id>` in `propose` has the run `r1`, claimed through the API by `dispatcher` and ended `failed`, and the run `r2`, claimed by `dispatcher` with no reporter
-- **WHEN** the checker runs `kaban run report <id> r1 done --board alpha --actor dispatcher`, then `kaban run report <id> r9 done --board alpha --actor dispatcher`, then `kaban run report <id> r2 done --board alpha --actor agent:other`
-- **THEN** the exit codes are 5, 4 and 1, standard output is empty each time, and `r2` through the API is still `claimed`
+- **GIVEN** card `<id>` in `propose` has the run `r1`, claimed through the API by `dispatcher` and ended `failed`, and card `<c>` on `alpha` in `implement` has the run `r1`, claimed by `dispatcher` with no reporter
+- **WHEN** the checker runs `kaban run report <id> r1 done --board alpha --actor dispatcher`, then `kaban run report <id> r9 done --board alpha --actor dispatcher`, then `kaban run report <c> r1 done --board alpha --actor agent:other`
+- **THEN** the exit codes are 5, 4 and 1, standard output is empty each time, and `<c>`'s `r1` through the API is still `claimed`
 
 ### Requirement: Run command output
 Without `--json`, a successful `run claim`, `run start` or `run report` SHALL print one line holding the card's id, the run's id and its state.
@@ -112,7 +130,7 @@ Without `--json`, a successful `run claim`, `run start` or `run report` SHALL pr
 `kaban run list <card>` SHALL send `GET /api/v1/boards/<board>/cards/<card>/runs` and no other request. With `--json`, standard output SHALL be the API's answer. Without `--json`, it SHALL print one line per run, newest first, holding its id, state, lane, runner (`-` when not set), `claimed_by` and `claimed`, and nothing for a card without runs. An unknown card SHALL exit 4.
 
 #### Scenario: Runs as text
-- **GIVEN** card `<id>` in `propose` has the run `r1`, claimed through the API by `dispatcher` and ended `failed`, and the open run `r2`
+- **GIVEN** card `<id>` in `propose` had the run `r1`, claimed through the API by `dispatcher` and ended `failed`, was then moved to `inbox` and back to `propose`, and has the open run `r2`, claimed by `dispatcher`
 - **WHEN** the checker runs `kaban run list <id> --board alpha`
 - **THEN** the exit code is 0 and standard output is two lines, the first holding `r2`, `claimed`, `propose`, `-` and `dispatcher`, the second holding `r1` and `failed`
 

@@ -1584,3 +1584,251 @@ dialog.token-dialog {
 .more-toggle:hover {
   color: var(--ink);
 }
+
+/* ---------- Card panel ---------- */
+/* A modal column over the right of the board, after the mock-up's drawer. It is drawn into
+   #panel-root, outside .app, which is inert while it is open. */
+.panel {
+  position: fixed;
+  top: 52px;
+  right: 12px;
+  bottom: 12px;
+  width: 480px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--lift);
+  outline: none;
+}
+.pn-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.pn-head h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.pn-head h2:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.pn-id {
+  color: var(--ink3);
+  font-size: 12px;
+  font-weight: 400;
+  margin-right: 4px;
+}
+.pn-form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pn-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pn-msg {
+  margin: 0;
+  padding: 16px 14px;
+  color: var(--ink2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.pn-msg p {
+  margin: 0;
+}
+.pn-notice {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border-left: 4px solid var(--ink3);
+  background: var(--chip);
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pn-notice.bad {
+  border-left-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 10%, var(--card));
+}
+.pn-ro {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.pn-ro dt {
+  color: var(--ink3);
+}
+.pn-ro dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.panel .cf-grid {
+  gap: 10px 10px;
+  font-size: 12px;
+}
+.panel .cf-field {
+  gap: 3px;
+}
+.panel .cf-cell input,
+.panel .cf-cell select {
+  height: 28px;
+  font-size: 13px;
+  padding: 0 8px;
+}
+.panel .cf-cell input[aria-invalid="true"],
+.panel .cf-cell textarea[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.panel .cf-cell input[readonly],
+.panel .cf-cell textarea[readonly] {
+  background: var(--chip);
+}
+.panel .cf-cell textarea {
+  width: 100%;
+  min-height: 200px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--ink);
+  font: 13px/1.45 var(--mono);
+  padding: 6px 8px;
+}
+.pn-money {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink2);
+}
+.pn-money input {
+  flex: 1;
+  min-width: 0;
+}
+.chip-note {
+  color: var(--ink3);
+}
+.pn-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--chip);
+  color: var(--ink2);
+}
+.pn-current-value {
+  color: var(--ink);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.pn-current .btn {
+  height: 24px;
+  margin-left: auto;
+}
+.pn-current.body {
+  flex-direction: column;
+  align-items: stretch;
+}
+.pn-current-text {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: 13px/1.45 var(--mono);
+}
+.pn-current.body .btn {
+  align-self: flex-start;
+  margin-left: 0;
+}
+.pn-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 0 0 10px 10px;
+}
+.pn-foot .move-menu {
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+.pn-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pn-acts .sp {
+  flex: 1;
+}
+.pn-dirty {
+  font-weight: 600;
+  color: var(--ink);
+}
+.pn-lock {
+  color: var(--ink2);
+  font-size: 12px;
+}
+.pn-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ink3);
+  background: var(--chip);
+}
+.pn-ask p {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .panel {
+    left: 12px;
+    width: auto;
+  }
+}
+@media (max-width: 760px) {
+  .panel .cf-field.half {
+    grid-column: 1 / -1;
+  }
+}
+.pn-trap {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

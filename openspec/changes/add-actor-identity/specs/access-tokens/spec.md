@@ -119,7 +119,7 @@ Every `kaban-server token` command SHALL use the file named by `KABAN_TOKENS_FIL
 - **THEN** the exit code is 2 and nothing exists at `F/missing`
 
 ### Requirement: Token commands refuse an unusable file
-When the tokens file exists but is not a regular file (including a symbolic link), cannot be read, allows any access by group or others, or is not valid by "Tokens file format", every `kaban-server token` command SHALL exit 2 with a message on standard error that names the file, print nothing on standard output, and leave the file byte-for-byte unchanged.
+When the tokens file exists but is not a regular file (including a symbolic link), cannot be read, allows any access by group or others, or is not valid by "Tokens file format", every `kaban-server token` command SHALL exit 2 with a message on standard error that names the file by the path `KABAN_TOKENS_FILE` gave, print nothing on standard output, and leave the file byte-for-byte unchanged.
 
 #### Scenario: File readable by others
 - **GIVEN** `T` holds one entry and its permissions also allow reading by others

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Keys the server does not know
-A card file MAY hold frontmatter keys besides the server's own keys named in "File format". The server SHALL read such a file like any other, SHALL NOT show those keys in the API, and SHALL keep them as "Kept keys on rewrite" states. "File format" and "Obsidian-compatible properties" SHALL apply to the server's own keys; a kept key is written as the person wrote it.
+A card file MAY hold frontmatter keys besides the server's own keys named in "File format". The server SHALL read such a file like any other, SHALL NOT show those keys in the API, and SHALL keep them as "Kept keys on rewrite" states.
 
 #### Scenario: Unknown key at start
 - **GIVEN** the server is stopped, and a person adds the line `colour: red` after the `title` line of card `<id>`'s file on `alpha`
@@ -73,7 +73,7 @@ In a card file, an optional key of the server's whose value is empty or `null` S
 - **THEN** the server starts and the card's `created` is the same string as before the stop
 
 ### Requirement: Valid card file
-A card file SHALL be valid when it is a regular UTF-8 file that starts with a `---` line and has a closing `---` line, with between them a YAML mapping in block style whose keys each start a line, with no key twice and no anchor or alias, holding the server's required keys with values that follow the `cards` rules, `id` equal to the file name without `.md` and `board` equal to its board's key.
+A card file SHALL be valid when it is a regular UTF-8 file that starts with a `---` line and has a closing `---` line, with between them a YAML mapping in block style whose keys each start a line, with no key twice and no anchor or alias, holding the server's required keys with values that follow the `cards` rules (`lane` a lane of its board's workflow), `id` equal to the file name without `.md` and `board` equal to its board's key.
 
 #### Scenario: Key written twice
 - **GIVEN** the server is stopped, and a second line `title: Other` is added to card `<id>`'s file on `alpha`
@@ -159,12 +159,23 @@ When the file of a card the server holds changes on disk and is a valid card fil
 - **THEN** the card's `goal` is `null` and its revision is one higher than before
 
 ### Requirement: Fields a hand edit cannot change
-In a hand edit, the values the file holds for `id`, `board`, `lane`, `revision`, `lane_revision`, `created` and `updated`, or their absence, SHALL be ignored: the card SHALL keep its own values, and the server SHALL write them back into the file. When the hand edit changes nothing else, writing them back SHALL NOT raise the revision or emit an event.
+In a hand edit, the values the file holds for `id`, `board`, `lane`, `previous_lane`, `revision`, `lane_revision`, `created` and `updated`, or their absence, SHALL be ignored: the card SHALL keep its own values, and the server SHALL write them back into the file. When the hand edit changes nothing else, writing them back SHALL NOT raise the revision or emit an event.
 
 #### Scenario: Lane changed by hand
 - **GIVEN** the server is running and card `<id>` on `alpha` is in `inbox` at revision 1 with title `Old`
 - **WHEN** a person changes `lane: inbox` to `lane: verify` and `title: Old` to `title: New` in its file and saves, and a client then reads the card
 - **THEN** the card has `lane` `"inbox"`, `title` `"New"` and `revision` 2, and the file's frontmatter has `lane: inbox`
+
+#### Scenario: Previous lane changed by hand
+- **GIVEN** the server is running and card `<id>` on `alpha`, moved from `inbox` to `propose`, is at revision 2 with title `Old` and `previous_lane` `inbox`
+- **WHEN** a person changes `previous_lane: inbox` to `previous_lane: verify` and `title: Old` to `title: New` in its file and saves, and a client then reads the card
+- **THEN** the card has `previous_lane` `"inbox"`, `title` `"New"` and `revision` 3, and the file's frontmatter has `previous_lane: inbox`
+
+#### Scenario: Previous lane added by hand
+- **GIVEN** the server is running and card `<id>` on `alpha`, never moved, is at revision 1 with `previous_lane` `null`, and a subscriber is connected to the stream
+- **WHEN** a person adds the line `previous_lane: verify` to its file, changing nothing else, and saves
+- **THEN** within 3 seconds the file's frontmatter has no key `previous_lane` again
+- **AND** a client reading the card gets `previous_lane` `null` and `revision` 1, and the subscriber receives no event for that card within 5 seconds of the save
 
 #### Scenario: Old revision saved by an editor
 - **GIVEN** the server is running and card `<id>` on `alpha` is at revision 3, and a subscriber is connected to the stream
@@ -241,6 +252,51 @@ A card file that appears while the server runs for an id the server does not hol
 - **AND** after the server is stopped and started again, the same request answers 200
 
 ## MODIFIED Requirements
+
+### Requirement: File format
+A card file SHALL be a line `---`, YAML frontmatter, a line `---`, then the card's Markdown body. The frontmatter SHALL hold `id`, `board`, `title`, `lane`, `revision`, `lane_revision`, `created` and `updated`, plus each optional field that is set (`depends_on` only when not empty) and `previous_lane` when set, and no other keys but those kept from the file. `revision`, `lane_revision`, `impact` and `urgency` SHALL be integers, `ai_budget_usd` a number, timestamps strings in the `cards` form.
+
+#### Scenario: File matches the created card
+- **WHEN** a client creates a card on `alpha` with `{"title": "Fix the login page", "actor": "owner", "goal": "g2", "urgency": 3, "body": "The button does nothing."}`
+- **THEN** the file `boards/alpha/cards/<id>.md` parses as frontmatter with exactly the keys `id`, `board`, `title`, `lane`, `revision`, `lane_revision`, `created`, `updated`, `goal` and `urgency`
+- **AND** each value equals the same field in the create response
+- **AND** the text after the closing `---`, with leading and trailing whitespace removed, is `The button does nothing.`
+
+#### Scenario: Unset fields are absent
+- **WHEN** a client creates a card on `alpha` with only `title` and `actor`
+- **THEN** its file's frontmatter has exactly the keys `id`, `board`, `title`, `lane`, `revision`, `lane_revision`, `created` and `updated`
+
+#### Scenario: Budget is a number in the file
+- **WHEN** a client creates a card on `alpha` with `"ai_budget_usd": 2.5`
+- **THEN** its file's frontmatter value for `ai_budget_usd` parses as the number 2.5, not a string
+
+#### Scenario: File after a move
+- **GIVEN** a card `<id>` on `alpha` created with only `title` and `actor`
+- **WHEN** a client moves it to `verify`
+- **THEN** its file's frontmatter has exactly the keys `id`, `board`, `title`, `lane`, `revision`, `lane_revision`, `previous_lane`, `created` and `updated`, with `lane` `verify` and `previous_lane` `inbox`
+
+#### Scenario: File after a move keeps a kept key
+- **GIVEN** a card `<id>` on `alpha` created with only `title` and `actor`, to whose file a person added the line `colour: red`
+- **WHEN** a client moves it to `verify`
+- **THEN** its file's frontmatter has exactly the keys `id`, `board`, `title`, `lane`, `revision`, `lane_revision`, `previous_lane`, `created`, `updated` and `colour`
+
+### Requirement: Obsidian-compatible properties
+The keys the server writes of its own in card and board frontmatter SHALL be valid Obsidian properties: a flat mapping whose values are each a string, a number or a list of strings, with no nested mappings. A list SHALL be written as a YAML block sequence, one `- <item>` line per item. None of them SHALL be `tags`, `aliases` or `cssclasses`, which Obsidian reserves. Keys kept from a card file are written as the person wrote them.
+
+#### Scenario: Flat properties with a block list
+- **GIVEN** card `<a>` exists on `alpha`
+- **WHEN** a client creates a card on `alpha` with `"depends_on": ["<a>"]`
+- **THEN** its file's frontmatter has a line `depends_on:` followed by a line `- <a>` (optionally indented)
+- **AND** every frontmatter value is a string, a number or a list of strings
+
+#### Scenario: No reserved keys
+- **WHEN** a client creates board `alpha` and a card on it with every optional field set
+- **THEN** neither `boards/alpha/board.md` nor the card's file has a frontmatter key `tags`, `aliases` or `cssclasses`
+
+#### Scenario: Reserved key kept as written
+- **GIVEN** card `<id>` on `alpha` is in `inbox`, and a person added to its file the lines `tags:` and `  - kaban` after the `updated` line and saved
+- **WHEN** a client moves the card to `propose`
+- **THEN** the file's frontmatter still has the line `tags:` directly followed by the line `  - kaban`, and the response has no key `tags`
 
 ### Requirement: Hand-edited file is not overwritten
 When a card's file on disk differs from what the server last read or wrote for it and is not a valid hand edit (see "Hand edits are taken up"), a move or an edit of that card, including one that would change nothing, SHALL be refused with 409 and the JSON error body, SHALL leave the file byte-for-byte unchanged, and SHALL emit no event.

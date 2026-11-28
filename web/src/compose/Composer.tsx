@@ -1,53 +1,17 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent, ReactNode } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import { failureText } from "../api/client";
 import type { Card } from "../api/types";
 import { addressAdvice, useDeps } from "../app/deps";
+import { Row } from "../ui/Field";
 import { Icon } from "../ui/Icon";
 import { useFeedback } from "../ui/notices";
-import { buildCreateRequest, emptyValues } from "./build";
+import { buildCreateRequest, distinct, emptyValues } from "./build";
 import type { ComposerValues, Errors, FieldName } from "./build";
 import { DependencyPicker } from "./DependencyPicker";
 
 function isEmpty(values: ComposerValues): boolean {
   return JSON.stringify(values) === JSON.stringify(emptyValues);
-}
-
-function distinct(values: (string | null)[]): string[] {
-  return [
-    ...new Set(values.filter((value): value is string => value !== null && value !== "")),
-  ].sort();
-}
-
-function Row({
-  label,
-  htmlFor,
-  error,
-  errorId,
-  half = false,
-  children,
-}: {
-  label: string;
-  htmlFor: string;
-  /** Shares a row with the next field. */
-  half?: boolean;
-  error?: string | undefined;
-  errorId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={half ? "cf-field half" : "cf-field"}>
-      <label htmlFor={htmlFor}>{label}</label>
-      <div className="cf-cell">
-        {children}
-        {error !== undefined ? (
-          <span className="field-error" id={errorId}>
-            {error}
-          </span>
-        ) : null}
-      </div>
-    </div>
-  );
 }
 
 /** The add-card composer at the top of Inbox. */

@@ -5,11 +5,11 @@ A separate verifier writes the external black-box checks from the scenarios in `
 ## 1. Base
 
 - [ ] 1.1 Confirm that `add-board-workflows`, `add-actor-identity` and `add-card-comments` are built and archived. Compare each MODIFIED requirement of this change with the archived standing spec it modifies:
-  - `cards`: "Card fields", "Read one card" and "Dependencies";
+  - `cards`: "Card fields", "Read one card", "Dependencies" and "Invalid move is refused without effect";
   - `board-workflows`: "Workflow definition shape", "Definitions in a request" and "The default workflow";
   - `cli-events`: "Watch events".
 
-  Verify that the text and scenarios are the same apart from this change's own edits (proposal, "Order with the changes in flight"), and that `openspec validate add-runs --strict` passes with no "Archive would refuse" note. If any differs, stop and report to the orchestrator.
+  Also check that the ADDED `actor-identity` requirements still name the archived "Reads stay open" and "One answer for every refused token", and the `cli-basics` ones "Token sent on writes only", "Unusable token setting" and "Refused access token". Verify that the text and scenarios are the same apart from this change's own edits (proposal, "Order with the changes in flight"), and that `openspec validate add-runs --strict` passes with no "Archive would refuse" note. If any differs, stop and report to the orchestrator.
 
 ## 2. Server: the run domain
 
@@ -20,12 +20,12 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - `true` and `"1"` as cost refused, and 100,000 accepted;
   - every row of the consistency table, with one broken case each.
 - [ ] 2.2 Add `RunHistory`, which returns new values and never changes a list in place, with:
-  - `next_id`, `open_run` and `outcome_reported(lane_revision)`;
-  - `claim`, which refuses `open-run`, `outcome-reported` and `runs-full`;
+  - `next_id`, `open_run` and `run_for(lane_revision)`;
+  - `claim`, which refuses `run-exists` (carrying the visit's run) and `runs-full`;
   - `report`, for `running` from `claimed` only, the no-op for `running` on `running`, outcomes from either open state, `question` only with `needs-input`, and `run-ended`;
   - `end_for_move`.
 
-  Verify unit tests for every transition, the no-op, a failed run not blocking a new claim at the same lane revision, `done` and `needs-input` blocking it, the 201st claim refused, and ids continuing from the highest after a failed run.
+  Verify unit tests for every transition, the no-op, a run of every state (open, `done`, `needs-input`, `failed`, `card-moved`) blocking a new claim at the same lane revision and none blocking one at another, the 201st claim refused, and ids continuing from the highest in a later visit.
 - [ ] 2.3 Add the reporter rule (design decision 2) as a pure function of the run, the actor, the state and the workflow's `actor_kind`. Verify unit tests:
   - the claimer and the reporter are accepted for every state;
   - another agent is refused;
@@ -39,13 +39,14 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - the "Outcomes" and "Outcome targets" scenarios, with the error paths `outcomes.approve` and `outcomes.propose.done`;
   - an unknown outcome name, a target equal to its own lane, and a target allowed only through `"@previous"`;
   - `null` values filled in the full form;
-  - `{}` for the default workflow and both example files;
+  - `{}` for the default workflow and the `document-review` example file;
   - `parse_workflow(workflow_data(w)) == w` for a workflow with outcomes;
   - `workflow_data` of a workflow without outcomes being exactly what it was before this change.
 - [ ] 3.2 Add `OutcomesIn` to the workflow request models, with `needs-input` as the key, so the OpenAPI document describes outcomes in both request bodies and the full form in the answers. Verify:
   - a `TestClient` test that the same faulty outcome gives the same path through the request layer and through `parse_workflow`;
   - the three MODIFIED `board-workflows` scenarios: "Keys of a returned definition", "Left-out keys are filled in" and "Default workflow in full";
   - the outcomes in the workflow file surviving a restart, and an invalid outcome in a hand-edited `workflow.yaml` stopping the start with a message naming the file.
+- [ ] 3.3 Add the `outcomes` block of design decision 9 to `examples/workflows/factory.yaml`, leaving its lanes, transitions and actors and `document-review.yaml` unchanged, and show it in the README where the example workflows are described, with the retry path it gives (`failed` to `needs-input`, the owner's move back, a claim in the new visit). Verify the example-loading unit test checks the factory `outcomes` in full and `{}` for `document-review`, a `TestClient` test for "Outcomes of the example workflows" and for "A failed attempt tried again on the factory example", and that the README's example creates a board when copied as written.
 
 ## 4. Server: the runs file
 
@@ -59,7 +60,7 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - a wrong key set;
   - a wrong `board` or `card`;
   - ids that do not increase;
-  - two open runs;
+  - two runs with the same `lane_revision` (for example one `failed` and one `claimed`);
   - an open run whose lane or lane revision is not the card's;
   - 201 lines.
 
@@ -69,9 +70,9 @@ A separate verifier writes the external black-box checks from the scenarios in `
 
 ## 5. Server: API, events and moves
 
-- [ ] 5.1 Add the strict `RunClaimIn` and `RunReportIn` models in `requests.py`, with `null` meaning not given and unknown keys refused. Exempt a report's `note` from the single-line and control-character checks exactly as the card `body` is. Verify unit tests for every refusal in "Invalid claim is refused without effect", "Invalid report is refused without effect" and "Line breaks in a run's note".
+- [ ] 5.1 Add the strict `RunClaimIn` and `RunReportIn` models in `requests.py`, with `null` meaning not given and unknown keys refused, and the optional positive `lane_revision` in the move body. Exempt a report's `note` from the single-line and control-character checks exactly as the card `body` is. Verify unit tests for every refusal in "Invalid claim is refused without effect", "Invalid report is refused without effect", "Line breaks in a run's note" and the modified "Invalid move is refused without effect".
 - [ ] 5.2 Add `BoardService.claim_run` under the writer lock, in the order of design decision 3, with `RunConflict(reason)`, and `blocked` computed as in design decision 8. Verify unit tests with an in-memory store for:
-  - each refusal and its `reason`;
+  - each refusal and its `reason`, and the `run` of a `run-exists` refusal in the seven-key card form;
   - the order of the claim's conflicts, with the two scenarios of that requirement;
   - `skill` and `runner` taken from the lane at the claim;
   - refusals leaving the store and the hub untouched;
@@ -81,7 +82,8 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - unit tests for "run.changed shape";
   - a real-socket test in `test_stream.py` receiving a move, a claim and a comment in that order with increasing ids;
   - a filtered connection that gets only its board's run events.
-- [ ] 5.5 Extend `move_card` with design decision 5:
+- [ ] 5.5 Extend `move_card` with design decisions 14 and 5:
+  - refuse a stale `lane_revision` with the stale-`revision` 409, also on a move to the current lane, after the workflow's rules and before the hand-edited card file;
   - check the runs file's fingerprint when the lane changes and the card has an open run;
   - write the runs file, then the card file;
   - publish `run.changed`, then `card.moved`.
@@ -92,14 +94,18 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - a new visit giving `r2`;
   - the two events in order with nothing between them;
   - a deleted runs file refusing the move with nothing written;
-  - a simulated failure of the card write leaving the run `failed` on disk and in memory with the card in its lane.
-- [ ] 5.6 Add `run` to `card_json` for every card the API returns: list, read, create, move, edit and the card in a 409. Verify `TestClient` tests for the modified "Card fields" and "Read one card" scenarios, "The card shows its open run", and the card in a stale-edit 409 carrying `run`.
-- [ ] 5.7 Add the five routes with OpenAPI descriptions of the run object, both bodies, both list answers and the 409 body with `reason`, and map `RunConflict` to 409 with `{"error", "reason"}`. Verify `TestClient` tests for every scenario of `card-runs`, including:
+  - a simulated failure of the card write leaving the run `failed` on disk and in memory with the card in its lane;
+  - the scenarios of "Optional lane revision on a move" and "A stale lane revision in the order of checks".
+- [ ] 5.6 Add `run` to `card_json` for every card the API returns: list, read, create, move, edit and the card in a 409, as the seven-key summary of the run with the card's current `lane_revision`, open or ended (design decision 7). Verify `TestClient` tests for the modified "Card fields" and "Read one card" scenarios, "The card shows the run of its current visit" (working, ended, never tried in this visit), `run` `null` in a move's answer, and the card in a stale-edit 409 carrying `run`.
+- [ ] 5.7 Add the five routes with OpenAPI descriptions of the run object, both bodies, both list answers and the 409 body with `reason` and the optional `run`, and map `RunConflict` to 409 with `{"error", "reason"}` plus `run` for `run-exists`. Verify `TestClient` tests for every scenario of `card-runs`, including:
   - the ten simultaneous claims, sent from threads against a real server socket, of which exactly one succeeds;
   - the identity-on scenario with an agent's token;
   - `/api/openapi.json` describing each route and its 201, 200, 400, 403, 404 and 409 answers.
-- [ ] 5.8 Document runs in `README.md`:
-  - a `curl` claim, a start, a `done` report with a note and cost, the card list's `run`, and `open-runs`;
+- [ ] 5.8 Add `GET /api/v1/whoami` (design decision 15), with the token check of writes and its OpenAPI description. Verify `TestClient` and real-server tests for every scenario of the `actor-identity` delta: identity off with and without a header, the dispatcher's token, a 401 byte-for-byte equal to a write's, 503 with the tokens file moved away, 421 before the token check, and no event or file change.
+- [ ] 5.9 Document runs in `README.md`:
+  - a `curl` claim, a start, a `done` report with a note and cost, the card list's `run` for the current visit, a refused second claim with its `run`, and `open-runs`;
+  - one run per visit, and that a failed or cleared run is retried by moving the card out of the lane and back;
+  - the outcome move with `lane_revision`, and `whoami`;
   - who may report, with identity off and on;
   - the claim's `reason` values;
   - outcomes in a workflow, with the `factory` block of the Migration Plan;
@@ -107,11 +113,11 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - the note that one data directory is served by one server process.
 
   Verify that the documented commands work when copied as written against a freshly started server.
-- [ ] 5.9 Run the server gate; verify all four commands exit 0.
+- [ ] 5.10 Run the server gate; verify all four commands exit 0.
 
 ## 6. Client
 
-- [ ] 6.1 Refresh `cli/tests/openapi.snapshot.json` from a server with groups 2 to 5 built (`uv run python scripts/snapshot_openapi.py`), and extend the contract test to the five run paths, the run object's keys, the properties of the claim and report bodies, and the card's `run` key. Verify the contract test passes, and fails on a copy without the report path or with an extra claim property (checked once by hand, then reverted).
+- [ ] 6.1 Refresh `cli/tests/openapi.snapshot.json` from a server with groups 2 to 5 built (`uv run python scripts/snapshot_openapi.py`), and extend the contract test to the five run paths, `whoami`, the run object's keys, the properties of the claim and report bodies, `lane_revision` in the move body, and the card's `run` key. Verify the contract test passes, and fails on a copy without the report path or with an extra claim property (checked once by hand, then reverted).
 - [ ] 6.2 Add `claim_run`, `report_run`, `list_runs`, `get_run` and `open_runs` to `kaban_client/client.py`, and the run shapes to `shapes.py` (design decision 11). Verify unit tests against a stand-in for each method's path and exact JSON body:
   - no `reporter`, `note`, `cost_usd` or `question` unless given;
   - the cost sent as a JSON number with the digits as typed;
@@ -129,36 +135,40 @@ A separate verifier writes the external black-box checks from the scenarios in `
   - a cost of `1e3`, `NaN` or `$2`;
   - no board, and no actor without a token.
 - [ ] 6.4 Add the text output of the six commands to `output.py` (design decision 11): the one-line result; the list and open lines with tabs between columns and `-` for a missing runner; the 17 `run show` lines and the note keeping line feeds and tabs and escaping everything else. Verify unit tests for the scenarios of "Run command output", "List a card's runs", "A shown run as text", "Open runs of a board" and "A run's note in text output".
-- [ ] 6.5 Map the run refusals to the existing exit codes: 409 to 5, 404 to 4, 400 and 403 to 1, with the server's message on standard error and no `reason` key in the JSON error. Verify unit tests for "A refused claim" and "Report refusals", as text and as JSON.
-- [ ] 6.6 Make `watch` print `run.changed` as text (design decision 11) and as JSON, and keep `card wait` on moves only. Verify unit tests with a stand-in stream for:
+- [ ] 6.5 Map the run refusals to the existing exit codes: 409 to 5, 404 to 4, 400 and 403 to 1, with the server's message on standard error and no `reason` key in the JSON error. Give `ApiRefused` an optional `run`, set only for a 409 with a `run` object, and print it for `run claim` (design decision 11). Verify unit tests for "A refused claim", "A refused claim names the visit's run" and "Report refusals", as text and as JSON, including exactly `error` and `status` for a `not-agent-lane` refusal.
+- [ ] 6.6 Add `card move --lane-revision` and `kaban whoami` (design decisions 11 and 15): `whoami` with the token handling of writes, its text and JSON output, and its 401 message. Verify unit tests for the scenarios of "Move based on a lane revision", "Who am I command", "Who am I sends the token" and "Who am I refused", and that `kaban --help` names `whoami`.
+- [ ] 6.7 Make `watch` print `run.changed` as text (design decision 11) and as JSON, and keep `card wait` on moves only. Verify unit tests with a stand-in stream for:
   - a claim line;
   - an outcome passed through unchanged as JSON;
   - a run ended by a move followed by its `card.moved` line;
   - an unknown kind still skipped;
   - a wait that a `run.changed` event for the awaited card does not end.
-- [ ] 6.7 Extend the end-to-end test that starts the real server:
+- [ ] 6.8 Extend the end-to-end test that starts the real server:
   1. claim a card in `propose` with `run claim --json`;
-  2. see a second `run claim` exit 5;
+  2. see a second `run claim` exit 5 with the first run in its JSON error;
   3. mark the run running and report `needs-input` with a note from standard input and a cost;
   4. see `watch --json` print the three `run.changed` lines;
-  5. see `run list --json` and `run open --json` equal the API.
+  5. see `run list --json` and `run open --json` equal the API;
+  6. see `card move --lane-revision` with the claim's lane revision move the card, and the same command again exit 5;
+  7. see `whoami --json` answer `{"identity": false, "actor": null}`.
 
   Verify the test passes, and is skipped with a stated reason only when `uv` is not on the `PATH`.
-- [ ] 6.8 Document the six `run` commands and the `watch` run line in the README's client section, with the note that a dispatcher passes the `lane_revision` from the `card.moved` event it acts on. Verify each example runs as written against a running server.
-- [ ] 6.9 Run the client gate; verify all four commands exit 0 and that nothing under `server/` or `web/` changed in this group.
+- [ ] 6.9 Document the six `run` commands, `whoami`, `card move --lane-revision` and the `watch` run line in the README's client section, with the note that a dispatcher passes the `lane_revision` from the `card.moved` event it acts on, to the claim and to the outcome move. Verify each example runs as written against a running server.
+- [ ] 6.10 Run the client gate; verify all four commands exit 0 and that nothing under `server/` or `web/` changed in this group.
 
 ## 7. Integration
 
 - [ ] 7.1 Re-run `openspec validate add-runs --strict`, and the comparison of task 1.1 if any change in flight was amended since; verify both are clean.
 - [ ] 7.2 With the client installed (`uv tool install --editable ./cli`) and a server with this change on a port other than 4100, work through one card with `kaban` alone, a second terminal running `kaban watch`:
-  1. create board `build` with the `factory` example plus outcomes, via `curl`;
+  1. create board `build` with the `factory` example from `examples/workflows/factory.yaml`, via `curl`;
   2. as `owner`, add a card and move it to `propose`;
   3. as `dispatcher`, claim it with the lane revision from the move;
-  4. try a second claim and see exit 5;
+  4. try a second claim and see exit 5, naming the first run;
   5. as the named reporter, start the run and report `done` with a note;
   6. read `outcomes.propose.done` from the workflow;
-  7. as `dispatcher`, move the card there;
-  8. pull another claimed card back to `inbox` as `owner`, and see its run end `failed` with `card-moved`.
+  7. as `dispatcher`, move the card there with `--lane-revision`;
+  8. pull another claimed card back to `inbox` as `owner`, see its run end `failed` with `card-moved` and its `run` become `null`, and see a claim of its old visit refused;
+  9. with identity on, see `kaban whoami` name the token's actor.
 
   Verify each step's output, exit code and `watch` line match the specs.
 

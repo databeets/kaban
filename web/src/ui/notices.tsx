@@ -85,7 +85,13 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
                     : cardId === null
                       ? null
                       : document.querySelector<HTMLElement>(cardSelector(cardId));
-                target?.focus();
+                // A card of the board is out of reach while a card panel is open (the board is
+                // inert then): the panel's heading takes the focus instead.
+                const reachable = target !== null && target.closest("[inert]") === null;
+                (reachable
+                  ? target
+                  : document.querySelector<HTMLElement>("[data-panel-heading]")
+                )?.focus();
                 setNotices((list) => list.filter((candidate) => candidate.id !== notice.id));
               }}
             >

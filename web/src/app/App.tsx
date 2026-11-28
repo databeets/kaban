@@ -4,6 +4,7 @@ import type { AccessTokenRefused, ApiResult } from "../api/client";
 import { forgetToken, getToken, saveToken } from "../api/token";
 import type { Board as BoardInfo, Card } from "../api/types";
 import { Board } from "../board/Board";
+import { cardSelector } from "../board/format";
 import { createCoalescer } from "../board/reread";
 import { CreateBoardForm } from "../boards/CreateBoardForm";
 import { defaultBoard, parseRecent, pushRecent } from "../boards/recent";
@@ -18,7 +19,7 @@ import { AccessTokenDialog } from "./AccessTokenDialog";
 import { TopBar } from "./TopBar";
 import { DepsContext, addressAdvice, defaultDeps, useDeps } from "./deps";
 import type { Deps } from "./deps";
-import { boardPath, parsePath, pushPath, replacePath } from "./router";
+import { boardPath, cardPath, parsePath, pushPath, replacePath, routeBoardKey } from "./router";
 import type { Route } from "./router";
 import { STORAGE_KEYS, readStored, writeStored } from "./storage";
 import { watchAccessToken } from "./tokenWatch";
@@ -73,6 +74,8 @@ function Shell() {
   );
   const [index, setIndex] = useState<WaitingIndex>({});
   const [openSeq, setOpenSeq] = useState(0);
+  /** Counts up when going back asked to close a panel that holds unsaved changes. */
+  const [askSeq, setAskSeq] = useState(0);
   const [composer, setComposer] = useState<{ board: string | null; seq: number }>({
     board: null,
     seq: 0,
@@ -86,14 +89,22 @@ function Shell() {
   const started = useRef(false);
   const stampRef = useRef(0);
   const wasLost = useRef(false);
+  /** The open panel holds unsaved changes. */
+  const dirtyRef = useRef(false);
+  /** The open card's history entry was added by opening it from the board, so closing goes back. */
+  const openedByPush = useRef(false);
+  /** The panel is being closed on purpose: going back is then no question. */
+  const closing = useRef(false);
 
   const updateIndex = useCallback((change: (current: WaitingIndex) => WaitingIndex) => {
     indexRef.current = change(indexRef.current);
     setIndex(indexRef.current);
   }, []);
 
+  const routeKey = routeBoardKey(route);
   const currentKey: string | null =
-    route.kind === "board" && boards.some((board) => board.key === route.key) ? route.key : null;
+    routeKey !== null && boards.some((board) => board.key === routeKey) ? routeKey : null;
+  const openCardId = route.kind === "card" ? route.id : null;
   const currentBoard = boards.find((board) => board.key === currentKey);
   const currentKeyRef = useRef(currentKey);
 
@@ -140,8 +151,8 @@ function Shell() {
         if (where.kind === "root" && keys.length > 0) {
           const key = defaultBoard(keys, recentRef.current);
           if (key !== null) show(key, "replace");
-        } else if (where.kind === "board" && keys.includes(where.key)) {
-          remember(where.key);
+        } else if (routeBoardKey(where) !== null && keys.includes(routeBoardKey(where) ?? "")) {
+          remember(routeBoardKey(where) ?? "");
         }
         setLoad("ready");
       }
@@ -168,17 +179,74 @@ function Shell() {
   useEffect(() => {
     const onPop = () => {
       const next = parsePath(window.location.pathname);
+      const was = routeRef.current;
+      const onPurpose = closing.current;
+      closing.current = false;
+      // Going back from a card with unsaved changes asks first: the card's address is put back.
+      const sameCard =
+        was.kind === "card" && next.kind === "card" && next.key === was.key && next.id === was.id;
+      if (was.kind === "card" && dirtyRef.current && !onPurpose && !sameCard) {
+        pushPath(cardPath(was.key, was.id));
+        openedByPush.current = true;
+        setAskSeq((value) => value + 1);
+        return;
+      }
+      // An address reached by the history (forward, say) has no entry of ours to go back over.
+      if (next.kind === "card") openedByPush.current = false;
       routeRef.current = next;
       setRoute(next);
-      if (next.kind === "board" && boardsRef.current.some((board) => board.key === next.key)) {
-        remember(next.key);
-      }
+      const key = routeBoardKey(next);
+      if (key !== null && boardsRef.current.some((board) => board.key === key)) remember(key);
     };
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("popstate", onPop);
     };
   }, [remember]);
+
+  const openCard = useCallback((id: string) => {
+    const key = currentKeyRef.current;
+    if (key === null) return;
+    pushPath(cardPath(key, id));
+    openedByPush.current = true;
+    const next: Route = { kind: "card", key, id };
+    routeRef.current = next;
+    setRoute(next);
+  }, []);
+
+  /** Closes the panel; the card's history entry goes with it, so going back never reopens it. */
+  const closeCard = useCallback(() => {
+    const where = routeRef.current;
+    if (where.kind !== "card") return;
+    dirtyRef.current = false;
+    if (openedByPush.current) {
+      openedByPush.current = false;
+      closing.current = true;
+      window.history.back();
+      return;
+    }
+    replacePath(boardPath(where.key));
+    const next: Route = { kind: "board", key: where.key };
+    routeRef.current = next;
+    setRoute(next);
+  }, []);
+
+  const onDirtyChange = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+  }, []);
+
+  // When the panel closes, the focus goes back to the card's tile, or to `New card` when the board
+  // does not show the card. The board is no longer inert by now, so it can take the focus.
+  const previousCard = useRef<string | null>(null);
+  useEffect(() => {
+    const before = previousCard.current;
+    previousCard.current = openCardId;
+    if (before === null || openCardId !== null) return;
+    const target =
+      document.querySelector<HTMLElement>(cardSelector(before)) ??
+      document.querySelector<HTMLElement>("[data-new-card]");
+    target?.focus();
+  }, [openCardId]);
 
   /** Reads the cards of the boards the index does not hold yet. */
   const readNewBoards = useCallback(
@@ -228,7 +296,7 @@ function Shell() {
   }, [refreshBoards]);
 
   const streamEnabled =
-    load === "ready" && !(route.kind === "board" && currentKey === null) && route.kind !== "other";
+    load === "ready" && !(routeKey !== null && currentKey === null) && route.kind !== "other";
   const live = useLive(streamEnabled, {
     onOpen: () => {
       setOpenSeq((value) => value + 1);
@@ -267,7 +335,9 @@ function Shell() {
       if (event.key !== "n" && event.key !== "N") return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
       if (isTextField(event.target) || currentKeyRef.current === null || locked) return;
-      // Not while a confirmation or a move menu is open: Escape would then close both.
+      // Not while a card panel is open, nor while a confirmation, the token dialog or a move menu
+      // is: Escape would then close both.
+      if (routeRef.current.kind === "card") return;
       if (document.querySelector("dialog.confirm, dialog.token-dialog, .move-menu") !== null) {
         return;
       }
@@ -327,10 +397,10 @@ function Shell() {
         />
       </Message>
     );
-  } else if (route.kind === "board" && currentBoard === undefined) {
+  } else if (routeKey !== null && currentBoard === undefined) {
     content = (
       <Message>
-        <h1>Board {route.key} not found</h1>
+        <h1>Board {routeKey} not found</h1>
         <p>Choose a board above, or create one under More.</p>
       </Message>
     );
@@ -356,6 +426,11 @@ function Shell() {
         }}
         onCards={onCards}
         stamp={() => stampRef.current}
+        openCardId={openCardId}
+        askSeq={askSeq}
+        onOpenCard={openCard}
+        onCloseCard={closeCard}
+        onDirtyChange={onDirtyChange}
       />
     );
   }
@@ -363,7 +438,7 @@ function Shell() {
   const showingBoard = load === "ready" && currentBoard !== undefined;
   return (
     <DepsContext.Provider value={watchedDeps}>
-      <div className="app">
+      <div className="app" inert={openCardId !== null && currentBoard !== undefined}>
         <TopBar
           boards={load === "ready" ? boards : []}
           recent={recent}
@@ -395,28 +470,30 @@ function Shell() {
         />
         {showingBoard ? <OfflineBanner info={live.info} onRetry={live.retryNow} /> : null}
         {content}
-        {tokenDialog ? (
-          <AccessTokenDialog
-            hasSaved={hasToken}
-            onSave={(token) => {
-              saveToken(token);
-              setHasToken(getToken() !== null);
-              setTokenDialog(false);
-              announce("The access token is saved. Repeat the change.");
-            }}
-            onForget={() => {
-              forgetToken();
-              setHasToken(false);
-              setAskedForToken(true);
-              setTokenDialog(false);
-              announce("The access token is forgotten.");
-            }}
-            onClose={() => {
-              setTokenDialog(false);
-            }}
-          />
-        ) : null}
       </div>
+      {/* Outside the part of the page made inert while a card panel is open: the dialog may
+          open over the panel, when the panel's save is refused for want of a token. */}
+      {tokenDialog ? (
+        <AccessTokenDialog
+          hasSaved={hasToken}
+          onSave={(token) => {
+            saveToken(token);
+            setHasToken(getToken() !== null);
+            setTokenDialog(false);
+            announce("The access token is saved. Repeat the change.");
+          }}
+          onForget={() => {
+            forgetToken();
+            setHasToken(false);
+            setAskedForToken(true);
+            setTokenDialog(false);
+            announce("The access token is forgotten.");
+          }}
+          onClose={() => {
+            setTokenDialog(false);
+          }}
+        />
+      ) : null}
     </DepsContext.Provider>
   );
 }

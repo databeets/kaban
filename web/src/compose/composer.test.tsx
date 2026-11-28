@@ -211,7 +211,7 @@ describe("input is checked before sending", () => {
     await user.type(title(), "Something");
     await openMore(user);
     await user.click(screen.getByLabelText("Source"));
-    await user.paste("chat log");
+    await user.paste("chat\u2028log");
     await user.click(screen.getByRole("button", { name: "Add card" }));
     expect(messageAt("Source")).toBeTruthy();
     expect(server.count("createCard")).toBe(0);

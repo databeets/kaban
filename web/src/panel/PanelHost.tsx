@@ -1,0 +1,101 @@
+import { useEffect, useRef } from "react";
+import type { MutableRefObject } from "react";
+import type { Card } from "../api/types";
+import type { LaneSlug } from "../lanes";
+import { CardPanel } from "./CardPanel";
+import { usePanelCard } from "./usePanelCard";
+import type { PanelSync } from "./usePanelCard";
+
+/**
+ * One open card: its state machine and its dialog. Rendered with the card's id as its `key`, so
+ * that opening another card starts from nothing.
+ */
+export function PanelHost({
+  board,
+  id,
+  boardCard,
+  cards,
+  laneOf,
+  now,
+  locked,
+  moving,
+  askSeq,
+  sync,
+  movedRef,
+  requestMove,
+  onClose,
+  onDirtyChange,
+  root,
+}: {
+  board: string;
+  id: string;
+  /** The card as the board's own list holds it, when it holds it. */
+  boardCard: Card | undefined;
+  cards: readonly Card[];
+  laneOf: (id: string) => LaneSlug | undefined;
+  now: number;
+  locked: boolean;
+  /** A move of this card is in flight. */
+  moving: boolean;
+  askSeq: number;
+  sync: PanelSync;
+  movedRef: MutableRefObject<((card: Card) => void) | null>;
+  requestMove: (id: string, to: LaneSlug, keyboard: boolean, revision?: number) => void;
+  onClose: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+  root: HTMLElement;
+}) {
+  const panel = usePanelCard({
+    board,
+    id,
+    boardRevision: boardCard?.revision,
+    boardHasCard: boardCard !== undefined,
+    locked,
+    moving,
+    sync,
+    movedRef,
+  });
+  const { dirty } = panel;
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => {
+      onDirtyChange(false);
+    };
+  }, [dirty, onDirtyChange]);
+
+  // When a move ends, the move control (disabled while it waited) takes back the focus the
+  // confirmation or the list left behind.
+  const wasMoving = useRef(false);
+  useEffect(() => {
+    if (wasMoving.current && !moving) {
+      const active = document.activeElement;
+      if (
+        active === null ||
+        active === document.body ||
+        active.hasAttribute("data-panel-heading")
+      ) {
+        document.querySelector<HTMLElement>("[data-panel-move]")?.focus();
+      }
+    }
+    wasMoving.current = moving;
+  }, [moving]);
+
+  return (
+    <CardPanel
+      id={id}
+      titleHint={boardCard?.title}
+      panel={panel}
+      cards={cards}
+      laneOf={laneOf}
+      now={now}
+      locked={locked}
+      canMove={boardCard !== undefined && !moving}
+      askSeq={askSeq}
+      onClose={onClose}
+      onMove={(lane, revision) => {
+        requestMove(id, lane, true, revision);
+      }}
+      root={root}
+    />
+  );
+}

@@ -7,7 +7,7 @@ Lets the user add a card to the shown board's Inbox with its title and key field
 ## Requirements
 
 ### Requirement: Open the composer
-Activating the control named `New card`, or pressing the `N` key while keyboard focus is not in a text field and no gate confirmation or move menu is open, SHALL open the add-card composer at the top of lane `Inbox` with keyboard focus in its `Title` field. Pressing Escape in the composer SHALL close it without sending anything.
+Activating the control named `New card`, or pressing the `N` key while keyboard focus is not in a text field and no gate confirmation, move menu or card panel is open, SHALL open the add-card composer at the top of lane `Inbox` with keyboard focus in its `Title` field. Pressing Escape in the composer SHALL close it without sending anything.
 
 #### Scenario: Open with the button
 - **GIVEN** the user is on `/boards/alpha`
@@ -38,6 +38,11 @@ Activating the control named `New card`, or pressing the `N` key while keyboard 
 - **GIVEN** a card's move control is open and the composer is closed
 - **WHEN** the user presses `N`
 - **THEN** no composer opens
+
+#### Scenario: N while a card panel is open
+- **GIVEN** the card panel for card `<a>` is open with keyboard focus on its heading, and the composer is closed
+- **WHEN** the user presses `N`
+- **THEN** no composer opens and the card panel is still open
 
 ### Requirement: Composer fields
 The composer SHALL show the fields `Title`, `Type` (none, `change`, `note` or `duty`, with a `Duty name` field for `duty`), `Goal`, `Impact` and `Urgency` (each none, 1, 2 or 3), and hold `Repo`, `Source` and `Depends on` behind `More fields` (next requirement). `Depends on` SHALL let the user pick cards of the shown board by id or title, each at most once, and remove a picked card.
