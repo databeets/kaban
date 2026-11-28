@@ -165,7 +165,7 @@ Each lane, the Archive rail and the Blocked section SHALL be exposed to assistiv
 - **THEN** the accessibility tree has a group named `Inbox` containing a list item whose name starts with `task-0001` and contains `Fix the login page`
 
 ### Requirement: Card description for assistive technology
-A card's accessible name SHALL stay its full id followed by its title. Its accessible description SHALL state its current marks (`moving`, `updated`, `unblocked`, and for each open dependency of a blocked card `blocked by <id> in <lane name>`) and the keyboard ways to move it (Shift with an arrow key, and its move control).
+A card's accessible name SHALL stay its full id followed by its title. Its accessible description SHALL state its current marks (`moving`, `updated`, `unblocked`, and for each open dependency of a blocked card `blocked by <id> in <lane name>`), that Enter opens the card, and the keyboard ways to move it (Shift with an arrow key, and its move control).
 
 #### Scenario: Blocked card description
 - **GIVEN** card `<c>` in `implement` is blocked by `<a>`, which is in `approve`
@@ -186,6 +186,11 @@ A card's accessible name SHALL stay its full id followed by its title. Its acces
 - **GIVEN** any card on the board
 - **WHEN** the user opens the board
 - **THEN** the card's accessible description contains `Shift`
+
+#### Scenario: Open hint in the description
+- **GIVEN** any card on the board
+- **WHEN** the user opens the board
+- **THEN** the card's accessible description contains `Enter` and `opens`
 
 ### Requirement: Malformed cards are ignored
 A card in a list answer that lacks a card field or has one of the wrong JSON type, or whose id does not match `^[a-z]{4}-[0-9]{4,}$`, SHALL be left out while the other cards are shown; an event whose card id does not match that pattern SHALL be ignored. A `depends_on` entry that does not match is handled by `web-dependencies`.

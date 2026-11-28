@@ -15,7 +15,7 @@ The app SHALL send every API request to paths under `/api/v1/` on the origin it 
 - **THEN** the API receives `GET /api/v1/boards` from the page, on the same origin as the page
 
 ### Requirement: Writes are JSON
-Every POST the app sends SHALL carry the header `Content-Type: application/json` (a `charset` parameter is allowed) and a JSON object body, and SHALL leave out optional fields that are not set rather than sending them as `null`.
+Every POST and PATCH the app sends SHALL carry the header `Content-Type: application/json` (a `charset` parameter is allowed) and a JSON object body. A POST SHALL leave out optional fields that are not set rather than sending them as `null`; a PATCH SHALL name only the fields it changes, with `null` for a field it clears.
 
 #### Scenario: Move request headers
 - **GIVEN** card `<a>` is in `Inbox` on `/boards/alpha`
@@ -27,6 +27,12 @@ Every POST the app sends SHALL carry the header `Content-Type: application/json`
 - **GIVEN** the user is on `/boards/alpha`
 - **WHEN** the user adds a card with only the title `Plain`
 - **THEN** the create request has a `Content-Type` whose media type is `application/json` and its body has exactly the keys `title` and `actor`
+
+#### Scenario: Edit request headers
+- **GIVEN** the card panel for card `<a>` on `/boards/alpha` has loaded
+- **WHEN** the user changes `Goal` and activates `Save`
+- **THEN** the `PATCH` request reaching the API has a `Content-Type` whose media type is `application/json`, and its body is a JSON object with the keys `revision`, `actor` and `goal` only
+- **AND** the API answers 200
 
 ### Requirement: Nothing loaded from elsewhere
 The app SHALL load every script, style sheet, font, image and icon from its own origin, and SHALL make no request to any other origin at any time, including for analytics, error reporting, fonts or update checks.
@@ -44,6 +50,12 @@ The app SHALL work fully when its page and files are served with `Content-Securi
 - **GIVEN** the app is served with that policy and `nosniff` header
 - **WHEN** the user opens a board, adds a card with every composer field (opening `More fields`), drags a card from `Inbox` to `Propose`, moves a card out of `Approve` and confirms, opens and closes the Archive rail, switches to `Comfortable` and `Dark`, and opens `More`
 - **THEN** each step behaves as in the other specs
+- **AND** the browser reports no content security policy violation for the page
+
+#### Scenario: Card panel with the policy applied
+- **GIVEN** the app is served with that policy and `nosniff` header, and card `<a>` on `alpha` has a `body` of 5,000 lines
+- **WHEN** the user opens the card panel for `<a>`, scrolls `Text` to its end, changes `Title` and `Text`, presses Enter in `Title`, moves `<a>` from the panel, and closes the panel with Escape
+- **THEN** each step behaves as in `web-card-panel`, the page is not reloaded or navigated by the save
 - **AND** the browser reports no content security policy violation for the page
 
 #### Scenario: No inline code in the page
@@ -120,7 +132,7 @@ The app SHALL NOT use the browser's built-in alert, confirm or prompt dialogs, o
 - **THEN** the confirmation appears in the page and no browser dialog opens
 
 ### Requirement: Status announcements
-Each status announcement (completed moves, new cards, unblocked cards, connection changes) SHALL be added to the page's polite status region as an entry of its own and stay there for about 15 seconds, so that a later announcement never replaces an earlier one before it has been read.
+Each status announcement (completed moves, new cards, saved edits, unblocked cards, connection changes) SHALL be added to the page's polite status region as an entry of its own and stay there for about 15 seconds, so that a later announcement never replaces an earlier one before it has been read.
 
 #### Scenario: Two announcements at the same moment
 - **GIVEN** card `<c>` in `implement` is blocked only by `<a>`, which is in `verify`
@@ -133,6 +145,11 @@ Each status announcement (completed moves, new cards, unblocked cards, connectio
 - **WHEN** 20 seconds pass
 - **THEN** that entry is no longer in the status region
 
+#### Scenario: Saved edit announced while the panel is open
+- **GIVEN** the card panel for `<a>` is open and the user changed `Goal`
+- **WHEN** the user activates `Save` and the API answers 200
+- **THEN** the page's status region, read while the panel is still open, holds an entry containing `<a>` and `saved`
+
 ### Requirement: Notices region
 The notices SHALL be inside a region exposed to assistive technology with an accessible name containing `Notices`.
 
@@ -142,9 +159,14 @@ The notices SHALL be inside a region exposed to assistive technology with an acc
 - **THEN** the notice is inside a region whose name contains `Notices`
 
 ### Requirement: Page not found
-An address outside `/api/` that is neither `/`, `/index.html` nor `/boards/<key>` SHALL show text containing `Page not found` and no lanes.
+An address outside `/api/` that is neither `/`, `/index.html`, `/boards/<key>` nor `/boards/<key>/cards/<id>` SHALL show text containing `Page not found` and no lanes.
 
 #### Scenario: Unknown page address
 - **GIVEN** board `alpha` exists
 - **WHEN** the user opens `/settings`
+- **THEN** the page shows `Page not found` and no lane is shown
+
+#### Scenario: Unknown address under a board
+- **GIVEN** board `alpha` exists
+- **WHEN** the user opens `/boards/alpha/settings`
 - **THEN** the page shows `Page not found` and no lane is shown
