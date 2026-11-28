@@ -244,12 +244,12 @@ When the answer was saved and the move that follows is refused or gets no usable
 - **THEN** the answer is listed, `c1` shows no `Open question`, a notice containing `<a>` and `Could not reach the Kaban server` is shown, and on the board `<a>` is in `Needs input`
 
 ### Requirement: Answer saved, card not sent back
-When `Send answer and send back to <lane name>` has saved the answer but the move is then not sent, because the card was moved elsewhere meanwhile, a move of it is pending, or the live connection is lost, the panel SHALL keep the answer listed, show a notice whose text contains `not sent back`, and move keyboard focus to `New comment`.
+When `Send answer and send back to <lane name>` has saved the answer but the move is then not sent, because the card was moved elsewhere meanwhile, a move of it is pending, or the live connection is lost, the app SHALL keep the answer listed, show a notice in the Notices region, as for a refused move, whose text contains the card's id and `not sent back`, and move keyboard focus to `New comment`.
 
 #### Scenario: Card moved elsewhere while the answer is sent
 - **GIVEN** card `<a>` on `build` is in `needs-input` with `previous_lane` `propose` and the open question `c1`, its panel has loaded, and the checker holds the page's next `POST /api/v1/boards/build/cards/<a>/comments` before it reaches the server
 - **WHEN** the user answers `c1` with `Send answer and send back to Propose`, a client then moves `<a>` to `archive` through the API with actor `owner`, and once the page shows `<a>` in `Archive` the checker releases the held request, which the server answers 201
-- **THEN** the answer is listed, the page sends no move request, a notice containing `not sent back` is shown, `New comment` has keyboard focus, and on the board `<a>` is in `Archive`
+- **THEN** the answer is listed, the page sends no move request, the Notices region holds a notice containing `<a>` and `not sent back`, `New comment` has keyboard focus, and on the board `<a>` is in `Archive`
 
 ### Requirement: Refused answer moves nothing
 When an answer is refused or gets no usable answer, the panel SHALL send no move, keep the answer field with its text and its controls, and handle the refusal as "Comment refused or unanswered" says.
