@@ -53,7 +53,7 @@
             }
           },
           "403": {
-            "description": "The Origin of a POST is not loopback.",
+            "description": "The Origin of a POST or PATCH is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -173,7 +173,7 @@
             }
           },
           "403": {
-            "description": "The Origin of a POST is not loopback.",
+            "description": "The Origin of a POST or PATCH is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -274,7 +274,7 @@
             }
           },
           "403": {
-            "description": "The Origin of a POST is not loopback.",
+            "description": "The Origin of a POST or PATCH is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -541,7 +541,7 @@
             }
           },
           "403": {
-            "description": "The Origin of a POST is not loopback.",
+            "description": "The Origin of a POST or PATCH is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -577,6 +577,392 @@
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/boards/{board}/cards/{card_id}": {
+      "get": {
+        "summary": "Read Card",
+        "operationId": "read_card_api_v1_boards__board__cards__card_id__get",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          },
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Card Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Read Card Api V1 Boards  Board  Cards  Card Id  Get"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST or PATCH is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Edit Card",
+        "operationId": "edit_card_api_v1_boards__board__cards__card_id__patch",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          },
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Card Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Edit Card Api V1 Boards  Board  Cards  Card Id  Patch"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST or PATCH is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file was changed on the disk (the body then holds only `error`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaleBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "Each named field is replaced whole; `null` clears it (title cannot be).",
+                "properties": {
+                  "revision": {
+                    "minimum": 1,
+                    "title": "Revision",
+                    "type": "integer"
+                  },
+                  "actor": {
+                    "title": "Actor",
+                    "type": "string"
+                  },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Title"
+                  },
+                  "body": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Body"
+                  },
+                  "type": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Type"
+                  },
+                  "goal": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Goal"
+                  },
+                  "impact": {
+                    "anyOf": [
+                      {
+                        "maximum": 3,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Impact"
+                  },
+                  "urgency": {
+                    "anyOf": [
+                      {
+                        "maximum": 3,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Urgency"
+                  },
+                  "source": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Source"
+                  },
+                  "repo": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Repo"
+                  },
+                  "change": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Change"
+                  },
+                  "depends_on": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Depends On"
+                  },
+                  "ai_budget_usd": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Ai Budget Usd"
+                  },
+                  "external_ref": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "External Ref"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "actor"
+                ],
+                "title": "CardEdit",
+                "type": "object"
               }
             }
           }
@@ -651,7 +1037,7 @@
             }
           },
           "403": {
-            "description": "The Origin of a POST is not loopback.",
+            "description": "The Origin of a POST or PATCH is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -681,11 +1067,11 @@
             }
           },
           "409": {
-            "description": "The request clashes with existing data.",
+            "description": "The revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file was changed on the disk (the body then holds only `error`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/StaleBody"
                 }
               }
             }
@@ -714,6 +1100,18 @@
                   "actor": {
                     "title": "Actor",
                     "type": "string"
+                  },
+                  "revision": {
+                    "anyOf": [
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Revision"
                   }
                 },
                 "required": [
@@ -790,7 +1188,7 @@
             }
           },
           "403": {
-            "description": "The Origin of a POST is not loopback.",
+            "description": "The Origin of a POST or PATCH is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -847,6 +1245,32 @@
           "error"
         ],
         "title": "ErrorBody"
+      },
+      "StaleBody": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "StaleBody",
+        "description": "The body of a 409 on a route that takes a revision.\n\n`card`, the card as it is now, is present for a stale revision and absent when\nthe card's file was changed on the disk."
       }
     }
   }

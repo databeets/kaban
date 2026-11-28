@@ -11,7 +11,7 @@ import time
 from kaban_cli.errors import TimedOut
 from kaban_client.client import REQUEST_TIMEOUT, STREAM_TIMEOUT, Client
 from kaban_client.errors import ApiRefused, Unreachable
-from kaban_client.shapes import JsonObject
+from kaban_client.shapes import MOVED, JsonObject
 
 RETRY_SECONDS = 1.0
 SLACK = 0.05
@@ -82,7 +82,8 @@ def _attempt(
     def bounded_client() -> Client:
         return Client(address, timeout=deadline.limit(REQUEST_TIMEOUT))
 
-    with bounded_client().open_stream(board) as stream:
+    # Only moves are asked for, so an edit event is never even checked.
+    with bounded_client().open_stream(board, (MOVED,)) as stream:
         progress.heard = True
         remaining = deadline.remaining()
         if remaining is not None:
@@ -95,7 +96,11 @@ def _attempt(
                 # Checked after every event, whatever it is about; the caller
                 # sees the time is up and gives up.
                 raise Unreachable(address, "the time limit is reached")
-            if event["card"] == card_id and event["lane"] == lane:
+            # Only a move can put a card in a lane. An edit event that names
+            # the lane (the card is already there) is not what is waited for.
+            # A move without `kind` is a move, as the stream's check allows.
+            moved = event.get("kind", MOVED) == MOVED
+            if moved and event["card"] == card_id and event["lane"] == lane:
                 # The card was in the lane, whatever has happened since: print
                 # it as the list shows it now.
                 card, _ = _locate(bounded_client(), board, card_id, lane)

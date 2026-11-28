@@ -153,12 +153,51 @@ kaban card add "Fix the login page" --body "The button does nothing."
 kaban card add "Write tests" --type duty:triage --impact 2 --urgency 3 --depends-on task-0001
 echo "A longer text" | kaban card add "From a pipe" --body-file -
 kaban card list --lane inbox                   # id, lane and title per card
+kaban card show task-0001                      # every field, then the body
+kaban card edit task-0001 --title "Fix the login form" --latest
+kaban card edit task-0001 --body-file - --revision 1 < notes.md
+kaban card edit task-0001 --clear goal --clear depends-on --revision 2
 kaban card move task-0001 needs_input          # id, lane and revision
+kaban card move task-0001 approve --revision 3 # refused (exit 5) if the card has changed since
 kaban card wait task-0001 approve --timeout 600  # returns once the card is in the lane
-kaban watch                                    # one line per card move, as they happen
+kaban watch                                    # one line per card move or edit, as they happen
 ```
 
-`card add` also takes `--goal`, `--source`, `--repo`, `--change`, `--external-ref`, `--ai-budget-usd` and a repeatable `--depends-on`. Lane names are accepted in any letter case with `_` or a space for `-`, so `needs_input` and `"Needs input"` both mean `needs-input`; the server judges the result. `watch` follows one board (`--board` or `KABAN_BOARD`) unless `--all-boards` is given, and ends with exit code 3 when the connection is lost, because the stream has no replay: restart it and read the card list again.
+`card show` prints one `name: value` line for each of the 18 card fields (`-` for one that is not set), then an empty line and the whole body. Line feeds and tabs in the body are kept, other control characters are escaped as everywhere in text output; a card with no body prints the field lines only:
+
+```
+id: task-0001
+board: factory
+title: Fix the login form
+lane: needs-input
+type: -
+goal: -
+impact: 2
+urgency: -
+source: -
+repo: -
+change: -
+depends_on: -
+ai_budget_usd: -
+external_ref: -
+revision: 4
+lane_revision: 3
+created: 2026-11-28T09:00:00Z
+updated: 2026-11-28T10:12:03Z
+
+The button does nothing.
+```
+
+`card edit` changes only the fields it is given: `--title`, the field options of `card add`, `--body` or `--body-file` (a path, or `-` for standard input), and `--clear <field>`, repeatable, which empties an optional field (`goal`, `depends-on`, `ai-budget-usd`, `external-ref`, and the others of the field options; `_` may stand for `-`). Title and body cannot be cleared, and a field cannot be set and cleared in one command. Empty contents from `--body-file` are refused (an empty pipe would otherwise wipe a card's text); to empty a body on purpose, use `--body ""`. Every edit must say what it is based on, with exactly one of `--revision N` (refused with exit code 5 if the card is no longer at revision N) and `--latest` (the client reads the card and then writes). **`--latest` is checked only against a change between the client's own read and its write**, so an agent that read a card, decided, and then edits passes the revision it read with `--revision`, never `--latest`. An edit that changes nothing succeeds and says `unchanged`; the text line otherwise is the id, the lane and `revision <n>`. `card move` takes an optional `--revision N` in the same way.
+
+A conflict (exit code 5) from a stale revision carries the card as it is now: with `--json` the error object on standard error has a third key, `card`, holding the card as the server sent it, so a script can merge and retry; in text the line ends with `(the card is now at revision 4)`. A 409 without a `card` key means the card's file was changed by hand on the server, and no retry with a newer revision will help until that is sorted out.
+
+```
+$ kaban card edit task-0001 --title "Late" --revision 1 --json
+{"error":"...","status":409,"card":{"id":"task-0001","title":"Fix the login form","revision":4, ...}}
+```
+
+`card add` also takes `--goal`, `--source`, `--repo`, `--change`, `--external-ref`, `--ai-budget-usd` and a repeatable `--depends-on`. Lane names are accepted in any letter case with `_` or a space for `-`, so `needs_input` and `"Needs input"` both mean `needs-input`; the server judges the result. `watch` prints a line for each edit too: the same first three columns as a move (time, board, card), then `updated` where a move has its old lane, then the lane, the actor and the changed field names joined by `,`; `cut -f5` is the lane for both. With `--json` it prints each event as received, so a script that read only moves must now branch on `kind` (`card.moved` or `card.updated`). `card wait` still ends only on a move. `watch` follows one board (`--board` or `KABAN_BOARD`) unless `--all-boards` is given, and ends with exit code 3 when the connection is lost, because the stream has no replay: restart it and read the card list again.
 
 A value follows its option after a space or `=` (a short option glued to its value, `-balpha`, is refused), and is always taken as it is, also when it starts with `-` (`--body "-v"`). Any other argument that starts with `-` must be an option (`-WIP`, `-5` and `-` are refused with exit code 2); text that starts with `-` goes after `--`, which comes after the command and its options (a `--` before the command is refused): `kaban card add --board factory -- "-WIP"`. With `--json`, standard output is only ever the API's JSON, so `--help` together with `--json` is a usage error (exit code 2). Text that cannot be encoded as UTF-8 in an argument is also a usage error.
 

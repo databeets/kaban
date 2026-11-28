@@ -5,6 +5,7 @@ server. It is the only place that proves the keys the client reads from
 response bodies, which the OpenAPI document does not describe.
 """
 
+import io
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -38,11 +40,16 @@ def free_port() -> int:
 
 
 @pytest.fixture(scope="module")
-def server_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+def data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("data")
+
+
+@pytest.fixture(scope="module")
+def server_url(data_dir: Path) -> Iterator[str]:
     port = free_port()
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith("KABAN_")},
-        "KABAN_DATA_DIR": str(tmp_path_factory.mktemp("data")),
+        "KABAN_DATA_DIR": str(data_dir),
         "KABAN_PORT": str(port),
     }
     process = subprocess.Popen(
@@ -201,3 +208,140 @@ def test_watch_receives_a_move_from_the_real_server(
     finally:
         process.terminate()
         process.communicate()
+
+
+def as_json(result: Run) -> dict[str, Any]:
+    parsed: dict[str, Any] = json.loads(result.out)
+    return parsed
+
+
+def test_show_and_edit_against_the_real_server(
+    capsys: pytest.CaptureFixture[str],
+    server_url: str,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def go(*argv: str) -> Run:
+        return kaban(capsys, server_url, *argv, "--board", "editing")
+
+    assert kaban(capsys, server_url, "board", "create", "editing", "Editing").code == 0
+    added = as_json(
+        go("card", "add", "Old", "--goal", "g1", "--body", "Steps", "--json")
+    )
+    card_id = added["id"]
+
+    # card show: text, then JSON equal to what the API holds
+    shown = go("card", "show", card_id)
+    assert shown.code == 0
+    lines = shown.out.splitlines()
+    assert lines[:4] == [
+        f"id: {card_id}",
+        "board: editing",
+        "title: Old",
+        "lane: inbox",
+    ]
+    assert "goal: g1" in lines and "impact: -" in lines and len(lines) == 18 + 2
+    assert lines[18:] == ["", "Steps"]
+    shown_json = as_json(go("card", "show", card_id, "--json"))
+    assert shown_json == {**added, "body": "Steps"}
+    assert go("card", "show", "task-999999").code == 4
+
+    # an edit at a stated revision
+    first = go("card", "edit", card_id, "--title", "New", "--revision", "1")
+    assert first.out == f"{card_id}\tinbox\trevision 2\n"
+
+    # an edit at the latest revision, with the body from standard input
+    monkeypatch.setattr(
+        "sys.stdin", io.TextIOWrapper(io.BytesIO(b"Decision: use files.\n"))
+    )
+    second = go("card", "edit", card_id, "--latest", "--body-file", "-", "--json")
+    assert second.code == 0 and as_json(second)["revision"] == 3
+    assert as_json(go("card", "show", card_id, "--json"))["body"] == (
+        "Decision: use files.\n"
+    )
+
+    # a clear, and an edit that changes nothing
+    cleared = as_json(
+        go("card", "edit", card_id, "--latest", "--clear", "goal", "--json")
+    )
+    assert cleared["goal"] is None and cleared["revision"] == 4
+    same = go("card", "edit", card_id, "--latest", "--title", "New")
+    assert same.out == f"{card_id}\tinbox\trevision 4\tunchanged\n"
+
+    # a stale edit: exit 5, and the error holds the card the API has
+    stale = go("card", "edit", card_id, "--title", "Late", "--revision", "1", "--json")
+    assert (stale.code, stale.out) == (5, "")
+    error = json.loads(stale.err)
+    assert set(error) == {"error", "status", "card"} and error["status"] == 409
+    assert error["card"] == as_json(go("card", "show", card_id, "--json"))
+    assert error["card"]["title"] == "New" and error["card"]["revision"] == 4
+    text = go("card", "edit", card_id, "--title", "Late", "--revision", "1")
+    assert text.code == 5 and "(the card is now at revision 4)" in text.err
+
+    # a stale move, then a current one
+    assert go("card", "move", card_id, "propose", "--revision", "3").code == 5
+    moved = go("card", "move", card_id, "propose", "--revision", "4")
+    assert moved.out == f"{card_id}\tpropose\trevision 5\n"
+
+    # a card file changed by hand: 409 with no card in the error
+    other = as_json(go("card", "add", "Hand", "--body", "x", "--json"))
+    file = data_dir / "boards" / "editing" / "cards" / f"{other['id']}.md"
+    file.write_text(file.read_text(encoding="utf-8") + "by hand\n", encoding="utf-8")
+    conflict = go(
+        "card", "edit", other["id"], "--title", "X", "--revision", "1", "--json"
+    )
+    assert (conflict.code, conflict.out) == (5, "")
+    assert set(json.loads(conflict.err)) == {"error", "status"}
+
+
+def test_watch_receives_an_edit_from_the_real_server(
+    capsys: pytest.CaptureFixture[str], server_url: str
+) -> None:
+    kaban(capsys, server_url, "board", "create", "edited", "Edited")
+    card = json.loads(
+        kaban(capsys, server_url, "card", "add", "E", "--board", "edited", "--json").out
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env["KABAN_URL"] = server_url
+    process = subprocess.Popen(
+        [sys.executable, "-m", "kaban_cli", "watch", "--board", "edited", "--json"],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    lines: list[str] = []
+    assert process.stdout is not None
+    reader = threading.Thread(target=lambda: lines.append(process.stdout.readline()))  # type: ignore[union-attr]
+    reader.start()
+    try:
+        # As above: keep editing until `watch` has subscribed and reports one.
+        deadline = time.monotonic() + 20
+        number = 0
+        while not lines and time.monotonic() < deadline:
+            number += 1
+            edited = kaban(
+                capsys, server_url, "card", "edit", card["id"], "--latest",
+                "--title", f"E{number}", "--board", "edited",
+            )  # fmt: skip
+            assert edited.code == 0
+            reader.join(0.3)
+        assert lines, "watch printed nothing"
+        event = json.loads(lines[0])
+        assert event["kind"] == "card.updated" and event["card"] == card["id"]
+        assert event["fields"] == ["title"] and event["actor"] == "agent:e2e"
+    finally:
+        process.terminate()
+        process.communicate()
+
+
+def test_the_saved_api_description_is_what_the_real_server_serves(
+    server_url: str,
+) -> None:
+    """Fails when the server's API has changed and the snapshot was not
+    refreshed with `scripts/snapshot_openapi.py`."""
+    with urllib.request.urlopen(f"{server_url}/api/openapi.json", timeout=10) as reply:
+        served = json.load(reply)
+    saved = json.loads(
+        (Path(__file__).parent / "openapi.snapshot.json").read_text(encoding="utf-8")
+    )
+    assert served == saved

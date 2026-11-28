@@ -206,3 +206,82 @@ def test_sigint_exits_0_even_when_the_shell_started_it_ignoring_sigint(
         guard.cancel()
         process.kill()
         process.communicate()
+
+
+# Edit events share the stream with moves
+
+
+def message(kind: str, data: dict[str, object]) -> bytes:
+    return f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+MOVED: dict[str, object] = {
+    "kind": "card.moved",
+    "at": "2026-11-28T10:12:03Z",
+    "board": "factory",
+    "card": "task-0042",
+    "from": "inbox",
+    "lane": "propose",
+    "actor": "agent:triage",
+}
+UPDATED: dict[str, object] = {
+    "kind": "card.updated",
+    "at": "2026-11-28T10:13:40Z",
+    "board": "factory",
+    "card": "task-0042",
+    "lane": "propose",
+    "actor": "agent:orchestrator",
+    "fields": ["body", "goal"],
+}
+COMMENTED: dict[str, object] = {
+    "kind": "card.commented",
+    "board": "factory",
+    "card": "task-0042",
+}
+
+
+def mixed_stream(stand_in: MakeStandIn) -> StandIn:
+    def script(write: Writer) -> None:
+        write(b": open\n\n")
+        write(message("card.moved", MOVED))
+        write(message("card.commented", COMMENTED))
+        write(message("card.updated", UPDATED))
+
+    return stand_in(Reply(200, content_type="text/event-stream", stream=script))
+
+
+def test_an_edit_is_a_line_with_updated_where_a_move_has_its_old_lane(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    result = run(capsys, "watch", "--all-boards", url=mixed_stream(stand_in).url)
+    moved, edited = (line.split("\t") for line in result.out.splitlines())
+    assert moved == [
+        "2026-11-28T10:12:03Z", "factory", "task-0042", "inbox", "propose",
+        "agent:triage",
+    ]  # fmt: skip
+    assert edited == [
+        "2026-11-28T10:13:40Z", "factory", "task-0042", "updated", "propose",
+        "agent:orchestrator", "body,goal",
+    ]  # fmt: skip
+    assert result.out.count("\n") == 2  # nothing for the comment message
+
+
+def test_json_lines_are_the_events_as_received_in_stream_order(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = mixed_stream(stand_in)
+    result = run(capsys, "watch", "--all-boards", "--json", url=server.url)
+    assert [json.loads(line) for line in result.out.splitlines()] == [MOVED, UPDATED]
+
+
+def test_a_field_name_in_an_edit_line_is_escaped(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    edit = UPDATED | {"fields": [f"a{chr(0x1B)}"]}
+
+    def script(write: Writer) -> None:
+        write(message("card.updated", edit))
+
+    server = stand_in(Reply(200, content_type="text/event-stream", stream=script))
+    result = run(capsys, "watch", "--all-boards", url=server.url)
+    assert chr(0x1B) not in result.out and result.out.endswith("\ta\\u001b\n")

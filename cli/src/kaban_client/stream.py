@@ -13,10 +13,12 @@ from types import TracebackType
 from typing import Self
 
 from kaban_client.errors import UnexpectedAnswer, Unreachable
-from kaban_client.shapes import JsonObject, check_event, parse_json
+from kaban_client.shapes import MOVED, UPDATED, JsonObject, check_event, parse_json
 from kaban_client.watchdog import Watchdog
 
-EVENT_TYPE = "card.moved"
+# The message types this client knows. Any other type is skipped, so a later
+# server that adds a kind does not break `watch`.
+EVENT_TYPES = (MOVED, UPDATED)
 
 
 def _field(line: str) -> tuple[str, str]:
@@ -26,8 +28,10 @@ def _field(line: str) -> tuple[str, str]:
     return name, value.removeprefix(" ")
 
 
-def parse_events(lines: Iterable[bytes]) -> Iterator[JsonObject]:
-    """Yield the data of every `card.moved` message, in order.
+def parse_events(
+    lines: Iterable[bytes], types: tuple[str, ...] = EVENT_TYPES
+) -> Iterator[JsonObject]:
+    """Yield the data of every `card.moved` and `card.updated` message, in order.
 
     A message is the `event:` and `data:` lines up to a blank line. Comment
     lines (starting with `:`), other fields and messages of another type are
@@ -41,8 +45,8 @@ def parse_events(lines: Iterable[bytes]) -> Iterator[JsonObject]:
         except UnicodeDecodeError:
             raise UnexpectedAnswer("the event stream is not UTF-8 text") from None
         if line == "":
-            if event_type == EVENT_TYPE and data:
-                yield _event_object("\n".join(data))
+            if event_type in types and data:
+                yield _event_object(event_type, "\n".join(data))
             event_type, data = "", []
         elif line.startswith(":"):
             continue
@@ -54,14 +58,14 @@ def parse_events(lines: Iterable[bytes]) -> Iterator[JsonObject]:
                 data.append(value)
 
 
-def _event_object(text: str) -> JsonObject:
+def _event_object(event_type: str, text: str) -> JsonObject:
     try:
         parsed = parse_json(text)
     except ValueError:
         raise UnexpectedAnswer("an event's data is not JSON") from None
     if not isinstance(parsed, dict):
         raise UnexpectedAnswer("an event's data is not a JSON object")
-    return check_event(parsed)
+    return check_event(event_type, parsed)
 
 
 class EventStream:
@@ -73,6 +77,7 @@ class EventStream:
         sock: socket,
         response: HTTPResponse,
         read_timeout: float,
+        types: tuple[str, ...] = EVENT_TYPES,
     ) -> None:
         self._address = address
         # Kept apart from the connection object, which lets go of its socket
@@ -80,7 +85,7 @@ class EventStream:
         self._sock = sock
         self._response = response
         self._read_timeout = read_timeout
-        self._events = parse_events(iter(response.readline, b""))
+        self._events = parse_events(iter(response.readline, b""), types)
         self._watchdog: Watchdog | None = None
 
     def shut_down_after(self, seconds: float) -> None:

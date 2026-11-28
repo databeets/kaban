@@ -4,6 +4,7 @@ It stands in for a Kaban server, so the client is tested over a real socket.
 Answers are close-delimited (HTTP/1.0), which keeps the stand-in simple.
 """
 
+import contextlib
 import json
 import threading
 from collections.abc import Callable
@@ -53,6 +54,11 @@ class StandIn:
 
         class RequestHandler(BaseHTTPRequestHandler):
             def _answer(self) -> None:
+                # The client may have given up on the answer, as some tests make it.
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                    self._serve()
+
+            def _serve(self) -> None:
                 length = int(self.headers.get("Content-Length", "0"))
                 seen = Seen(
                     self.command,
@@ -84,7 +90,7 @@ class StandIn:
                 self.wfile.write(data)
                 self.wfile.flush()
 
-            do_GET = do_POST = _answer
+            do_GET = do_POST = do_PATCH = _answer
 
             def log_message(self, format: str, *args: object) -> None:
                 pass

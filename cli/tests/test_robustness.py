@@ -175,9 +175,9 @@ def test_not_utf8_as_json_and_in_the_settings(
 
 # Built from code points, so no raw control character sits in this file.
 ESC, BEL, C1, OVERRIDE, TAB, LF = (chr(c) for c in (0x1B, 0x07, 0x9B, 0x202E, 9, 10))
-ISOLATE, MARK = chr(0x2066), chr(0x200E)
+ISOLATE, MARK = chr(0x2066), chr(0x200E)  # the mark is now escaped too
 EVIL = f"ok{ESC}[31m red {OVERRIDE}evil{BEL} {C1} {ISOLATE}done{TAB}tab{MARK}"
-ESCAPED = "ok\\u001b[31m red \\u202eevil\\u0007 \\u009b \\u2066done\\u0009tab" + MARK
+ESCAPED = "ok\\u001b[31m red \\u202eevil\\u0007 \\u009b \\u2066done\\u0009tab\\u200e"
 
 
 def test_text_output_writes_dangerous_characters_out(

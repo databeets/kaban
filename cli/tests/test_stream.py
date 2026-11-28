@@ -73,6 +73,52 @@ def test_event_data_that_is_not_an_event_is_unexpected(data: str) -> None:
         list(parse_events(lines(raw)))
 
 
+def updated(card: str, fields: object = ["body"], **extra: object) -> dict[str, object]:
+    data = event(card, "inbox", kind="card.updated", fields=fields)
+    del data["from"]  # an edit has no previous lane
+    data.update(extra)
+    return data
+
+
+def test_edits_and_moves_come_out_in_order_and_other_messages_do_not() -> None:
+    moved = event("task-1", "inbox", kind="card.moved")
+    edited = updated("task-1")
+    raw = (
+        message(moved, "card.moved")
+        + b": a comment\n\n"
+        + message({"kind": "card.commented", "card": "task-1"}, "card.commented")
+        + message(edited, "card.updated")
+    )
+    assert list(parse_events(lines(raw))) == [moved, edited]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {k: v for k, v in updated("t").items() if k != "fields"},
+        updated("t", fields="body"),
+        updated("t", fields=["body", 1]),
+        updated("t", kind="card.moved"),
+        {k: v for k, v in updated("t").items() if k != "kind"},
+    ],
+    ids=[
+        "no-fields",
+        "fields-text",
+        "fields-mixed",
+        "wrong-kind",
+        "no-kind",
+    ],
+)
+def test_a_malformed_edit_event_is_unexpected(data: dict[str, object]) -> None:
+    with pytest.raises(UnexpectedAnswer):
+        list(parse_events(lines(message(data, "card.updated"))))
+
+
+def test_a_move_claiming_to_be_an_edit_is_unexpected() -> None:
+    with pytest.raises(UnexpectedAnswer):
+        list(parse_events(lines(message(updated("t"), "card.moved"))))
+
+
 def stream_reply(script: Callable[[Writer], None]) -> Reply:
     return Reply(200, content_type="text/event-stream", stream=script)
 
@@ -198,3 +244,14 @@ def test_a_status_line_then_trickling_headers_are_unreachable_not_unexpected() -
         Client(f"http://127.0.0.1:{port}", timeout=0.5).open_stream()
     assert 0.4 < time.monotonic() - started < 3
     listener.close()
+
+
+def test_an_edit_event_with_a_from_key_is_accepted() -> None:
+    data = updated("t", **{"from": None})  # only the keys relied on are checked
+    assert list(parse_events(lines(message(data, "card.updated")))) == [data]
+
+
+def test_a_malformed_edit_is_skipped_when_only_moves_are_asked_for() -> None:
+    moved = event("t", "inbox", kind="card.moved")
+    raw = message({"kind": "card.updated"}, "card.updated") + message(moved)
+    assert list(parse_events(lines(raw), ("card.moved",))) == [moved]

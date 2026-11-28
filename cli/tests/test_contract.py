@@ -22,10 +22,13 @@ CALLS = [
     ("post", "/api/v1/boards"),
     ("get", "/api/v1/boards/{board}/cards"),
     ("post", "/api/v1/boards/{board}/cards"),
+    ("get", "/api/v1/boards/{board}/cards/{card_id}"),
+    ("patch", "/api/v1/boards/{board}/cards/{card_id}"),
     ("post", "/api/v1/boards/{board}/cards/{card_id}/move"),
     ("get", "/api/v1/events/stream"),
 ]
 CREATE_CARD = ("post", "/api/v1/boards/{board}/cards")
+EDIT_CARD = ("patch", "/api/v1/boards/{board}/cards/{card_id}")
 MOVE_CARD = ("post", "/api/v1/boards/{board}/cards/{card_id}/move")
 
 
@@ -49,8 +52,12 @@ def problems(document: dict[str, Any]) -> list[str]:
     sent = set(request_properties(document, CREATE_CARD))
     if sent != wanted:
         found.append(f"create-card properties differ: {sorted(sent ^ wanted)}")
+    edit_wanted = {"revision", "actor", "title", "body", *CARD_FIELDS}
+    edit_sent = set(request_properties(document, EDIT_CARD))
+    if edit_sent != edit_wanted:
+        found.append(f"edit-card properties differ: {sorted(edit_sent ^ edit_wanted)}")
     move = request_properties(document, MOVE_CARD)
-    if set(move) != {"lane", "actor"}:
+    if set(move) != {"lane", "actor", "revision"}:
         found.append(f"move properties are {sorted(move)}")
     for lane in move.get("lane", {}).get("enum", []):
         if normalise_lane(lane) != lane:
@@ -96,9 +103,29 @@ def test_a_renamed_path_is_caught() -> None:
     ]
 
 
+def test_an_extra_edit_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    request_properties(document, EDIT_CARD)["colour"] = {"type": "string"}
+    assert any("edit-card" in problem for problem in problems(document))
+
+
+def test_a_missing_edit_method_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del document["paths"]["/api/v1/boards/{board}/cards/{card_id}"]["patch"]
+    assert problems(document) == [
+        "missing: PATCH /api/v1/boards/{board}/cards/{card_id}"
+    ]
+
+
+def test_a_missing_move_revision_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del request_properties(document, MOVE_CARD)["revision"]
+    assert any("move properties" in problem for problem in problems(document))
+
+
 def test_an_extra_move_property_is_caught() -> None:
     document = copy.deepcopy(snapshot())
-    request_properties(document, MOVE_CARD)["revision"] = {"type": "integer"}
+    request_properties(document, MOVE_CARD)["colour"] = {"type": "string"}
     assert any("move properties" in problem for problem in problems(document))
 
 

@@ -86,7 +86,8 @@ def main(
         output.print_error(str(error), None, as_json)
         return TIMED_OUT
     except ClientError as error:
-        output.print_error(error.message, error.status, as_json)
+        card = error.card if isinstance(error, ApiRefused) else None
+        output.print_error(error.message, error.status, as_json, card=card)
         return _exit_code(error)
     except KeyboardInterrupt:
         return INTERRUPTED

@@ -46,6 +46,8 @@ def _record(item: Any, strings: tuple[str, ...], present: tuple[str, ...] = ()) 
 BOARD = ("key", "name")
 CARD = ("id", "lane", "title")
 EVENT = ("at", "board", "card", "lane", "actor")
+MOVED = "card.moved"
+UPDATED = "card.updated"
 
 
 def check_boards(body: JsonObject) -> JsonObject:
@@ -71,10 +73,38 @@ def check_board(body: JsonObject) -> JsonObject:
 def check_card(body: JsonObject) -> JsonObject:
     if not _record(body, CARD, ("revision",)):
         raise UnexpectedAnswer("the answer is not a card")
+    revision = body["revision"]
+    # `True` is an `int` in Python, and is not a revision.
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
+        raise UnexpectedAnswer("the card's revision is not a positive integer")
     return body
 
 
-def check_event(body: JsonObject) -> JsonObject:
-    if not _record(body, EVENT, ("from",)):
+def check_card_with_body(body: JsonObject) -> JsonObject:
+    """A card read on its own, which the API always answers with its `body`."""
+    check_card(body)
+    if not isinstance(body.get("body"), str):
+        raise UnexpectedAnswer("the card has no body")
+    return body
+
+
+def check_event(event_type: str, body: JsonObject) -> JsonObject:
+    """Check the data of a stream message of type `event_type` (`card.moved`
+    or `card.updated`): the keys that kind has, and that the data says the same
+    kind as the message, so a message cannot claim one kind and carry another."""
+    # A move without `kind` is accepted, as before the key was relied on; an
+    # edit has no such past, so a missing `kind` fails there.
+    if body.get("kind", MOVED) != event_type:
+        raise UnexpectedAnswer("a stream message is not the event it says it is")
+    if event_type == UPDATED:
+        fields = body.get("fields")
+        valid = (
+            _record(body, EVENT)
+            and isinstance(fields, list)
+            and all(isinstance(name, str) for name in fields)
+        )
+    else:
+        valid = _record(body, EVENT, ("from",))
+    if not valid:
         raise UnexpectedAnswer("a stream message is not a card event")
     return body

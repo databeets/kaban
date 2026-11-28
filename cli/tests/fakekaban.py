@@ -54,6 +54,25 @@ class FakeKaban:
         data = json.dumps(event)
         self._send(f"event: card.moved\nid: {event['id']}\ndata: {data}\n\n".encode())
 
+    def announce_edit(self, card_id: str, lane: str) -> None:
+        """Send a `card.updated` event for a card that is in `lane`."""
+        self._counter += 1
+        event = {
+            "id": f"e{self._counter}",
+            "at": "2026-01-01T00:00:00Z",
+            "source": "board",
+            "kind": "card.updated",
+            "board": self.board,
+            "card": card_id,
+            "lane": lane,
+            "fields": ["title"],
+            "revision": self._counter,
+            "key": f"{card_id}:updated:{self._counter}",
+            "actor": "agent:test",
+        }
+        data = json.dumps(event)
+        self._send(f"event: card.updated\nid: {event['id']}\ndata: {data}\n\n".encode())
+
     def drop_streams(self) -> None:
         """End every open stream, as a stopped server does."""
         self._send(None)
