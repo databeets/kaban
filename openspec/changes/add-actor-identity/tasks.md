@@ -73,8 +73,8 @@ The black-box checks are written by a separate verifier from the delta specs. Th
 
 ## 6. Integration
 
-- [ ] 6.1 With identity off, run the server gate, the client gate and the web gate on the finished tree. Start the server on a copy of a data directory written before this change. Verify that the existing tests pass unmodified, that a `curl` create and move with `"actor": "owner"` and no header behave as before, and that the card files are byte-for-byte unchanged apart from the moved card.
-- [ ] 6.2 With identity on, run a server with `KABAN_WEB_DIR=web/dist` and a tokens file outside the data directory holding tokens for `owner` and `dispatcher`, and create board `docs` with the `document-review` example with the owner's token. Then:
+- [x] 6.1 With identity off, run the server gate, the client gate and the web gate on the finished tree. Start the server on a copy of a data directory written before this change. Verify that the existing tests pass unmodified, that a `curl` create and move with `"actor": "owner"` and no header behave as before, and that the card files are byte-for-byte unchanged apart from the moved card.
+- [x] 6.2 With identity on, run a server with `KABAN_WEB_DIR=web/dist` and a tokens file outside the data directory holding tokens for `owner` and `dispatcher`, and create board `docs` with the `document-review` example with the owner's token. Then:
   - with `curl`, try the dispatcher's token on `awaiting-decision` to `decided`, with `"actor": "owner"` and without an actor (both 403);
   - make the same move with the owner's token (200);
   - walk a card with `kaban` using `KABAN_TOKEN_FILE`;
