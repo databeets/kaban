@@ -31,3 +31,17 @@ def test_no_module_imports_the_server_or_its_libraries() -> None:
 def test_the_core_does_not_import_the_command_line() -> None:
     for path in (SRC / "kaban_client").glob("*.py"):
         assert "kaban_cli" not in imported_modules(path), path.name
+
+
+def test_the_core_imports_neither_the_command_line_nor_the_mcp_program() -> None:
+    for path in (SRC / "kaban_client").glob("*.py"):
+        assert {"kaban_cli", "kaban_mcp"} & imported_modules(path) == set(), path.name
+
+
+def test_the_mcp_program_does_no_argument_parsing_or_printing() -> None:
+    files = list((SRC / "kaban_mcp").glob("*.py"))
+    assert files
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        assert "argparse" not in imported_modules(path), path.name
+        assert "kaban_cli.output" not in text and "kaban_cli.commands" not in text

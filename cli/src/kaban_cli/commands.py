@@ -532,3 +532,27 @@ def whoami(args: argparse.Namespace, env: Environment) -> None:
     with _token_hint(token):
         answer = client.whoami()
     output.print_result(answer, args.json, output.whoami_line)
+
+
+# The MCP program (add-mcp-server)
+
+
+def mcp(args: argparse.Namespace, env: Environment) -> None:
+    """Build the session (every start-up refusal is a `UsageError`, before
+    anything is read or sent), then serve until standard input ends."""
+    if args.json:
+        raise UsageError(
+            "mcp writes protocol messages on standard output; --json does not apply"
+        )
+    session = settings.mcp_session(
+        url=args.url,
+        board=args.board,
+        all_boards=args.all_boards,
+        card=args.card,
+        run=args.mcp_run,
+        actor=args.actor,
+        env=env,
+    )
+    from kaban_mcp.serve import run  # only now: the command line stays light
+
+    run(session)

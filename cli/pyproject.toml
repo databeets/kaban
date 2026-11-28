@@ -23,7 +23,7 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/kaban_client", "src/kaban_cli"]
+packages = ["src/kaban_client", "src/kaban_cli", "src/kaban_mcp"]
 
 [tool.uv]
 exclude-newer = "2026-11-13T00:00:00Z"
