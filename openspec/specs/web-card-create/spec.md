@@ -7,7 +7,7 @@ Lets the user add a card to the shown board's Inbox with its title and key field
 ## Requirements
 
 ### Requirement: Open the composer
-Activating the control named `New card`, or pressing the `N` key while keyboard focus is not in a text field and no gate confirmation, move menu or card panel is open, SHALL open the add-card composer at the top of lane `Inbox` with keyboard focus in its `Title` field. Pressing Escape in the composer SHALL close it without sending anything.
+Activating the control named `New card`, or pressing the `N` key while keyboard focus is not in a text field and no gate confirmation, move menu or card panel is open, SHALL open the add-card composer at the top of the board's start lane (`Inbox` on a board with the default workflow), opening that lane first if it is a closed rail, with keyboard focus in its `Title` field. Pressing Escape in the composer SHALL close it without sending anything.
 
 #### Scenario: Open with the button
 - **GIVEN** the user is on `/boards/alpha`
@@ -43,6 +43,16 @@ Activating the control named `New card`, or pressing the `N` key while keyboard 
 - **GIVEN** the card panel for card `<a>` is open with keyboard focus on its heading, and the composer is closed
 - **WHEN** the user presses `N`
 - **THEN** no composer opens and the card panel is still open
+
+#### Scenario: Composer in the start lane
+- **GIVEN** the user is on `/boards/docs` (see `web-board-workflow`)
+- **WHEN** the user activates `New card`
+- **THEN** a composer is shown in lane `Drafted` and its `Title` field has keyboard focus
+
+#### Scenario: Start lane shown as a rail
+- **GIVEN** board `queue1` was created with the `document-review` example in which the lane `drafted` has the display `rail`, and the user is on `/boards/queue1` with the `Drafted` rail closed
+- **WHEN** the user activates `New card`
+- **THEN** the `Drafted` rail is open and shows the composer, and its `Title` field has keyboard focus
 
 ### Requirement: Composer fields
 The composer SHALL show the fields `Title`, `Type` (none, `change`, `note` or `duty`, with a `Duty name` field for `duty`), `Goal`, `Impact` and `Urgency` (each none, 1, 2 or 3), and hold `Repo`, `Source` and `Depends on` behind `More fields` (next requirement). `Depends on` SHALL let the user pick cards of the shown board by id or title, each at most once, and remove a picked card.
@@ -164,7 +174,7 @@ The composer SHALL send nothing and show a message at the field when the title i
 - **THEN** the page shows a message at `Duty name` and the API receives no card create
 
 ### Requirement: New card shown
-When the create is sent, the composer SHALL stay open with its fields cleared and focus in `Title`, and keep whatever is typed while the create is waiting. On a 201 answer the app SHALL show the returned card once in lane `Inbox`, in its place by card number, increase the Inbox count by one, and not mark that card `updated`.
+When the create is sent, the composer SHALL stay open with its fields cleared and focus in `Title`, and keep whatever is typed while the create is waiting. On a 201 answer the app SHALL show the returned card once in the lane the answer names (the board's start lane), in its place by card number, increase that lane's count by one, and not mark that card `updated`.
 
 #### Scenario: Card appears and the composer is ready again
 - **GIVEN** lane `Inbox` on `/boards/alpha` shows count 2 and the composer is open
@@ -186,6 +196,11 @@ When the create is sent, the composer SHALL stay open with its fields cleared an
 - **GIVEN** the live connection is up on `/boards/alpha`
 - **WHEN** the user adds a card titled `Mine` and, at the same moment, a client outside the page creates a card titled `Theirs` on `alpha`
 - **THEN** within two seconds both are in `Inbox`, `Theirs` is marked `updated` and `Mine` is not
+
+#### Scenario: New card on a document review board
+- **GIVEN** the composer is open on `/boards/docs` and lane `Drafted` shows count 0
+- **WHEN** the user adds a card titled `Storage design review` and the API answers 201
+- **THEN** the API received a create with body `{"title": "Storage design review", "actor": "owner"}`, and lane `Drafted` shows that card exactly once and count 1
 
 ### Requirement: Refused or failed create
 When the API refuses the create with any status, or gives no answer within 10 seconds, or the connection fails, the app SHALL add no card, put the values that were sent back into the composer unless the user has typed into it since (then what they typed stays untouched), and show a notice that names the refused card by its title and contains the API's `error` text, or `Could not reach the Kaban server` when there was no answer.
@@ -215,3 +230,30 @@ When the API refuses the create with any status, or gives no answer within 10 se
 - **GIVEN** the API holds the next card create without answering
 - **WHEN** the user adds a card titled `Something` and, while it waits, types `Other` into `Title`
 - **THEN** no later than 11 seconds after submitting, `Title` contains `Other` and a notice containing `Something` and `Could not reach the Kaban server` is shown
+
+### Requirement: Composer in a start lane shown as a rail
+When the composer opens, and when a replacement of the board's workflow changes the start lane or how it is drawn while the composer is open, a start lane shown as a rail SHALL be open and SHALL show the composer with what was typed in it. Keyboard focus that was in the composer SHALL stay in the same field; focus that was elsewhere SHALL NOT be moved into the composer.
+
+#### Scenario: Start lane becomes a rail while typing
+- **GIVEN** the composer is open on `/boards/docs` with the title `Half typed`, and keyboard focus is in its `Title` field
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which the lane `drafted` has the display `rail`
+- **THEN** within two seconds of the API's response, the `Drafted` rail is open and shows the composer, whose `Title` contains `Half typed` and has keyboard focus
+
+#### Scenario: New start lane shown as a rail
+- **GIVEN** the composer is open on `/boards/docs` with the title `Half typed`, and keyboard focus is in its `Title` field
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which `start` is `"open-for-comment"` and the lane `open-for-comment` has the display `rail`
+- **THEN** within two seconds of the API's response, the `Open for comment` rail is open and shows the composer, whose `Title` contains `Half typed` and has keyboard focus
+
+#### Scenario: Focus elsewhere is not taken
+- **GIVEN** the composer is open on `/boards/docs` with the title `Half typed`, and the user has then moved keyboard focus to card `<a>` in `drafted`
+- **WHEN** a client replaces the workflow of `docs` with the `document-review` example in which `start` is `"open-for-comment"`
+- **THEN** within two seconds of the API's response, lane `Open for comment` shows the composer, whose `Title` contains `Half typed`, and `<a>` still has keyboard focus
+
+### Requirement: Closing the start rail closes the composer
+When the user activates the close control of a start lane shown as a rail while the composer is open, the composer SHALL close as it does on Escape, without sending a request, the rail SHALL close, and keyboard focus SHALL be on that rail's open control.
+
+#### Scenario: Close the rail that holds the composer
+- **GIVEN** board `docs` was created with the `document-review` example in which the lane `drafted` has the display `rail`, and the user on `/boards/docs` has opened the composer, which opened the `Drafted` rail, and typed the title `Half typed`
+- **WHEN** the user activates the control `Close Drafted`
+- **THEN** no composer is shown, the `Drafted` rail is closed, and the control named `Open Drafted, 0` has keyboard focus
+- **AND** the API has received no request to create a card
