@@ -35,7 +35,7 @@ When `--json` is given as an option, asking for help with `--help` or `-h`, befo
 - **THEN** the exit code is 2, standard output is empty, and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
 
 ### Requirement: Option values are literal
-The value of an option that takes one SHALL be the argument that follows the option, or the text after `=` in `--option=value`, taken exactly as given, also when it starts with `-` or is the name of another option. Such a value SHALL never be read as an option.
+The value of an option that takes one SHALL be the argument that follows the option after a space, or the text after `=` in `--option=value`, taken exactly as given, also when it starts with `-` or is the name of another option. Such a value SHALL never be read as an option. A short option glued to its value (`-balpha`) SHALL exit 2 without a request.
 
 #### Scenario: Values that look like options
 - **GIVEN** a board `alpha` exists
@@ -51,6 +51,11 @@ The value of an option that takes one SHALL be the argument that follows the opt
 - **GIVEN** a board `alpha` exists
 - **WHEN** the checker runs `kaban card add "A" --board alpha --impact -1`
 - **THEN** the exit code is 1 (the server's refusal, not a usage error) and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+#### Scenario: A short option glued to its value
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban card add "A" -balpha`, and again `kaban card add "A" --board=alpha`
+- **THEN** the first run exits 2, standard output is empty, and `GET /api/v1/boards/alpha/cards` through the API then lists exactly one card, the one the second run created with exit 0
 
 ### Requirement: No command given
 Run with no command, the client SHALL exit 2 without a request, write nothing to standard output, and write a usage message to standard error that names the commands and says that a server is started with `kaban-server`.
@@ -175,7 +180,7 @@ Wherever the client takes a lane, it SHALL lowercase the value and replace each 
 - **THEN** the exit code is 1 and the card's `lane` through the API is still `inbox`
 
 ### Requirement: Text is sent unchanged
-Apart from lane names, the client SHALL send every text argument exactly as given, without trimming or other changes, and SHALL leave refusing text to the server. A positional argument (a title, key, name, id or lane) that starts with `-` SHALL come after `--`. Before `--`, every argument that starts with `-` and is not an option's value is read as an option, and one the command does not have exits 2 without a request. `kaban --help` and `kaban card add --help` say so.
+Apart from lane names, the client SHALL send every text argument exactly as given, without trimming or other changes, and SHALL leave refusing text to the server. A positional argument that starts with `-` SHALL come after `--`, which is only allowed after the command. Before `--`, an argument that starts with `-` and is not an option's value is read as an option; an unknown one, or a `--` before the command, exits 2 without a request. The help says so.
 
 #### Scenario: Accents and emoji
 - **GIVEN** a board `alpha` exists
@@ -195,6 +200,11 @@ Apart from lane names, the client SHALL send every text argument exactly as give
 #### Scenario: Dash text before the separator
 - **GIVEN** a board `alpha` exists
 - **WHEN** the checker runs `kaban card add "-WIP" --board alpha`, then `kaban card add "-5" --board alpha`, then `kaban card add "-" --board alpha`
+- **THEN** each run exits 2, standard output is empty, and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
+
+#### Scenario: A separator before the command
+- **GIVEN** a board `alpha` exists
+- **WHEN** the checker runs `kaban -- card add --help --json`, then `kaban --board alpha -- card add "A"`
 - **THEN** each run exits 2, standard output is empty, and `GET /api/v1/boards/alpha/cards` through the API returns `{"cards": []}`
 
 #### Scenario: The help names the separator

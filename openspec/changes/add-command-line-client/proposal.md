@@ -106,3 +106,5 @@ Added at the first amendment, after an independent code review of the build foun
 14. **`status` in a JSON error** carries the HTTP status whenever there was an HTTP answer, also when the answer did not have the API's shape; it is `null` only when there was no answer.
 15. **`NaN` and infinities** in an answer make it an unexpected answer (exit 6); they are never passed on to standard output.
 16. **Kept as built:** when the card has already left the lane `card wait` waited for, the command still succeeds (exit 0) and prints the card as it is now, so the printed lane can differ from the awaited one.
+17. **`--` only after the command.** A `--` that comes before the command is a usage error (exit 2, no request); the separator is only meaningful after the command and its options.
+18. **A value follows its option after a space or `=`.** A short option glued to its value (`-balpha`) is not accepted and exits 2.
