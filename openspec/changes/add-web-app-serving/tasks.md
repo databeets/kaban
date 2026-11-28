@@ -27,8 +27,8 @@ Start only after `add-card-store-and-move-events` is verified and archived (see 
 
 ## 5. Integration
 
-- [ ] 5.1 Run the quality gate on the whole project; verify all four commands exit 0
-- [ ] 5.2 Build the web app if `web/` exists (otherwise use a hand-made folder with `index.html` and `assets/app-1a2b3c.js`), start the server with `KABAN_WEB_DIR` naming it, and with `curl` only check `GET /`, `GET /boards/factory`, one file under `/assets/` and `GET /assets/missing.js`; verify the statuses, the `Cache-Control`, `Content-Type`, `Content-Security-Policy` and `X-Content-Type-Options` headers match the spec, and that `GET /api/v1/boards` still answers 200
+- [x] 5.1 Run the quality gate on the whole project; verify all four commands exit 0
+- [x] 5.2 Build the web app if `web/` exists (otherwise use a hand-made folder with `index.html` and `assets/app-1a2b3c.js`), start the server with `KABAN_WEB_DIR` naming it, and with `curl` only check `GET /`, `GET /boards/factory`, one file under `/assets/` and `GET /assets/missing.js`; verify the statuses, the `Cache-Control`, `Content-Type`, `Content-Security-Policy` and `X-Content-Type-Options` headers match the spec, and that `GET /api/v1/boards` still answers 200
 - [ ] 5.3 If the web app is built, open `http://127.0.0.1:4100/boards/factory` in a Chromium-based browser and in Safari, reload the page, and watch the developer console; verify the board loads after the reload and the console shows no Content Security Policy violation (report any to the owner rather than loosening the policy)
 
 ## Workflow follow-up
