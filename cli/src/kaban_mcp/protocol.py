@@ -72,14 +72,12 @@ def _id_key(value: Id) -> tuple[str, Id]:
 def error_message(
     message_id: Id | None, code: int, text: str, data: Any = None
 ) -> JsonObject:
-    """An error answer. Without a readable id the `id` key is left out: the
-    later revisions make it optional for exactly that case, and none allows
-    `null`."""
+    """An error answer. Without a readable id, `"id": null`, as JSON-RPC 2.0
+    says and as the official MCP SDK client requires: it drops an error answer
+    without the key."""
     error: JsonObject = {"code": code, "message": text}
     if data is not None:
         error["data"] = data
-    if message_id is None:
-        return {"jsonrpc": "2.0", "error": error}
     return {"jsonrpc": "2.0", "id": message_id, "error": error}
 
 

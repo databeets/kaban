@@ -107,7 +107,7 @@ def test_broken_lines_then_a_good_request() -> None:
         -32600,
         None,
     ]
-    assert "id" not in messages[0] and "id" not in messages[1]
+    assert messages[0]["id"] is None and messages[1]["id"] is None
     assert messages[2]["id"] == 4 and messages[3]["id"] == 5
 
 
@@ -116,7 +116,7 @@ def test_bytes_that_are_not_utf8() -> None:
     messages, _ = run_lines(
         server(), bad, line({"jsonrpc": "2.0", "id": 2, "method": "ping"})
     )
-    assert messages[0]["error"]["code"] == -32700 and "id" not in messages[0]
+    assert messages[0]["error"]["code"] == -32700 and messages[0]["id"] is None
     assert messages[1] == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
 
@@ -135,10 +135,7 @@ def test_bytes_that_are_not_utf8() -> None:
 def test_invalid_requests(text: bytes, answer_id: Any) -> None:
     answer = one(server(), json.loads(text))
     assert answer["error"]["code"] == -32600
-    if answer_id is None:
-        assert "id" not in answer
-    else:
-        assert answer["id"] == answer_id
+    assert "id" in answer and answer["id"] == answer_id
 
 
 def test_nan_is_not_json() -> None:
@@ -163,7 +160,7 @@ def test_a_line_of_five_mebibytes_then_a_ping() -> None:
     messages, _ = run_lines(
         server(), padded + b"\n", line({"jsonrpc": "2.0", "id": 9, "method": "ping"})
     )
-    assert messages[0]["error"]["code"] == -32600 and "id" not in messages[0]
+    assert messages[0]["error"]["code"] == -32600 and messages[0]["id"] is None
     assert messages[1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
 
 
@@ -522,7 +519,7 @@ def test_a_key_given_twice() -> None:
         None,
     ]
     assert [m.get("id") for m in messages] == [6, 7, None, 8]
-    assert "id" not in messages[2]
+    assert "id" in messages[2] and messages[2]["id"] is None
 
 
 def test_an_unknown_method_without_metadata_is_missing_metadata() -> None:
