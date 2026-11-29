@@ -458,7 +458,7 @@ describe("third round", () => {
       .getByRole("button", { name: `Move ${A}` })
       .focus();
     await user.keyboard("{Enter}");
-    await user.keyboard("{Enter}");
+    await user.keyboard("{ArrowDown}{Enter}");
     await settle(4);
     expect(inLane("Propose")).toEqual([A]);
     expect(document.activeElement).toBe(card(A));

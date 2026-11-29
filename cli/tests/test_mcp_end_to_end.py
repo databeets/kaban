@@ -134,6 +134,7 @@ def test_an_agents_session(off: Api) -> None:
         assert off.get(f"/boards/alpha/cards/{card}")["lane"] == "propose"
         moves = session.ok("allowed_moves", card=card)
         assert [m["lane"] for m in moves["moves"]] == [
+            "backlog",
             "inbox",
             "approve",
             "implement",

@@ -28,14 +28,14 @@ async function open(cardLane: "inbox" | "approve", extra: Record<string, unknown
 }
 
 describe("moving from the panel", () => {
-  test("offers the six other lanes and sends the move with the revision the panel read", async () => {
+  test("offers the seven other lanes and sends the move with the revision the panel read", async () => {
     const { server, user } = await open("inbox");
     await user.click(moveButton());
     expect(
       within(dialog())
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Propose", "Approve", "Implement", "Verify", "Needs input", "Archive"]);
+    ).toEqual(["Backlog", "Propose", "Approve", "Implement", "Verify", "Needs input", "Archive"]);
     await user.click(within(dialog()).getByRole("menuitem", { name: "Propose" }));
     await settle(8);
     expect(server.callsOf("moveCard")).toEqual([

@@ -11,6 +11,7 @@ const PATHS = {
   check: "M3.5 8.5l3 3 6-7",
   plus: "M8 3v10M3 8h10",
   chevron: "M4 6l4 4 4-4",
+  chevronLeft: "M10 4l-4 4 4 4",
   chevronRight: "M6 4l4 4-4 4",
   chevronUp: "M4 10l4-4 4 4",
   arrow: "M3 8h10M9 4l4 4-4 4",

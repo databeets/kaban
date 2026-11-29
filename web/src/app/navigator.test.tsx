@@ -67,7 +67,7 @@ describe("the lane navigator", () => {
     expect(navigator()).toBeNull();
   });
 
-  test("is present with seven counted entries while one lane is not", async () => {
+  test("is present with eight counted entries while one lane is not", async () => {
     await renderApp(new FakeServer([board("alpha")], cards()), { path: "/boards/alpha" });
     report((lane) => (lane === "needs-input" ? 0 : 1));
     const nav = navigator() as HTMLElement;
@@ -75,6 +75,7 @@ describe("the lane navigator", () => {
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label"));
     expect(names).toEqual([
+      "Backlog 0",
       "Inbox 3",
       "Propose 0",
       "Approve 0",
@@ -83,6 +84,16 @@ describe("the lane navigator", () => {
       "Needs input 0",
       "Archive 0/1",
     ]);
+  });
+
+  test("activating Backlog opens the left rail", async () => {
+    await renderApp(new FakeServer([board("alpha")], cards()), { path: "/boards/alpha" });
+    report((lane) => (lane === "backlog" ? 0 : 1));
+    expect(screen.queryByRole("button", { name: "Close Backlog" })).toBeNull();
+    await userEvent.click(
+      within(navigator() as HTMLElement).getByRole("button", { name: /^Backlog/ }),
+    );
+    expect(screen.getByRole("button", { name: "Close Backlog" })).toBeTruthy();
   });
 
   test("activating Archive opens the rail", async () => {

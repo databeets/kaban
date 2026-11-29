@@ -636,11 +636,12 @@ def _transition_data(row: Transition) -> dict[str, Any]:
     return {"from": row.source, "to": row.target, "by": list(row.by)}
 
 
-# The default workflow: today's seven lanes, every move allowed to every actor.
-# It goes through the same parser as any other definition, so it cannot be
-# invalid, and a board that has it behaves exactly as boards did before
-# workflows existed.
+# The default workflow: eight lanes (collapsible Backlog rail on the left, six
+# columns, collapsible Archive rail on the right), every move allowed to every
+# actor. It goes through the same parser as any other definition, so it cannot
+# be invalid.
 _DEFAULT_LANES: tuple[tuple[str, str, str], ...] = (
+    ("Backlog", "queue", "rail"),
     ("Inbox", "queue", "column"),
     ("Propose", "agent", "column"),
     ("Approve", "gate", "column"),

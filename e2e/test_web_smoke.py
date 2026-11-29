@@ -74,6 +74,13 @@ def test_board_load_and_shell(kaban_server: ServerHandle, page: Page) -> None:
     expect(page).to_have_url(f"{kaban_server.url}/boards/alpha")
     expect(page.locator(".live.live")).to_be_visible()
 
+    backlog_lane = page.locator("[data-lane='backlog']")
+    expect(backlog_lane).to_be_visible()
+    expect(backlog_lane).to_have_attribute("data-rail-side", "start")
+    open_backlog = backlog_lane.get_by_role("button", name=re.compile(r"^Open Backlog"))
+    expect(open_backlog).to_be_visible()
+    expect(open_backlog).to_have_attribute("aria-expanded", "false")
+
     for slug, heading in DEFAULT_COLUMN_LANES:
         lane = page.locator(f"[data-lane='{slug}']")
         expect(lane).to_be_visible()
@@ -81,8 +88,10 @@ def test_board_load_and_shell(kaban_server: ServerHandle, page: Page) -> None:
 
     archive_lane = page.locator("[data-lane='archive']")
     expect(archive_lane).to_be_visible()
+    expect(archive_lane).to_have_attribute("data-rail-side", "end")
     open_archive = archive_lane.get_by_role("button", name=re.compile(r"^Open Archive"))
     expect(open_archive).to_be_visible()
+    expect(open_archive).to_have_attribute("aria-expanded", "false")
 
     card_tile = _card_in_lane(page, "inbox", card_id)
     expect(card_tile).to_be_visible()
@@ -281,3 +290,48 @@ def test_overview_page_and_gate_move(kaban_server: ServerHandle, page: Page) -> 
     expect(confirm_dialog).to_be_hidden()
     expect(entry).to_have_count(0)
     assert kaban_server.get_card("alpha", card_id)["lane"] == "implement"
+
+
+def test_backlog_rail_collapse_expand_and_moves(
+    kaban_server: ServerHandle, page: Page
+) -> None:
+    """Left Backlog rail accepts drops while closed, toggles, and fits mobile."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    card_id: str = kaban_server.create_card("alpha", "Park me for later")["id"]
+
+    _open_board(page, kaban_server)
+
+    backlog_lane = page.locator("[data-lane='backlog']")
+    expect(backlog_lane.get_by_role("button", name="Open Backlog, 0")).to_be_visible()
+
+    # Drag Inbox -> collapsed Backlog rail without expanding it
+    _drag_card_to_lane(page, card_id, "backlog")
+    expect(backlog_lane.get_by_role("button", name="Open Backlog, 1")).to_be_visible()
+    expect(_card_in_lane(page, "inbox", card_id)).to_have_count(0)
+    assert kaban_server.get_card("alpha", card_id)["lane"] == "backlog"
+
+    # Expand Backlog rail and verify the card is shown
+    backlog_lane.get_by_role("button", name="Open Backlog, 1").click()
+    close_btn = backlog_lane.get_by_role("button", name="Close Backlog")
+    expect(close_btn).to_be_visible()
+    expect(close_btn).to_have_attribute("aria-expanded", "true")
+    expect(_card_in_lane(page, "backlog", card_id)).to_be_visible()
+
+    # Drag card back out of Backlog -> Inbox
+    _drag_card_to_lane(page, card_id, "inbox")
+    expect(_card_in_lane(page, "inbox", card_id)).to_be_visible()
+    assert kaban_server.get_card("alpha", card_id)["lane"] == "inbox"
+
+    # Collapse Backlog rail again
+    close_btn.click()
+    expect(backlog_lane.get_by_role("button", name="Open Backlog, 0")).to_be_visible()
+
+    # Mobile viewport: expanding Backlog fits inside the narrow viewport cleanly
+    page.set_viewport_size({"width": 375, "height": 812})
+    backlog_lane.get_by_role("button", name="Open Backlog, 0").click()
+    box = backlog_lane.bounding_box()
+    assert box is not None and box["width"] <= 375 - 48
+    backlog_lane.get_by_role("button", name="Close Backlog").click()
+    collapsed_box = backlog_lane.bounding_box()
+    assert collapsed_box is not None and 40 <= collapsed_box["width"] <= 48
+

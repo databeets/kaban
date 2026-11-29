@@ -7,16 +7,33 @@ import { AgentBody, DoneBody, PlainBody } from "./LaneBodies";
 import { useBoardApi } from "./context";
 import { countText } from "./derive";
 
+/** Which edge of the board a rail expands from: `start` (left) expands rightward; `end` (right) expands leftward. */
+export type RailSide = "start" | "end";
+
+/**
+ * Determines which side of the board a rail sits on: rails before the first column lane expand
+ * rightward from the left (`start`), while rails after it expand leftward from the right (`end`).
+ * When every lane is a rail, the first half expands from `start` and the rest from `end`.
+ */
+export function railSideOf(lanes: readonly Lane[], index: number): RailSide {
+  const firstColumn = lanes.findIndex((candidate) => candidate.display !== "rail");
+  const split = firstColumn === -1 ? Math.ceil(lanes.length / 2) : firstColumn;
+  return index < split ? "start" : "end";
+}
+
 /**
  * One lane of the board's workflow: a column, or, when its display is `rail`, a narrow rail that
  * opens into a column. Its body depends on its kind.
  */
 export function LaneView({
   lane,
+  railSide = "end",
   top,
   boardEmpty,
 }: {
   lane: Lane;
+  /** Which side of the board this rail sits on (`start` on the left, `end` on the right). */
+  railSide?: RailSide;
   /** Shown above the cards: the composer, in the start lane. */
   top?: ReactNode;
   boardEmpty: boolean;
@@ -32,6 +49,9 @@ export function LaneView({
     const which = focusAfter.current;
     focusAfter.current = null;
     if (which === null) return;
+    if (which === "close" && typeof group.current?.scrollIntoView === "function") {
+      group.current.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     group.current
       ?.querySelector<HTMLElement>(which === "close" ? ".collapse-btn" : ".rail")
       ?.focus();
@@ -44,7 +64,9 @@ export function LaneView({
     "lane",
     wording.tone === "plain" ? "" : wording.tone === "done" ? "tone-done" : wording.tone,
     isRail ? "rail-lane" : "",
+    isRail ? `rail-${railSide}` : "",
     isRail && !open ? "collapsed" : "",
+    isRail && open ? "expanded" : "",
     target ? "is-target" : "",
     lane.kind === "agent" && (view.work[lane.slug]?.length ?? 0) === 0 ? "work-empty" : "",
   ]
@@ -57,6 +79,7 @@ export function LaneView({
       <button
         type="button"
         className="rail"
+        aria-expanded={false}
         aria-label={`Open ${lane.name}, ${count}`}
         title={`Open ${lane.name}`}
         onClick={() => {
@@ -64,7 +87,7 @@ export function LaneView({
           openRail(lane.slug);
         }}
       >
-        <Icon name="chevronRight" />
+        <Icon name={railSide === "start" ? "chevronRight" : "chevronLeft"} />
         <span className="v">
           <bdi>{lane.name}</bdi>
         </span>
@@ -96,6 +119,7 @@ export function LaneView({
               <button
                 type="button"
                 className="collapse-btn"
+                aria-expanded={true}
                 aria-label={`Close ${lane.name}`}
                 title={`Close ${lane.name}`}
                 onClick={() => {
@@ -103,7 +127,9 @@ export function LaneView({
                   closeRail(lane.slug);
                 }}
               >
-                Close
+                {railSide === "start" ? <Icon name="chevronLeft" /> : null}
+                <span>Close</span>
+                {railSide === "end" ? <Icon name="chevronRight" /> : null}
               </button>
             </>
           ) : null}
@@ -127,6 +153,7 @@ export function LaneView({
       role="group"
       aria-label={lane.name}
       data-lane={lane.slug}
+      data-rail-side={isRail ? railSide : undefined}
       {...dnd.laneProps(lane.slug)}
     >
       {content}

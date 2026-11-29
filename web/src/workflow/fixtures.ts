@@ -13,6 +13,14 @@ export const DEFAULT_JSON: RawWorkflow = {
   start: "inbox",
   lanes: [
     {
+      slug: "backlog",
+      name: "Backlog",
+      kind: "queue",
+      display: "rail",
+      skill: null,
+      runner: null,
+    },
+    {
       slug: "inbox",
       name: "Inbox",
       kind: "queue",

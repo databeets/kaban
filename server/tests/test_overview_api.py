@@ -346,7 +346,9 @@ def test_a_replaced_workflow_changes_the_groups(tmp_path: Path) -> None:
         runs.board()
         card = runs.card()
         workflow = client.get("/api/v1/boards/alpha/workflow").json()
-        workflow["lanes"][0]["kind"] = "gate"
+        next(lane for lane in workflow["lanes"] if lane["slug"] == "inbox")["kind"] = (
+            "gate"
+        )
         response = client.put(
             "/api/v1/boards/alpha/workflow", json={**OWNER, "workflow": workflow}
         )

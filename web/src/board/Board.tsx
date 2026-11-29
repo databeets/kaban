@@ -25,7 +25,7 @@ import { useSettings } from "../ui/settings";
 import { wordingFor } from "../workflow/wording";
 import type { LaneSlug, Workflow } from "../workflow/types";
 import { GateConfirm } from "./GateConfirm";
-import { LaneView } from "./Lane";
+import { LaneView, railSideOf } from "./Lane";
 import { BoardContext } from "./context";
 import type { BoardApi } from "./context";
 import { countText, deriveBoard } from "./derive";
@@ -731,10 +731,11 @@ export function Board({
       <BoardContext.Provider value={api}>
         {navigatorShown ? <LaneNavigator entries={entries} onGo={goToLane} /> : null}
         <main className="board" ref={boardRef} aria-label={`${board.name} board`}>
-          {view.workflow.lanes.map((lane) => (
+          {view.workflow.lanes.map((lane, index) => (
             <LaneView
               key={lane.slug}
               lane={lane}
+              railSide={railSideOf(view.workflow.lanes, index)}
               boardEmpty={cards.length === 0}
               top={lane.slug === view.workflow.start ? composer : undefined}
             />

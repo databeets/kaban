@@ -16,12 +16,13 @@ function setup(
 }
 
 describe("the lanes", () => {
-  test("an empty board shows the six lanes and the Archive rail in order, and no card", async () => {
+  test("an empty board shows the Backlog rail, six lanes, and Archive rail in order, and no card", async () => {
     await renderApp(setup([]), { path: "/boards/alpha" });
     const order = Array.from(document.querySelectorAll("[data-lane]")).map((element) =>
       element.getAttribute("aria-label"),
     );
     expect(order).toEqual([
+      "Backlog",
       "Inbox",
       "Propose",
       "Approve",

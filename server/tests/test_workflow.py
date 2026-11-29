@@ -491,18 +491,21 @@ def test_any_matching_row_listing_the_kind_allows_the_move() -> None:
 # The default workflow
 
 DEFAULT_IN_FULL = json.loads(
-    '{"start": "inbox", "lanes": [{"slug": "inbox", "name": "Inbox", "kind": "queue",'
-    ' "display": "column", "skill": null, "runner": null}, {"slug": "propose", "name":'
-    ' "Propose", "kind": "agent", "display": "column", "skill": null, "runner": null},'
+    '{"start": "inbox", "lanes": [{"slug": "backlog", "name": "Backlog",'
+    ' "kind": "queue", "display": "rail", "skill": null, "runner": null},'
+    ' {"slug": "inbox", "name": "Inbox", "kind": "queue", "display": "column",'
+    ' "skill": null, "runner": null}, {"slug": "propose", "name": "Propose",'
+    ' "kind": "agent", "display": "column", "skill": null, "runner": null},'
     ' {"slug": "approve", "name": "Approve", "kind": "gate", "display": "column",'
     ' "skill": null, "runner": null}, {"slug": "implement", "name": "Implement",'
-    ' "kind": "agent", "display": "column", "skill": null, "runner": null}, {"slug":'
-    ' "verify", "name": "Verify", "kind": "gate", "display": "column", "skill": null,'
-    ' "runner": null}, {"slug": "needs-input", "name": "Needs input", "kind": "gate",'
-    ' "display": "column", "skill": null, "runner": null}, {"slug": "archive", "name":'
-    ' "Archive", "kind": "done", "display": "rail", "skill": null, "runner": null}],'
-    ' "transitions": [{"from": "*", "to": "*", "by": ["owner", "dispatcher",'
-    ' "agent"]}], "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},'
+    ' "kind": "agent", "display": "column", "skill": null, "runner": null},'
+    ' {"slug": "verify", "name": "Verify", "kind": "gate", "display": "column",'
+    ' "skill": null, "runner": null}, {"slug": "needs-input", "name":'
+    ' "Needs input", "kind": "gate", "display": "column", "skill": null,'
+    ' "runner": null}, {"slug": "archive", "name": "Archive", "kind": "done",'
+    ' "display": "rail", "skill": null, "runner": null}], "transitions":'
+    ' [{"from": "*", "to": "*", "by": ["owner", "dispatcher", "agent"]}],'
+    ' "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},'
     ' "outcomes": {}, "aging": {}}'
 )
 

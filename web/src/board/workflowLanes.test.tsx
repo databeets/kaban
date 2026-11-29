@@ -36,10 +36,11 @@ const buildCard = (id: string, laneSlug: string, extra = {}) =>
   makeCard({ id, board: "build", lane: laneSlug, ...extra });
 
 describe("the lanes of a board's own workflow", () => {
-  test("a board with the default workflow keeps its lanes and the Archive rail", async () => {
+  test("a board with the default workflow keeps its lanes and the Backlog and Archive rails", async () => {
     const server = new FakeServer([board("alpha")]);
     await renderApp(server, { path: "/boards/alpha" });
     expect(order()).toEqual([
+      "Backlog",
       "Inbox",
       "Propose",
       "Approve",

@@ -3,10 +3,17 @@ import { defaultWorkflow, documentReview } from "./fixtures";
 import { decisionName, decisionText, wordingFor } from "./wording";
 
 describe("wordingFor", () => {
-  test("the seven default lanes keep today's texts", () => {
+  test("the eight default lanes keep their texts", () => {
     const by = Object.fromEntries(
       defaultWorkflow.lanes.map((lane) => [lane.slug, wordingFor(lane)]),
     );
+    expect(by["backlog"]).toMatchObject({
+      sub: "Parked for later, not yet queued",
+      emptyTitle: "Backlog is empty",
+      emptyHint: "Move cards here to park them for later.",
+      short: "Backlog",
+      tone: "plain",
+    });
     expect(by["inbox"]).toMatchObject({
       sub: "New signals, not yet triaged",
       emptyTitle: "Inbox is clear",

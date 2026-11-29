@@ -51,8 +51,9 @@ def make_card() -> Card:
     )
 
 
-def test_lanes_are_the_seven_in_board_order() -> None:
+def test_lanes_are_the_eight_in_board_order() -> None:
     assert LANES == (
+        "backlog",
         "inbox",
         "propose",
         "approve",

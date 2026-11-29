@@ -39,7 +39,7 @@ async function open(
 describe("a workflow replaced while the board is shown", () => {
   test("a default board adopts the factory example, its card stays, its moves follow", async () => {
     const { server, page } = await open("alpha", null, [makeCard({ id: A, lane: "inbox" })]);
-    expect(has("Backlog")).toBe(false);
+    expect(has("Backlog")).toBe(true);
     await page.deliver(server.replaceWorkflow("alpha", factory));
     expect(order()[0]).toBe("Backlog");
     expect(order()[1]).toBe("Inbox");

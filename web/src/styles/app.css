@@ -459,6 +459,7 @@ h2 {
   min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
   display: flex;
   align-items: stretch;
   gap: var(--gap);
@@ -569,6 +570,7 @@ h2 {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 6px 10px;
   display: flex;
   flex-direction: column;
@@ -627,7 +629,7 @@ ul.cards:empty {
   padding: 8px 10px;
 }
 
-/* A rail: any lane whose display is `rail`, closed */
+/* A rail: any lane whose display is `rail`, closed or open */
 .lane.rail-lane.collapsed {
   width: 40px;
   background: transparent;
@@ -636,14 +638,20 @@ ul.cards:empty {
 .lane.rail-lane.collapsed:hover {
   background: var(--lane);
 }
+.lane.rail-lane.expanded {
+  border-color: var(--line);
+}
 .rail {
   flex: 1;
+  min-inline-size: 100%;
+  min-block-size: 44px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
   padding: 10px 0;
   border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--ink2);
   cursor: pointer;
@@ -662,18 +670,32 @@ ul.cards:empty {
   border: 1px solid var(--focus);
   background: var(--focus-soft);
 }
+.lane.rail-lane.collapsed.is-target .rail {
+  color: var(--ink);
+}
+.lane.rail-lane.collapsed.is-target .rail .i {
+  color: var(--focus);
+}
 .lane.tone-done .card {
   opacity: 0.9;
 }
 .collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   border: 0;
   background: transparent;
   color: var(--ink3);
   cursor: pointer;
   font-size: 12px;
-  padding: 0 4px;
-  height: 24px;
+  padding: 0 6px;
+  min-block-size: 24px;
+  min-inline-size: 24px;
   border-radius: 4px;
+}
+.collapse-btn .i {
+  width: 12px;
+  height: 12px;
 }
 .collapse-btn:hover {
   background: color-mix(in srgb, var(--ink) 10%, transparent);
@@ -2575,6 +2597,25 @@ dialog.token-dialog {
     height: 28px;
   }
   .ov-link {
+    padding: 0 8px;
+  }
+  .board {
+    padding: 8px 8px 10px;
+    scroll-padding: 0 8px;
+  }
+  .lane {
+    width: min(var(--lane-w), calc(100% - 48px));
+  }
+  .lane.rail-lane.collapsed {
+    width: 44px;
+  }
+}
+@media (pointer: coarse) {
+  .lane.rail-lane.collapsed {
+    width: 44px;
+  }
+  .collapse-btn {
+    min-block-size: 30px;
     padding: 0 8px;
   }
 }

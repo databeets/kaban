@@ -19,8 +19,19 @@ export interface Wording {
 
 const QUIET = "Nothing in the last 7 days.";
 
-/** Today's wording of the seven lanes of the default workflow, by slug and the kind they have there. */
+/** Wording of the eight lanes of the default workflow, by slug and the kind they have there. */
 const DEFAULT_LANES: Record<string, { kind: LaneKind; wording: Wording }> = {
+  backlog: {
+    kind: "queue",
+    wording: {
+      sub: "Parked for later, not yet queued",
+      short: "Backlog",
+      emptyTitle: "Backlog is empty",
+      emptyHint: "Move cards here to park them for later.",
+      quiet: QUIET,
+      tone: "plain",
+    },
+  },
   inbox: {
     kind: "queue",
     wording: {

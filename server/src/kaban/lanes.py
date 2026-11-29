@@ -1,4 +1,4 @@
-"""Lane slugs: their form, and the seven lanes of the default workflow.
+"""Lane slugs: their form, and the eight lanes of the default workflow.
 
 Which lanes a board has comes from its workflow (see `workflow.py`). This module
 only knows what a slug may look like, so that the domain can check a card's lane
@@ -8,6 +8,7 @@ without knowing its board.
 import re
 
 LANES: tuple[str, ...] = (
+    "backlog",
     "inbox",
     "propose",
     "approve",

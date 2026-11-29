@@ -148,7 +148,7 @@ describe("moving with the keyboard", () => {
     await user.keyboard("{Enter}");
     const menu = screen.getByRole("menu", { name: /Move/ });
     expect(within(menu).getAllByRole("menuitem")[0]).toBe(document.activeElement);
-    await user.keyboard("{ArrowDown}{ArrowDown}");
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
     expect((document.activeElement as HTMLElement).textContent).toBe("Implement");
     await user.keyboard("{Enter}");
     await settle();
@@ -159,10 +159,11 @@ describe("moving with the keyboard", () => {
     expect(document.activeElement).toBe(card(A));
   });
 
-  test("the control lists exactly the other six lanes", async () => {
+  test("the control lists exactly the other seven lanes", async () => {
     const { user } = await open("approve");
     await user.click(within(card(A)).getByRole("button", { name: `Move ${A}` }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Backlog",
       "Inbox",
       "Propose",
       "Implement",
@@ -212,13 +213,24 @@ describe("moving with the keyboard", () => {
     expect(server.count("moveCard")).toBe(0);
   });
 
-  test("nothing happens beyond Inbox", async () => {
+  test("Shift and the left arrow from Inbox moves to the closed Backlog rail and focuses it", async () => {
     const { server, user } = await open("inbox");
     card(A).focus();
     await user.keyboard("{Shift>}{ArrowLeft}{/Shift}");
     await settle();
+    expect(server.callsOf("moveCard")[0]?.lane).toBe("backlog");
+    expect(inLane("Inbox")).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open Backlog, 1" }));
+  });
+
+  test("nothing happens beyond Backlog", async () => {
+    const { server, user } = await open("backlog");
+    await user.click(screen.getByRole("button", { name: "Open Backlog, 1" }));
+    card(A).focus();
+    await user.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+    await settle();
     expect(server.count("moveCard")).toBe(0);
-    expect(inLane("Inbox")).toEqual([A]);
+    expect(inLane("Backlog")).toEqual([A]);
   });
 
   test("a move from the menu is announced", async () => {

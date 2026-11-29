@@ -57,10 +57,11 @@ describe("the moves a menu offers", () => {
     expect(await menuOf(A)).toEqual(["Backlog", "Propose", "Archive"]);
   });
 
-  test("out of Approve on the default board, the six other lanes", async () => {
+  test("out of Approve on the default board, the seven other lanes", async () => {
     const server = new FakeServer([board("alpha")], [makeCard({ id: A, lane: "approve" })]);
     await renderApp(server, { path: "/boards/alpha" });
     expect(await menuOf(A)).toEqual([
+      "Backlog",
       "Inbox",
       "Propose",
       "Implement",

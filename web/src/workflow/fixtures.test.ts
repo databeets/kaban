@@ -89,6 +89,14 @@ describe("the fixtures", () => {
       start: "inbox",
       lanes: [
         {
+          slug: "backlog",
+          name: "Backlog",
+          kind: "queue",
+          display: "rail",
+          skill: null,
+          runner: null,
+        },
+        {
           slug: "inbox",
           name: "Inbox",
           kind: "queue",
@@ -149,6 +157,7 @@ describe("the fixtures", () => {
       actors: { owner: ["owner"], dispatcher: ["dispatcher"] },
     });
     expect(defaultWorkflow.lanes.map((lane) => lane.slug)).toEqual([
+      "backlog",
       "inbox",
       "propose",
       "approve",
