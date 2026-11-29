@@ -45,3 +45,22 @@ def test_the_mcp_program_does_no_argument_parsing_or_printing() -> None:
         text = path.read_text(encoding="utf-8")
         assert "argparse" not in imported_modules(path), path.name
         assert "kaban_cli.output" not in text and "kaban_cli.commands" not in text
+
+
+def test_the_mcp_program_never_reads_the_event_stream() -> None:
+    # No tool waits on events (proposal item 22), so a `stream.ping` can reach
+    # none of them: no module opens the stream or imports its reader.
+    for path in (SRC / "kaban_mcp").glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "open_stream" not in text and "events/stream" not in text, path.name
+        assert "kaban_client.stream" not in imported_names(path), path.name
+
+
+def imported_names(path: Path) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+        elif isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+    return names
