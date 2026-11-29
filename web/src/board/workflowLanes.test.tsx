@@ -202,6 +202,7 @@ describe("rails", () => {
       "Approve",
       "Implement",
       "Verify",
+      "Land",
       "Needs input",
       "Archive",
     ]);

@@ -22,38 +22,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -72,16 +42,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -92,8 +52,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -429,38 +429,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -479,16 +449,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -499,8 +459,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -538,38 +538,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid, or `confirm` is not exactly the board's key.",
             "content": {
               "application/json": {
                 "schema": {
@@ -588,8 +558,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid, or `confirm` is not exactly the board's key.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -598,8 +568,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -614,6 +584,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BoardBusyBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -685,38 +685,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -735,16 +705,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -755,8 +715,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -953,38 +953,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1003,16 +973,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -1023,8 +983,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1073,38 +1073,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1123,16 +1093,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -1143,8 +1103,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1191,38 +1191,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1241,8 +1211,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1251,8 +1221,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1267,6 +1237,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StaleBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1479,38 +1479,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1529,16 +1499,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -1549,8 +1509,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1649,38 +1649,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1699,16 +1669,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -1719,8 +1679,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1756,38 +1756,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1806,8 +1776,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1816,8 +1786,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1832,6 +1802,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LanesInUseBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2175,38 +2175,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2225,8 +2195,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2235,8 +2205,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2251,6 +2221,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StaleBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2343,38 +2343,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2393,16 +2363,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -2413,8 +2373,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2459,38 +2459,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid, or an answer names no question of this card.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2509,16 +2479,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid, or an answer names no question of this card.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -2529,8 +2489,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The question already has an answer, the card's comments are full (500 comments or 10,485,760 bytes of text), or the card's comments file was changed on the disk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2630,38 +2630,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2680,8 +2650,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2690,8 +2660,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2706,6 +2676,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RunConflictBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2784,38 +2784,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2834,16 +2804,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board, card or run does not exist.",
             "content": {
@@ -2854,8 +2814,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2911,38 +2911,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2961,16 +2931,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board, card or run does not exist.",
             "content": {
@@ -2981,8 +2941,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3038,38 +3038,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3088,8 +3058,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board, card or run does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3098,8 +3068,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board, card or run does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3114,6 +3084,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RunConflictBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -3212,38 +3212,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3262,16 +3232,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -3282,8 +3242,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3311,38 +3311,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3361,16 +3331,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -3381,8 +3341,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3410,38 +3410,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "`group` is not one of the five ids, `limit` is not a whole number from 0 to 500, or either is given more than once.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3460,16 +3430,6 @@
               }
             }
           },
-          "400": {
-            "description": "`group` is not one of the five ids, `limit` is not a whole number from 0 to 500, or either is given more than once.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -3480,8 +3440,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3570,38 +3570,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3620,16 +3590,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -3640,8 +3600,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3841,6 +3841,7 @@
               "type": "string",
               "enum": [
                 "run-failed",
+                "run-stalled",
                 "run-aged",
                 "outcome-not-moved",
                 "lane-aged"

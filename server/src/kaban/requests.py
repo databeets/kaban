@@ -604,7 +604,9 @@ class CommentsOut(BaseModel):
 GroupId = Literal[
     "waiting-on-me", "agents-working", "waiting-outside", "stuck", "recently-done"
 ]
-StuckReason = Literal["run-failed", "run-aged", "outcome-not-moved", "lane-aged"]
+StuckReason = Literal[
+    "run-failed", "run-stalled", "run-aged", "outcome-not-moved", "lane-aged"
+]
 
 
 class EntryOut(BaseModel):
@@ -616,8 +618,8 @@ class EntryOut(BaseModel):
     lane_name: str
     # When the card entered its lane.
     lane_entered: str
-    # In the order run-failed, run-aged, outcome-not-moved, lane-aged; `[]` when
-    # the card is not stuck.
+    # In the order run-failed, run-stalled, run-aged, outcome-not-moved,
+    # lane-aged; `[]` when the card is not stuck.
     reasons: list[StuckReason]
 
 

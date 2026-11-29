@@ -307,6 +307,7 @@ export class FakeServer {
         const run = card.run ?? null;
         const reasons: OverviewEntry["reasons"] = [];
         if (run?.state === "failed") reasons.push("run-failed");
+        if (card.eta_status === "stuck") reasons.push("run-stalled");
         if (run?.state === "done" || run?.state === "needs-input") {
           reasons.push("outcome-not-moved");
         }

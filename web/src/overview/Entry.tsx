@@ -65,6 +65,7 @@ function details(
   }
   if (group === "stuck") {
     const ended = card.run?.ended ?? null;
+    const etaNote = card.eta_note?.trim() ?? "";
     return {
       shown: (
         <>
@@ -78,6 +79,12 @@ function details(
                 ) : (
                   reasonText(reason, entry.lane_name)
                 )}
+                {reason === "run-stalled" && etaNote !== "" ? (
+                  <span className="ov-reason-note">
+                    {" · "}
+                    <bdi>{etaNote}</bdi>
+                  </span>
+                ) : null}
                 {(reason === "run-failed" || reason === "outcome-not-moved") && ended !== null ? (
                   <>
                     {" "}
@@ -102,6 +109,12 @@ function details(
               ) : (
                 reasonText(reason, entry.lane_name)
               )}
+              {reason === "run-stalled" && etaNote !== "" ? (
+                <>
+                  {" — "}
+                  <bdi>{etaNote}</bdi>
+                </>
+              ) : null}
             </span>
           ))}
           ; {sinceSaid}.

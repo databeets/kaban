@@ -216,6 +216,80 @@ def test_format_markdown_sections_and_vault_todos(tmp_path: Path) -> None:
     assert "1. `beta/task-0005` **Fix flaky build**" in md
 
 
+def test_format_markdown_and_priorities_include_run_stalled_and_eta_note() -> None:
+    overview = _sample_overview()
+    stuck_entries = overview["groups"][2]["entries"]
+    stuck_entries.append(
+        {
+            "card": {
+                "id": "task-0006",
+                "board": "beta",
+                "title": "Land refactor PR",
+                "lane": "land",
+                "urgency": 3,
+                "impact": 3,
+                "open_questions": [],
+                "run": {"id": "r3", "state": "running"},
+                "eta_status": "stuck",
+                "eta_note": "No activity for 6m",
+            },
+            "board_name": "Beta",
+            "lane_name": "Land",
+            "lane_entered": "2026-11-29T09:30:00Z",
+            "reasons": ["run-stalled"],
+        }
+    )
+    stuck_entries.append(
+        {
+            "card": {
+                "id": "task-0007",
+                "board": "beta",
+                "title": "Silent stall",
+                "lane": "implement",
+                "urgency": 1,
+                "impact": 1,
+                "open_questions": [],
+                "run": {"id": "r4", "state": "running"},
+                "eta_status": "stuck",
+                "eta_note": None,
+            },
+            "board_name": "Beta",
+            "lane_name": "Implement",
+            "lane_entered": "2026-11-29T09:40:00Z",
+            "reasons": ["run-stalled"],
+        }
+    )
+    overview["groups"][2]["count"] = len(stuck_entries)
+
+    ranked = mb.rank_top_priorities(overview)
+    assert (ranked[0].board, ranked[0].card_id) == ("beta", "task-0005")
+    assert (ranked[1].board, ranked[1].card_id) == ("beta", "task-0006")
+    assert ranked[1].reason == "stuck: run-stalled (No activity for 6m)"
+
+    now = datetime(2026, 11, 29, 10, 0, 0, tzinfo=UTC)
+    md = mb.format_markdown(
+        url="http://127.0.0.1:4180",
+        overview=overview,
+        boards=_sample_boards(),
+        server_error=None,
+        vault_summary=None,
+        now=now,
+    )
+    expected_stuck = (
+        "- `beta/task-0006` **Land refactor PR** (Land, 30m)"
+        " — `run-stalled` (No activity for 6m)"
+    )
+    assert expected_stuck in md
+    assert (
+        "- `beta/task-0007` **Silent stall** (Implement, 20m) — `run-stalled`\n" in md
+    )
+    expected_prio = (
+        "2. `beta/task-0006` **Land refactor PR**"
+        " — stuck: run-stalled (No activity for 6m)"
+    )
+    assert expected_prio in md
+
+
 def test_scan_vault_todos_ignores_hidden_attachments_and_code_fences(
     tmp_path: Path,
 ) -> None:

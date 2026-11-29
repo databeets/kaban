@@ -128,11 +128,10 @@ describe("focus and rails", () => {
 
   test("Shift with an arrow into a closed rail does the same", async () => {
     const { user } = await openWith("build", factory, [
-      makeCard({ id: A, board: "build", lane: "verify", previous_lane: "implement" }),
+      makeCard({ id: A, board: "build", lane: "land", previous_lane: "verify" }),
     ]);
     card(A).focus();
     await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^Accept/ }));
     await settle(8);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open Archive, 1/1" }));
   });

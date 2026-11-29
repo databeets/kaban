@@ -160,6 +160,7 @@ export function decisionName(from: LaneSlug, to: LaneSlug): string {
     return "Move";
   }
   if (from === "verify") {
+    if (to === "land") return "Land";
     if (to === "archive") return "Accept";
     if (to === "implement") return "Reject";
     if (to === "propose" || to === "inbox") return "Send back";
@@ -194,7 +195,7 @@ export function decisionParts(
     return ["Leaves ", { lane: from.name }, " for ", { lane: to.name }, ".", ...wait];
   }
   const wait: Part[] =
-    to.slug === "implement" && waitsOn.length > 0
+    (to.slug === "implement" || to.slug === "land") && waitsOn.length > 0
       ? [` It waits in Blocked until ${ids} reach `, { lane: nameOf("archive") }, "."]
       : [];
   if (from.slug === "approve") {
@@ -215,6 +216,14 @@ export function decisionParts(
       return ["Parked in ", { lane: nameOf("backlog") }, " for later; no build starts."];
     if (to.slug === "archive") return ["Archived without being built. Nothing is deleted."];
     return ["Leaves ", { lane: from.name }, " without approving it; no build starts."];
+  }
+  if (to.slug === "land") {
+    return [
+      "Approving starts landing: an agent picks the card up in ",
+      { lane: nameOf("land") },
+      ".",
+      ...wait,
+    ];
   }
   if (to.slug === "archive") {
     return ["Accepting marks the work as done and moves it to ", { lane: nameOf("archive") }, "."];

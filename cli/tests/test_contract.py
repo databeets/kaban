@@ -54,6 +54,9 @@ OVERVIEW = ("get", "/api/v1/overview")
 OVERVIEW_GROUPS = [
     "waiting-on-me", "agents-working", "waiting-outside", "stuck", "recently-done",
 ]  # fmt: skip
+STUCK_REASONS = [
+    "run-failed", "run-stalled", "run-aged", "outcome-not-moved", "lane-aged",
+]  # fmt: skip
 CREATE_CARD = ("post", "/api/v1/boards/{board}/cards")
 EDIT_CARD = ("patch", "/api/v1/boards/{board}/cards/{card_id}")
 SET_CARD_ETA = ("put", "/api/v1/boards/{board}/cards/{card_id}/eta")
@@ -231,6 +234,9 @@ def overview_problems(document: dict[str, Any]) -> list[str]:
         required = set(schemas.get(name, {}).get("required", []))
         if required != keys:
             found.append(f"{name} keys differ: {sorted(required ^ keys)}")
+    reasons = schemas.get("EntryOut", {}).get("properties", {}).get("reasons", {})
+    if reasons.get("items", {}).get("enum") != STUCK_REASONS:
+        found.append("overview stuck reasons differ")
     if response_schema(document, OVERVIEW, "200").get("title") != "OverviewOut":
         found.append("the overview answer is not described")
     return found

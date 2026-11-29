@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Overview } from "../api/types";
 import { makeCard } from "../test/factory";
-import { focusAfterRemoval, notYetShown } from "./model";
+import { focusAfterRemoval, notYetShown, reasonText } from "./model";
 
 const answer = (revision: number, lane = "approve"): Overview => ({
   at: "2026-01-01T00:00:00Z",
@@ -63,4 +63,12 @@ test("the focus goes to the next entry still there, else the previous, else the 
     key: "build/task-0001",
   });
   expect(target(list(), "build/task-0003")).toEqual({ kind: "heading", group: "waiting-on-me" });
+});
+
+test("reasonText names every stuck reason in plain words", () => {
+  expect(reasonText("run-failed", "Implement")).toBe("Run failed");
+  expect(reasonText("run-stalled", "Implement")).toBe("Run stalled");
+  expect(reasonText("run-aged", "Implement")).toBe("Run open too long");
+  expect(reasonText("outcome-not-moved", "Implement")).toBe("Waiting to be moved");
+  expect(reasonText("lane-aged", "Approve")).toBe("In Approve too long");
 });

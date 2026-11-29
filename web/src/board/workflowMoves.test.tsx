@@ -304,15 +304,23 @@ describe("disallowed move explainer popup", () => {
 });
 
 describe("Shift with an arrow key", () => {
-  test("skips lanes the workflow does not allow, and asks first out of a gate", async () => {
+  test("asks first out of Verify when moving right to Land", async () => {
     const { server } = await build("verify", { previous_lane: "implement" });
     card(A).focus();
     await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: /^Accept/ })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: /^Land/ })).toBeTruthy();
     expect(dialog.textContent).toContain("Verify");
-    expect(dialog.textContent).toContain("Archive");
+    expect(dialog.textContent).toContain("Land");
     expect(server.count("moveCard")).toBe(0);
+  });
+
+  test("skips lanes the workflow does not allow when moving right out of Land", async () => {
+    const { server } = await build("land", { previous_lane: "verify" });
+    card(A).focus();
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await settle();
+    expect(server.callsOf("moveCard")[0]?.lane).toBe("archive");
   });
 
   test("with no allowed lane on that side nothing happens", async () => {

@@ -70,6 +70,8 @@ def held(
     entered: str | None = None,
     the_run: Run | None = None,
     title: str = "A card",
+    eta_status: str | None = None,
+    eta_note: str | None = None,
 ) -> HeldCard:
     card_id = f"task-{number:04d}"
     stamp = entered or ago(minutes=1)
@@ -83,8 +85,19 @@ def held(
         created=ago(days=30),
         updated=stamp,
         lane_entered=stamp,
+        eta_status=eta_status,
+        eta_note=eta_note,
     )
-    entry = {"id": card_id, "board": board.key, "lane": lane, "title": title}
+    entry: dict[str, Any] = {
+        "id": card_id,
+        "board": board.key,
+        "lane": lane,
+        "title": title,
+    }
+    if eta_status is not None:
+        entry["eta_status"] = eta_status
+    if eta_note is not None:
+        entry["eta_note"] = eta_note
     return HeldCard(
         board=board,
         workflow=workflow,
@@ -208,6 +221,63 @@ def test_a_failed_run_is_stuck() -> None:
 def test_a_failed_run_is_stuck_at_once() -> None:
     body = answer([held(1, "propose", the_run=run("task-0001", "failed", ended=AT))])
     assert entry_of(body, "stuck", "task-0001")["reasons"] == ["run-failed"]
+
+
+def test_eta_status_stuck_adds_run_stalled() -> None:
+    cards = [
+        held(
+            1,
+            "implement",
+            the_run=run("task-0001", "running", lane="implement"),
+            eta_status="stuck",
+            eta_note="No activity for 6m",
+        ),
+        held(
+            2,
+            "implement",
+            the_run=run("task-0002", "running", lane="implement"),
+            eta_status="on-track",
+        ),
+        held(3, "implement", eta_status="delayed"),
+        held(4, "implement", eta_status="queued"),
+    ]
+    body = answer(cards)
+    assert ids(body, "stuck") == ["task-0001"]
+    assert entry_of(body, "stuck", "task-0001")["reasons"] == ["run-stalled"]
+    assert membership(body, "task-0001") == ["agents-working", "stuck"]
+    assert entry_of(body, "agents-working", "task-0001")["reasons"] == ["run-stalled"]
+    assert entry_of(body, "agents-working", "task-0002")["reasons"] == []
+
+
+def test_run_stalled_orders_between_run_failed_and_run_aged() -> None:
+    workflow = with_aging({"propose": {"stuck_after": "1d", "run_stuck_after": "4h"}})
+    failed_and_stalled = held(
+        1,
+        "propose",
+        workflow=workflow,
+        entered=ago(days=2),
+        the_run=run("task-0001", "failed", claimed=ago(hours=5)),
+        eta_status="stuck",
+    )
+    open_aged_and_stalled = held(
+        2,
+        "propose",
+        workflow=workflow,
+        entered=ago(days=2),
+        the_run=run("task-0002", "running", claimed=ago(hours=5)),
+        eta_status="stuck",
+    )
+    body = answer([failed_and_stalled, open_aged_and_stalled])
+    assert entry_of(body, "stuck", "task-0001")["reasons"] == [
+        "run-failed",
+        "run-stalled",
+        "lane-aged",
+    ]
+    assert entry_of(body, "stuck", "task-0002")["reasons"] == [
+        "run-stalled",
+        "run-aged",
+        "lane-aged",
+    ]
 
 
 @pytest.mark.parametrize("state", ["done", "needs-input"])

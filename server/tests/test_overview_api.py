@@ -339,6 +339,52 @@ def test_a_failed_run_until_the_card_leaves_its_lane(tmp_path: Path) -> None:
         assert membership(client.get("/api/v1/overview").json(), card) == []
 
 
+def test_eta_stuck_surfaces_as_run_stalled_until_cleared_or_moved(
+    tmp_path: Path,
+) -> None:
+    client, hub, data_dir = build_client(tmp_path)
+    with client:
+        runs = Runs(client, hub, data_dir)
+        runs.board()
+        card = runs.in_propose()
+        runs.claimed(card)
+        resp = client.put(
+            f"/api/v1/boards/alpha/cards/{card}/eta",
+            json={**OWNER, "eta_status": "stuck", "eta_note": "No activity for 6m"},
+        )
+        assert resp.status_code == 200
+        body = client.get("/api/v1/overview").json()
+        assert membership(body, card) == ["agents-working", "stuck"]
+        entry = group(body, "stuck")["entries"][0]
+        assert entry["reasons"] == ["run-stalled"]
+        assert entry["card"]["eta_status"] == "stuck"
+        assert entry["card"]["eta_note"] == "No activity for 6m"
+
+        resp = client.put(
+            f"/api/v1/boards/alpha/cards/{card}/eta",
+            json={**OWNER, "eta_status": "on-track", "eta_note": "Resumed"},
+        )
+        assert resp.status_code == 200
+        assert membership(client.get("/api/v1/overview").json(), card) == [
+            "agents-working"
+        ]
+
+        resp = client.put(
+            f"/api/v1/boards/alpha/cards/{card}/eta",
+            json={**OWNER, "eta_status": "stuck", "eta_note": "Stalled again"},
+        )
+        assert resp.status_code == 200
+        assert membership(client.get("/api/v1/overview").json(), card) == [
+            "agents-working",
+            "stuck",
+        ]
+        # Moving the card clears its ETA fields, so it leaves `stuck`.
+        runs.moved(card, "approve")
+        assert membership(client.get("/api/v1/overview").json(), card) == [
+            "waiting-on-me"
+        ]
+
+
 def test_a_replaced_workflow_changes_the_groups(tmp_path: Path) -> None:
     client, hub, data_dir = build_client(tmp_path)
     with client:

@@ -22,7 +22,32 @@ def test_each_example_reads_as_a_plain_yaml_load_does(name: str) -> None:
 
 
 def test_the_examples_are_the_ones_the_scenarios_name() -> None:
-    assert example("factory")["start"] == "inbox"
+    factory = example("factory")
+    assert factory["start"] == "inbox"
+    assert [lane["slug"] for lane in factory["lanes"]] == [
+        "backlog",
+        "inbox",
+        "propose",
+        "approve",
+        "implement",
+        "verify",
+        "land",
+        "needs-input",
+        "archive",
+    ]
+    land = next(lane for lane in factory["lanes"] if lane["slug"] == "land")
+    assert land == {
+        "slug": "land",
+        "name": "Land",
+        "kind": "agent",
+        "skill": "kaban-land",
+        "runner": "lander",
+    }
+    assert factory["outcomes"]["land"] == {
+        "done": "archive",
+        "needs-input": "needs-input",
+        "failed": "needs-input",
+    }
     assert example("document-review")["start"] == "drafted"
 
 

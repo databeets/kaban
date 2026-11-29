@@ -297,6 +297,39 @@ describe("what each group shows", () => {
     expect(times(e)).toContain("2026-01-01T02:00:00Z");
   });
 
+  test("a stalled run (eta_status stuck) shows Run stalled with its eta_note and Stuck in Agents working", async () => {
+    await open(
+      servers([
+        onBuild(A, "implement", {
+          run: run({ state: "running", runner: "sandboxed-builder" }),
+          eta_status: "stuck",
+          eta_note: "No activity for 6m",
+        }),
+        onBuild(V, "land", {
+          run: run({ state: "running", runner: "lander" }),
+          eta_status: "stuck",
+          eta_note: null,
+        }),
+      ]),
+    );
+    const a = entryIn("Stuck", A);
+    expect(
+      within(a).getByText(
+        (_text, element) =>
+          element?.matches(".ov-reason") === true &&
+          element.textContent === "Run stalled · No activity for 6m",
+      ),
+    ).toBeTruthy();
+    expect(within(entryIn("Agents working", A)).getByText("Stuck", shown)).toBeTruthy();
+    const v = entryIn("Stuck", V);
+    expect(
+      within(v).getByText(
+        (_text, element) =>
+          element?.matches(".ov-reason") === true && element.textContent === "Run stalled",
+      ),
+    ).toBeTruthy();
+  });
+
   test("recently done: Done and when", async () => {
     const server = servers([onDocs(E, "decided", { updated: "2026-01-01T03:00:00Z" })]);
     await open(server);

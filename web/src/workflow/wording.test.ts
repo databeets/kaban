@@ -81,10 +81,10 @@ describe("decisions out of a gate", () => {
       ),
     ).toEqual(["Approve", "Send back", "Send back", "Park", "Drop", "Move"]);
     expect(
-      ["archive", "implement", "propose", "inbox", "backlog", "needs-input"].map((to) =>
+      ["land", "archive", "implement", "propose", "inbox", "backlog", "needs-input"].map((to) =>
         decisionName("verify", to),
       ),
-    ).toEqual(["Accept", "Reject", "Send back", "Send back", "Park", "Move"]);
+    ).toEqual(["Land", "Accept", "Reject", "Send back", "Send back", "Park", "Move"]);
     expect(decisionName("awaiting-decision", "decided")).toBe("Move");
   });
 
@@ -104,6 +104,14 @@ describe("decisions out of a gate", () => {
       "Approving starts the build: an agent picks the card up in Implement. It waits in Blocked until 0001 reach Archive.",
     );
     const verify = { slug: "verify", name: "Verify" };
+    expect(decisionText(verify, { slug: "land", name: "Land", kind: "agent" }, [], plain)).toBe(
+      "Approving starts landing: an agent picks the card up in Land.",
+    );
+    expect(
+      decisionText(verify, { slug: "land", name: "Land", kind: "agent" }, ["0001"], plain),
+    ).toBe(
+      "Approving starts landing: an agent picks the card up in Land. It waits in Blocked until 0001 reach Archive.",
+    );
     expect(
       decisionText(verify, { slug: "archive", name: "Archive", kind: "done" }, [], plain),
     ).toBe("Accepting marks the work as done and moves it to Archive.");
@@ -116,6 +124,7 @@ describe("the sentences use the workflow's names for the lanes they speak of", (
     implement: "Build",
     propose: "Plan",
     inbox: "Intake",
+    land: "Ship",
     archive: "Shelf",
   };
   const nameOf = (slug: string) => names[slug] ?? slug;
@@ -143,6 +152,9 @@ describe("the sentences use the workflow's names for the lanes they speak of", (
   });
 
   test("out of Verify", () => {
+    expect(decisionText(verify, lane("land", "agent"), ["0001"], nameOf)).toBe(
+      "Approving starts landing: an agent picks the card up in Ship. It waits in Blocked until 0001 reach Shelf.",
+    );
     expect(decisionText(verify, lane("archive", "done"), [], nameOf)).toBe(
       "Accepting marks the work as done and moves it to Shelf.",
     );

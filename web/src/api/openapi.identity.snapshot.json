@@ -22,38 +22,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -72,16 +42,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -92,8 +52,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -407,8 +407,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -417,28 +417,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -457,8 +437,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -467,8 +447,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -487,8 +467,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -541,8 +541,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid, or `confirm` is not exactly the board's key.",
             "content": {
               "application/json": {
                 "schema": {
@@ -551,28 +551,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -591,8 +571,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid, or `confirm` is not exactly the board's key.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -601,8 +581,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -621,8 +601,8 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -631,8 +611,18 @@
               }
             }
           },
-          "503": {
-            "description": "The server cannot use its tokens file.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -643,6 +633,16 @@
           },
           "500": {
             "description": "The board could not be deleted in storage; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot use its tokens file.",
             "content": {
               "application/json": {
                 "schema": {
@@ -717,8 +717,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -727,28 +727,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -767,8 +747,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -777,8 +757,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -797,8 +777,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1014,38 +1014,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1064,16 +1034,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -1084,8 +1044,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1134,38 +1134,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1184,16 +1154,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -1204,8 +1164,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1252,8 +1252,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1262,28 +1262,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1302,8 +1282,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1312,8 +1292,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1332,8 +1312,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1569,8 +1569,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1579,28 +1579,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1619,8 +1599,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1629,8 +1609,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1649,8 +1629,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1763,38 +1763,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1813,16 +1783,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -1833,8 +1793,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1870,8 +1870,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1880,28 +1880,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1920,8 +1900,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1930,8 +1910,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1950,8 +1930,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2293,8 +2293,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2303,28 +2303,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2343,8 +2323,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2353,8 +2333,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2373,8 +2353,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2490,38 +2490,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2540,16 +2510,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -2560,8 +2520,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2606,8 +2606,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid, or an answer names no question of this card.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2616,28 +2616,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2656,8 +2636,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid, or an answer names no question of this card.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2666,8 +2646,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2686,8 +2666,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2803,8 +2803,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2813,28 +2813,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2853,8 +2833,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2863,8 +2843,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2883,8 +2863,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2986,38 +2986,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3036,16 +3006,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board, card or run does not exist.",
             "content": {
@@ -3056,8 +3016,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3113,38 +3113,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3163,16 +3133,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board, card or run does not exist.",
             "content": {
@@ -3183,8 +3143,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3240,8 +3240,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3250,28 +3250,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3290,8 +3270,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board, card or run does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3300,8 +3280,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board, card or run does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3320,8 +3300,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3438,38 +3438,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3488,16 +3458,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -3508,8 +3468,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3537,8 +3537,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3547,28 +3547,8 @@
               }
             }
           },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "401": {
+            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3587,8 +3567,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "404": {
+            "description": "The board or card does not exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3597,8 +3577,8 @@
               }
             }
           },
-          "404": {
-            "description": "The board or card does not exist.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3617,8 +3597,28 @@
               }
             }
           },
-          "401": {
-            "description": "The request has no valid access token. The answer has the header `WWW-Authenticate: Bearer realm=\"kaban\"`.",
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3661,38 +3661,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "`group` is not one of the five ids, `limit` is not a whole number from 0 to 500, or either is given more than once.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3711,16 +3681,6 @@
               }
             }
           },
-          "400": {
-            "description": "`group` is not one of the five ids, `limit` is not a whole number from 0 to 500, or either is given more than once.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -3731,8 +3691,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3821,38 +3821,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "421": {
-            "description": "The Host is not loopback.",
+          "400": {
+            "description": "The request is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3871,16 +3841,6 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The board or card does not exist.",
             "content": {
@@ -3891,8 +3851,48 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4063,7 +4063,7 @@
           "reasons": {
             "items": {
               "type": "string",
-              "enum": ["run-failed", "run-aged", "outcome-not-moved", "lane-aged"]
+              "enum": ["run-failed", "run-stalled", "run-aged", "outcome-not-moved", "lane-aged"]
             },
             "type": "array",
             "title": "Reasons"

@@ -245,7 +245,8 @@ def rank_top_priorities(
 
     Ordering:
     0. Stuck with `run-failed`
-    1. Stuck for any other reason (`run-aged`, `outcome-not-moved`, `lane-aged`)
+    1. Stuck for any other reason (`run-stalled`, `run-aged`,
+       `outcome-not-moved`, `lane-aged`)
     2. Waiting on me with open questions
     3. Waiting on me (gate cards)
     4. Active agent runs
@@ -288,10 +289,16 @@ def rank_top_priorities(
     for entry in groups.get("stuck", {}).get("entries", []):
         if not isinstance(entry, Mapping):
             continue
+        card = entry.get("card")
         reasons = [str(r) for r in entry.get("reasons", [])]
         tier = 0 if "run-failed" in reasons else 1
         reason_label = ", ".join(reasons) if reasons else "stuck"
-        consider(entry, tier=tier, reason=f"stuck: {reason_label}")
+        raw_note = card.get("eta_note") if isinstance(card, Mapping) else None
+        eta_note = raw_note.strip() if isinstance(raw_note, str) else ""
+        detail = f"stuck: {reason_label}"
+        if eta_note:
+            detail = f"{detail} ({eta_note})"
+        consider(entry, tier=tier, reason=detail)
 
     for entry in groups.get("waiting-on-me", {}).get("entries", []):
         if not isinstance(entry, Mapping):
@@ -459,7 +466,12 @@ def format_markdown(
                 lane = entry.get("lane_name") or card.get("lane") or "?"
                 reasons = ", ".join(entry.get("reasons") or ["stuck"])
                 age = format_age(entry.get("lane_entered"), now)
-                lines.append(f"- {ref} **{title}** ({lane}, {age}) — `{reasons}`")
+                raw_note = card.get("eta_note") if isinstance(card, Mapping) else None
+                eta_note = raw_note.strip() if isinstance(raw_note, str) else ""
+                note_suffix = f" ({eta_note})" if eta_note else ""
+                lines.append(
+                    f"- {ref} **{title}** ({lane}, {age}) — `{reasons}`{note_suffix}"
+                )
         lines.append("")
 
         lines.append(f"## Recently done ({done_n})")

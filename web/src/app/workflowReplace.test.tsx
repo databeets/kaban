@@ -279,9 +279,9 @@ describe("the lane navigator", () => {
     await open("build", factory, [makeCard({ id: A, board: "build", lane: "backlog" })]);
     report((slug) => (slug === "archive" ? 0 : 1));
     const entries = within(navigator()).getAllByRole("button");
-    expect(entries).toHaveLength(8);
+    expect(entries).toHaveLength(9);
     expect(entries[0]?.getAttribute("aria-label")).toBe("Backlog 1");
-    expect(entries[7]?.getAttribute("aria-label")).toBe("Archive 0/0");
+    expect(entries[8]?.getAttribute("aria-label")).toBe("Archive 0/0");
     await userEvent.click(entries[0] as HTMLElement);
     expect(idsIn("Backlog")).toEqual([A]);
   });

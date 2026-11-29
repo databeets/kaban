@@ -4175,6 +4175,7 @@
               "type": "string",
               "enum": [
                 "run-failed",
+                "run-stalled",
                 "run-aged",
                 "outcome-not-moved",
                 "lane-aged"

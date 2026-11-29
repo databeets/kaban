@@ -224,6 +224,14 @@ export const FACTORY_JSON: RawWorkflow = {
       runner: null,
     },
     {
+      slug: "land",
+      name: "Land",
+      kind: "agent",
+      display: "column",
+      skill: "kaban-land",
+      runner: "lander",
+    },
+    {
       slug: "needs-input",
       name: "Needs input",
       kind: "gate",
@@ -303,12 +311,37 @@ export const FACTORY_JSON: RawWorkflow = {
     },
     {
       from: "verify",
+      to: "land",
+      by: ["owner"],
+    },
+    {
+      from: "verify",
       to: "implement",
       by: ["owner"],
     },
     {
       from: "verify",
       to: "propose",
+      by: ["owner"],
+    },
+    {
+      from: "land",
+      to: "archive",
+      by: ["dispatcher"],
+    },
+    {
+      from: "land",
+      to: "needs-input",
+      by: ["dispatcher"],
+    },
+    {
+      from: "land",
+      to: "verify",
+      by: ["owner"],
+    },
+    {
+      from: "land",
+      to: "implement",
       by: ["owner"],
     },
     {
@@ -334,6 +367,11 @@ export const FACTORY_JSON: RawWorkflow = {
     },
     implement: {
       done: "verify",
+      "needs-input": "needs-input",
+      failed: "needs-input",
+    },
+    land: {
+      done: "archive",
       "needs-input": "needs-input",
       failed: "needs-input",
     },

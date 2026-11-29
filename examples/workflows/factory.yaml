@@ -23,6 +23,11 @@ lanes:
   - slug: verify
     name: Verify
     kind: gate
+  - slug: land
+    name: Land
+    kind: agent
+    skill: kaban-land
+    runner: lander
   - slug: needs-input
     name: Needs input
     kind: gate
@@ -43,8 +48,13 @@ transitions:
   - {from: implement, to: needs-input, by: [dispatcher]}
   - {from: implement, to: approve, by: [owner]}
   - {from: implement, to: propose, by: [owner]}
+  - {from: verify, to: land, by: [owner]}
   - {from: verify, to: implement, by: [owner]}
   - {from: verify, to: propose, by: [owner]}
+  - {from: land, to: archive, by: [dispatcher]}
+  - {from: land, to: needs-input, by: [dispatcher]}
+  - {from: land, to: verify, by: [owner]}
+  - {from: land, to: implement, by: [owner]}
   - {from: needs-input, to: "@previous", by: [owner]}
   - {from: needs-input, to: propose, by: [owner]}
 actors:
@@ -57,5 +67,9 @@ outcomes:
     failed: needs-input
   implement:
     done: verify
+    needs-input: needs-input
+    failed: needs-input
+  land:
+    done: archive
     needs-input: needs-input
     failed: needs-input

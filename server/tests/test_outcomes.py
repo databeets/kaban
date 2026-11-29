@@ -38,6 +38,11 @@ FACTORY_OUTCOMES = {
         "needs-input": "needs-input",
         "failed": "needs-input",
     },
+    "land": {
+        "done": "archive",
+        "needs-input": "needs-input",
+        "failed": "needs-input",
+    },
 }
 
 
@@ -104,7 +109,9 @@ def test_refused_outcomes_name_their_path(outcomes: Any, path: str) -> None:
 def test_a_target_allowed_only_through_previous_is_refused() -> None:
     data = factory()
     # needs-input is an agent lane here, whose only dispatcher way out is "@previous".
-    data["lanes"][6]["kind"] = "agent"
+    next(lane for lane in data["lanes"] if lane["slug"] == "needs-input")["kind"] = (
+        "agent"
+    )
     previous = next(
         row
         for row in data["transitions"]

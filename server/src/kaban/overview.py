@@ -24,7 +24,13 @@ GROUPS: tuple[str, ...] = (
     "stuck",
     "recently-done",
 )
-REASONS: tuple[str, ...] = ("run-failed", "run-aged", "outcome-not-moved", "lane-aged")
+REASONS: tuple[str, ...] = (
+    "run-failed",
+    "run-stalled",
+    "run-aged",
+    "outcome-not-moved",
+    "lane-aged",
+)
 
 # A run that ended `done` or `needs-input` this long ago, on a card still in its
 # lane, means no dispatcher made the workflow's move.
@@ -85,6 +91,8 @@ def stuck_reasons(held: HeldCard, now: int) -> list[str]:
     reasons: list[str] = []
     if run is not None and run.state == "failed":
         reasons.append("run-failed")
+    if card.eta_status == "stuck":
+        reasons.append("run-stalled")
     if run is not None and run.state in _OPEN and limits is not None:
         limit = limits.run_stuck_after_seconds
         if limit is not None and now >= seconds(run.claimed) + limit:

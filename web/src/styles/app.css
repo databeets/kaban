@@ -2624,7 +2624,8 @@ dialog.token-dialog {
   font-weight: 600;
   color: var(--bad);
 }
-.ov-reason time {
+.ov-reason time,
+.ov-reason-note {
   font-weight: 400;
 }
 .stuck-tag {

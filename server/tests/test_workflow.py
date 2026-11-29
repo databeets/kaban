@@ -546,10 +546,68 @@ def test_example_files_parse_cleanly() -> None:
         "approve",
         "implement",
         "verify",
+        "land",
         "needs-input",
         "archive",
     )
     assert [lane.display for lane in build.lanes].count("rail") == 2
+
+
+def test_factory_land_lane_transitions_and_outcomes() -> None:
+    build = parse_workflow(factory())
+    land = build.lane("land")
+    assert land is not None
+    assert (land.name, land.kind, land.display, land.skill, land.runner) == (
+        "Land",
+        "agent",
+        "column",
+        "kaban-land",
+        "lander",
+    )
+    # Verify -> Land is owner-only.
+    assert build.check_move("verify", "land", "implement", "owner") is MoveCheck.ALLOWED
+    assert build.check_move("verify", "land", "implement", "dispatcher") is (
+        MoveCheck.WRONG_KIND
+    )
+    assert build.check_move("verify", "land", "implement", "agent") is (
+        MoveCheck.WRONG_KIND
+    )
+    # Verify -> Archive stays allowed for owner via wildcard.
+    assert build.check_move("verify", "archive", "implement", "owner") is (
+        MoveCheck.ALLOWED
+    )
+    # Land -> Archive / Needs input by dispatcher; Land -> Verify / Implement by owner.
+    assert build.check_move("land", "archive", "verify", "dispatcher") is (
+        MoveCheck.ALLOWED
+    )
+    assert build.check_move("land", "archive", "verify", "owner") is MoveCheck.ALLOWED
+    assert build.check_move("land", "archive", "verify", "agent") is (
+        MoveCheck.WRONG_KIND
+    )
+    assert build.check_move("land", "needs-input", "verify", "dispatcher") is (
+        MoveCheck.ALLOWED
+    )
+    assert build.check_move("land", "needs-input", "verify", "owner") is (
+        MoveCheck.WRONG_KIND
+    )
+    for target in ("verify", "implement", "backlog", "inbox"):
+        assert build.check_move("land", target, "verify", "owner") is MoveCheck.ALLOWED
+    assert build.check_move("land", "verify", "verify", "dispatcher") is (
+        MoveCheck.WRONG_KIND
+    )
+    assert build.check_move("land", "implement", "verify", "dispatcher") is (
+        MoveCheck.WRONG_KIND
+    )
+    # Needs input -> @previous returns to Land when the card came from Land.
+    assert build.check_move("needs-input", "land", "land", "owner") is MoveCheck.ALLOWED
+    assert build.check_move("needs-input", "land", "propose", "owner") is (
+        MoveCheck.NO_TRANSITION
+    )
+    assert workflow_json(build)["outcomes"]["land"] == {
+        "done": "archive",
+        "needs-input": "needs-input",
+        "failed": "needs-input",
+    }
 
 
 # Lengths are counted in code points

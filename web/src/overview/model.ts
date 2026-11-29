@@ -15,6 +15,8 @@ export function reasonText(reason: StuckReason, laneName: string): string {
   switch (reason) {
     case "run-failed":
       return "Run failed";
+    case "run-stalled":
+      return "Run stalled";
     case "run-aged":
       return "Run open too long";
     case "outcome-not-moved":

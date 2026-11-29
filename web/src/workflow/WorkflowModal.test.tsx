@@ -43,6 +43,7 @@ describe("read-only workflow viewer modal", () => {
       "approve",
       "implement",
       "verify",
+      "land",
       "needs-input",
       "archive",
     ]);
@@ -55,7 +56,13 @@ describe("read-only workflow viewer modal", () => {
     expect(proposeRow.textContent).toContain("planner");
     expect(proposeRow.textContent).toContain("lane 2d, run 30m");
 
-    const archiveRow = rows[7] as HTMLElement;
+    const landRow = rows[6] as HTMLElement;
+    expect(landRow.textContent).toContain("Land");
+    expect(landRow.textContent).toContain("agent");
+    expect(landRow.textContent).toContain("kaban-land");
+    expect(landRow.textContent).toContain("lander");
+
+    const archiveRow = rows[8] as HTMLElement;
     expect(archiveRow.textContent).toContain("done");
     expect(archiveRow.textContent).toContain("rail");
 
@@ -76,6 +83,8 @@ describe("read-only workflow viewer modal", () => {
     expect(outcomesRegion.textContent).toContain("failed → needs-input");
     expect(outcomesRegion.textContent).toContain("implement");
     expect(outcomesRegion.textContent).toContain("done → verify");
+    expect(outcomesRegion.textContent).toContain("land");
+    expect(outcomesRegion.textContent).toContain("done → archive");
   });
 
   test("omits Agent outcomes section and Aging column when none are configured", async () => {

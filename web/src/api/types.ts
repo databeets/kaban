@@ -508,7 +508,13 @@ export const OVERVIEW_GROUPS = [
 export type OverviewGroupId = (typeof OVERVIEW_GROUPS)[number];
 
 /** Why a card is stuck, in the server's order. */
-export const STUCK_REASONS = ["run-failed", "run-aged", "outcome-not-moved", "lane-aged"] as const;
+export const STUCK_REASONS = [
+  "run-failed",
+  "run-stalled",
+  "run-aged",
+  "outcome-not-moved",
+  "lane-aged",
+] as const;
 export type StuckReason = (typeof STUCK_REASONS)[number];
 
 /** One card in a group of the overview. */

@@ -78,6 +78,35 @@ describe("allowedTargets", () => {
     expect(allowedTargets(factory, "archive", null, "owner")).toEqual(["backlog", "inbox"]);
   });
 
+  test("factory: Verify and Land transitions for owner and dispatcher", () => {
+    expect(allowedTargets(factory, "verify", "implement", "owner")).toEqual([
+      "backlog",
+      "inbox",
+      "propose",
+      "implement",
+      "land",
+      "archive",
+    ]);
+    expect(allowedTargets(factory, "land", "verify", "owner")).toEqual([
+      "backlog",
+      "inbox",
+      "implement",
+      "verify",
+      "archive",
+    ]);
+    expect(allowedTargets(factory, "land", "verify", "dispatcher")).toEqual([
+      "needs-input",
+      "archive",
+    ]);
+    expect(allowedTargets(factory, "needs-input", "land", "owner")).toEqual([
+      "backlog",
+      "inbox",
+      "propose",
+      "land",
+      "archive",
+    ]);
+  });
+
   test("factory: nothing for an agent, and wildcard targets match any unknown lane", () => {
     expect(allowedTargets(factory, "inbox", null, "agent")).toEqual([]);
     expect(allowedTargets(factory, "drafted", null, "owner")).toEqual([
@@ -104,10 +133,16 @@ describe("actorKind", () => {
 });
 
 describe("neighbourTarget", () => {
-  test("from Verify on factory: Archive to the right, Implement to the left", () => {
+  test("from Verify on factory: Land to the right, Implement to the left", () => {
     const allowed = allowedTargets(factory, "verify", "implement", "owner");
-    expect(neighbourTarget(factory, allowed, "verify", 1)).toBe("archive");
+    expect(neighbourTarget(factory, allowed, "verify", 1)).toBe("land");
     expect(neighbourTarget(factory, allowed, "verify", -1)).toBe("implement");
+  });
+
+  test("from Land on factory: Archive to the right (skipping Needs input), Verify to the left", () => {
+    const allowed = allowedTargets(factory, "land", "verify", "owner");
+    expect(neighbourTarget(factory, allowed, "land", 1)).toBe("archive");
+    expect(neighbourTarget(factory, allowed, "land", -1)).toBe("verify");
   });
 
   test("skips lanes that are not allowed, and finds nothing past the ends", () => {
