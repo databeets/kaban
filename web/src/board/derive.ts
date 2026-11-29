@@ -59,7 +59,7 @@ export interface BoardView {
 
 type Cards = Record<string, Card>;
 
-function blockersWith(
+export function blockersWith(
   card: Card,
   laneOf: (id: string) => LaneSlug | undefined,
   done: ReadonlySet<LaneSlug>,

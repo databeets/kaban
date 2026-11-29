@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { OverviewEntry } from "../api/types";
+import type { Card, OverviewEntry } from "../api/types";
+import { blockersWith } from "../board/derive";
+import { idNumber } from "../board/format";
+import type { WaitingIndex } from "../boards/waiting";
+import { lanesOfKind } from "../workflow/rules";
 import { addressAdvice, useDeps } from "../app/deps";
 import { GateConfirm } from "../board/GateConfirm";
 import { asksFirst, movedText, moveOutcome, moveTargets } from "../board/moves";
@@ -23,6 +27,31 @@ import { useOverview } from "./useOverview";
 
 /** The element of the page's heading, which takes the focus when nothing else on the page can. */
 const HEADING = "[data-overview-heading]";
+
+/**
+ * The cards a card waits on, as the board's own confirmation names them: its dependencies not in
+ * a lane of kind `done`. While the page does not hold where its board's cards are, it cannot name
+ * them: `unknown` then says only that it has dependencies.
+ */
+export function waitsOnOf(
+  card: Card,
+  workflow: Workflow,
+  lanes: WaitingIndex[string] | undefined,
+): { on: string[]; unknown: boolean } {
+  if (card.depends_on.length === 0) return { on: [], unknown: false };
+  if (lanes === undefined) return { on: [], unknown: true };
+  const known = new Set(workflow.lanes.map((lane) => lane.slug));
+  const laneOf = (id: string) => {
+    const lane = lanes[id]?.lane;
+    return lane !== undefined && known.has(lane) ? lane : undefined;
+  };
+  return {
+    on: blockersWith(card, laneOf, lanesOfKind(workflow, "done")).map((blocker) =>
+      idNumber(blocker.id),
+    ),
+    unknown: false,
+  };
+}
 
 /** Puts the focus on the card's first entry in the page's order, or on the page's heading. */
 function focusEntryOrHeading(board: string, id: string) {
@@ -83,6 +112,7 @@ export function OverviewPage({
   workflowEntries,
   locked,
   writeSeq,
+  cardLanes,
   missingBoard,
   panelFor,
   onOpenCard,
@@ -98,6 +128,8 @@ export function OverviewPage({
   locked: boolean;
   /** Counts up after every successful write in the panel over the page. */
   writeSeq: number;
+  /** Where every card of every board is, as the page last read or heard: for dependencies. */
+  cardLanes: WaitingIndex;
   /** The key of a board the address names and the page does not know. */
   missingBoard: string | null;
   /** The card whose panel lies over the page, if any. */
@@ -287,6 +319,7 @@ export function OverviewPage({
     const from = asked.workflow.lanes.find((lane) => lane.slug === asked.from);
     const to = asked.workflow.lanes.find((lane) => lane.slug === asked.to);
     if (entry !== undefined && from !== undefined && to !== undefined) {
+      const waits = waitsOnOf(entry.card, asked.workflow, cardLanes[asked.board]);
       const back = () => {
         if (asked.button.isConnected && !asked.button.hasAttribute("disabled")) {
           asked.button.focus();
@@ -299,7 +332,8 @@ export function OverviewPage({
           card={entry.card}
           from={from}
           to={to}
-          waitsOn={[]}
+          waitsOn={waits.on}
+          mayWait={waits.unknown}
           nameOf={(slug) => asked.workflow.lanes.find((lane) => lane.slug === slug)?.name ?? slug}
           locked={locked}
           anchor={entrySelector(asked.board, asked.id)}

@@ -18,6 +18,7 @@ export function GateConfirm({
   nameOf,
   locked,
   anchor,
+  mayWait = false,
   onConfirm,
   onCancel,
 }: {
@@ -31,6 +32,11 @@ export function GateConfirm({
   locked: boolean;
   /** The element to sit beside, by selector; the target lane when not given. */
   anchor?: string;
+  /**
+   * The card has dependencies whose lanes the page does not know: say that it may wait in
+   * Blocked, instead of naming the ones it waits on.
+   */
+  mayWait?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -87,6 +93,9 @@ export function GateConfirm({
           {decisionParts(from, to, waitsOn, nameOf).map((part, at) =>
             typeof part === "string" ? part : <bdi key={at}>{part.lane}</bdi>,
           )}
+          {mayWait && to.kind === "agent"
+            ? " It has dependencies, so it may wait in Blocked until they reach a done lane."
+            : null}
         </p>
         {locked ? (
           <p className="cf-lock" role="alert">

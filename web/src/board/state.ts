@@ -289,7 +289,10 @@ function apply(state: BoardState, action: Action): BoardState {
       if (action.card.revision === known.revision) {
         const run = laterRun(known, action.card);
         if (run === known.run) return state;
-        return touch({ ...state, cards: { ...state.cards, [known.id]: withRun(known, run) } }, known.id);
+        return touch(
+          { ...state, cards: { ...state.cards, [known.id]: withRun(known, run) } },
+          known.id,
+        );
       }
       return touch(
         {

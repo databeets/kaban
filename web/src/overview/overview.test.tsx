@@ -475,6 +475,39 @@ describe("decisions in the list", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   });
 
+  describe("the Blocked sentence, as on the board", () => {
+    const confirmText = async (server: FakeServer) => {
+      await open(server);
+      await userEvent.click(screen.getByRole("button", { name: `Move ${A} to Implement` }));
+      return screen.getByRole("dialog").textContent;
+    };
+
+    test("names the dependencies not yet done", async () => {
+      const text = await confirmText(
+        servers([
+          onBuild(A, "approve", { depends_on: [V, E] }),
+          onBuild(V, "implement"),
+          onBuild(E, "archive"),
+        ]),
+      );
+      expect(text).toContain("It waits in Blocked until 0002 reach Archive.");
+    });
+
+    test("says nothing of Blocked when every dependency is done", async () => {
+      const text = await confirmText(
+        servers([onBuild(A, "approve", { depends_on: [E] }), onBuild(E, "archive")]),
+      );
+      expect(text).not.toContain("Blocked");
+    });
+
+    test("while the board's cards cannot be read, says that it may wait in Blocked", async () => {
+      const server = servers([onBuild(A, "approve", { depends_on: [V] }), onBuild(V, "implement")]);
+      server.failNext("listCards", { ok: false, kind: "unreachable" });
+      const text = await confirmText(server);
+      expect(text).toContain("It has dependencies, so it may wait in Blocked");
+    });
+  });
+
   test("Cancel closes the confirmation and sends nothing", async () => {
     const server = servers([onBuild(V, "verify")]);
     await open(server);

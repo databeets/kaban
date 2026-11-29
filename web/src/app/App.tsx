@@ -547,6 +547,7 @@ function Shell() {
           workflowEntries={workflowEntries}
           locked={locked}
           writeSeq={writeSeq}
+          cardLanes={index}
           missingBoard={missingKey !== null && checkedMissing === missingKey ? missingKey : null}
           panelFor={
             route.kind === "overviewCard" && overviewBoard !== undefined
