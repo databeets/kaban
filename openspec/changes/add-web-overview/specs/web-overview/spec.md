@@ -197,7 +197,7 @@ While the overview page is visible and the indicator shows `Live`, the page SHAL
 
 #### Scenario: Stuck by time alone
 - **GIVEN** board `build2` was created with the `factory` example plus `"aging": {"approve": {"stuck_after": "1m"}}`, and the user is on `/overview` with card `<a>` of `build2` just moved to `approve` and shown in `Waiting on me` without `Stuck`
-- **WHEN** 125 seconds pass with no request from outside the page
+- **WHEN** 140 seconds pass with no request from outside the page
 - **THEN** `Stuck` holds `<a>` showing `In Approve too long`, without a reload of the page
 
 #### Scenario: Hidden page waits
