@@ -131,7 +131,7 @@ Once an `initialize` request has been answered, the program SHALL serve `tools/l
 - **THEN** the first result's `tools` holds a tool named `show_card`, and the second result is a success whose `structuredContent` equals `GET /api/v1/boards/alpha/cards/<id>` through the API
 
 ### Requirement: Ping
-A `ping` request SHALL be answered with a result that is a JSON object and no error, with or without `_meta`, before and after an `initialize` request.
+A `ping` request SHALL be answered with a result that is a JSON object and no error, with or without `_meta`, before and after an `initialize` request. `2026-07-28` has no `ping`; the program answers it in both eras by its own choice.
 
 #### Scenario: Ping at once
 - **GIVEN** the checker started the program
@@ -178,12 +178,12 @@ A modern `subscriptions/listen` request SHALL be acknowledged at once with `noti
 - **THEN** the first line written is a notification with `method` `notifications/subscriptions/acknowledged`, `params.notifications` `{}` and `params._meta["io.modelcontextprotocol/subscriptionId"]` 5, and the next is the answer with `id` 6
 
 ### Requirement: The end of a subscription
-A subscription cancelled with `notifications/cancelled` naming its request SHALL get no further message. When standard input ends, each subscription still open SHALL be answered with a result holding `resultType` `"complete"` and `_meta` with its subscription id before the program exits.
+A subscription cancelled with `notifications/cancelled` naming its request SHALL get no further message. When standard input ends, each subscription still open SHALL be answered with a result holding `resultType` `"complete"` and `_meta` with its subscription id, and with nothing else (no `notifications/cancelled`), before the program exits.
 
 #### Scenario: Cancelled, then closed
 - **GIVEN** the checker started the program and sent modern `subscriptions/listen` requests with `id` 5 and `id` 8, and read both acknowledgements
 - **WHEN** the checker sends `{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}}` and then closes standard input
-- **THEN** the program writes exactly one more line, a result with `id` 8, `resultType` `"complete"` and `_meta["io.modelcontextprotocol/subscriptionId"]` 8, and exits with status 0
+- **THEN** the program writes exactly one more line, a result with `id` 8, `resultType` `"complete"` and `_meta["io.modelcontextprotocol/subscriptionId"]` 8, writes no `notifications/cancelled`, and exits with status 0
 
 ### Requirement: Long lines
 A line longer than 4,194,304 bytes SHALL be answered with the error code -32600 and no `id` key, and the program SHALL go on serving.
