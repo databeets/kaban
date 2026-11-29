@@ -15,6 +15,7 @@ import type {
   Comment,
   CommentAdd,
   CardRun,
+  EtaStatus,
   JsonType,
   Overview,
   OverviewEntry,
@@ -23,6 +24,7 @@ import type {
   StuckReason,
 } from "./types";
 import {
+  ETA_STATUSES,
   OVERVIEW_GROUPS,
   RUN_END_REASONS,
   RUN_STATES,
@@ -135,6 +137,10 @@ function readCard(value: unknown): Card | undefined {
   delete card.comment_count;
   delete card.open_questions;
   delete card.run;
+  delete card.eta;
+  delete card.eta_status;
+  delete card.eta_note;
+  delete card.eta_updated;
   const previous = card.previous_lane ?? null;
   if (previous !== null && !isLaneSlug(previous)) return undefined;
   if (
@@ -150,7 +156,37 @@ function readCard(value: unknown): Card | undefined {
     previous_lane: previous,
     ...commentKeys(value),
     ...(run === undefined ? {} : { run }),
+    ...etaKeys(value),
   };
+}
+
+/**
+ * A card's optional ETA fields: absent keys stay absent (older server), valid strings/statuses and
+ * nulls are kept, and malformed values count as null.
+ */
+function etaKeys(value: unknown): Pick<Card, "eta" | "eta_status" | "eta_note" | "eta_updated"> {
+  if (typeof value !== "object" || value === null) return {};
+  const result: Pick<Card, "eta" | "eta_status" | "eta_note" | "eta_updated"> = {};
+  if ("eta" in value) {
+    const raw = field(value, "eta");
+    result.eta = typeof raw === "string" ? raw : null;
+  }
+  if ("eta_status" in value) {
+    const raw = field(value, "eta_status");
+    result.eta_status =
+      typeof raw === "string" && (ETA_STATUSES as readonly string[]).includes(raw)
+        ? (raw as EtaStatus)
+        : null;
+  }
+  if ("eta_note" in value) {
+    const raw = field(value, "eta_note");
+    result.eta_note = typeof raw === "string" ? raw : null;
+  }
+  if ("eta_updated" in value) {
+    const raw = field(value, "eta_updated");
+    result.eta_updated = typeof raw === "string" ? raw : null;
+  }
+  return result;
 }
 
 /**

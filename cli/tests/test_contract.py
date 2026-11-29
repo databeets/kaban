@@ -29,6 +29,7 @@ CALLS = [
     ("post", "/api/v1/boards/{board}/cards"),
     ("get", "/api/v1/boards/{board}/cards/{card_id}"),
     ("patch", "/api/v1/boards/{board}/cards/{card_id}"),
+    ("put", "/api/v1/boards/{board}/cards/{card_id}/eta"),
     ("post", "/api/v1/boards/{board}/cards/{card_id}/move"),
     ("get", "/api/v1/events/stream"),
     ("get", "/api/v1/boards/{board}/workflow"),
@@ -52,6 +53,7 @@ OVERVIEW_GROUPS = [
 ]  # fmt: skip
 CREATE_CARD = ("post", "/api/v1/boards/{board}/cards")
 EDIT_CARD = ("patch", "/api/v1/boards/{board}/cards/{card_id}")
+SET_CARD_ETA = ("put", "/api/v1/boards/{board}/cards/{card_id}/eta")
 MOVE_CARD = ("post", "/api/v1/boards/{board}/cards/{card_id}/move")
 CREATE_BOARD = ("post", "/api/v1/boards")
 REPLACE_WORKFLOW = ("put", "/api/v1/boards/{board}/workflow")
@@ -75,6 +77,7 @@ ALWAYS_SENT = {
     CREATE_BOARD: {"key", "name"},
     CREATE_CARD: {"title"},
     EDIT_CARD: {"revision"},
+    SET_CARD_ETA: set(),
     MOVE_CARD: {"lane"},
     REPLACE_WORKFLOW: {"workflow"},
     ADD_COMMENT: {"text"},
@@ -125,6 +128,10 @@ def problems(document: dict[str, Any]) -> list[str]:
     edit_sent = set(request_properties(document, EDIT_CARD))
     if edit_sent != edit_wanted:
         found.append(f"edit-card properties differ: {sorted(edit_sent ^ edit_wanted)}")
+    eta_wanted = {"actor", "eta", "eta_status", "eta_note"}
+    eta_sent = set(request_properties(document, SET_CARD_ETA))
+    if eta_sent != eta_wanted:
+        found.append(f"card-eta properties differ: {sorted(eta_sent ^ eta_wanted)}")
     # The definition itself is not compared: the client does not know its keys.
     created = set(request_properties(document, CREATE_BOARD))
     if created != {"key", "name", "actor", "workflow"}:
@@ -422,3 +429,15 @@ def test_the_run_answers_and_whoami_are_described() -> None:
     identity = identity_snapshot()["paths"]["/api/v1/whoami"]["get"]
     assert identity["security"] == [{"bearer": []}]
     assert {"401", "503"} <= set(identity["responses"])
+
+
+def test_a_missing_eta_route_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del document["paths"][SET_CARD_ETA[1]]
+    assert problems(document) == [f"missing: PUT {SET_CARD_ETA[1]}"]
+
+
+def test_an_extra_eta_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    request_properties(document, SET_CARD_ETA)["colour"] = {"type": "string"}
+    assert any("card-eta" in problem for problem in problems(document))

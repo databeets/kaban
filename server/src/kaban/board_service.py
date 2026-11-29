@@ -16,6 +16,7 @@ from kaban.comments import (
 )
 from kaban.events import (
     AnyEvent,
+    CardEtaUpdated,
     CommentedEvent,
     Event,
     EventHub,
@@ -34,6 +35,9 @@ from kaban.models import (
     InvalidValue,
     NewCard,
     card_json,
+    check_eta,
+    check_eta_note,
+    check_eta_status,
     format_timestamp,
     utc_now,
 )
@@ -356,6 +360,63 @@ class BoardService:
             )
             return edited
 
+    async def set_card_eta(
+        self,
+        board: str,
+        card_id: str,
+        *,
+        actor: ActorClaim,
+        eta: str | None = None,
+        eta_status: str | None = None,
+        eta_note: str | None = None,
+    ) -> Card:
+        """Set or clear a card's ETA fields without bumping its revision or updated."""
+        async with self._lock:
+            card = self.get_card(board, card_id)
+            if eta is not None:
+                self._build(lambda: check_eta(eta))
+            if eta_status is not None:
+                self._build(lambda: check_eta_status(eta_status))
+            if eta_note is not None:
+                raw_note = eta_note
+                eta_note = self._build(lambda: check_eta_note(raw_note))
+            name = self._resolve(actor)
+            if (
+                card.eta == eta
+                and card.eta_status == eta_status
+                and card.eta_note == eta_note
+            ):
+                return card
+            at = format_timestamp(self._now())
+            eta_updated = (
+                None
+                if (eta is None and eta_status is None and eta_note is None)
+                else at
+            )
+            updated = self._store.save_card_eta(
+                board,
+                card_id,
+                eta=eta,
+                eta_status=eta_status,
+                eta_note=eta_note,
+                eta_updated=eta_updated,
+            )
+            self._emit(
+                CardEtaUpdated(
+                    id=self._event_ids.next_id(),
+                    at=at,
+                    board=board,
+                    card=card_id,
+                    lane=updated.lane,
+                    eta=updated.eta,
+                    eta_status=updated.eta_status,
+                    eta_note=updated.eta_note,
+                    eta_updated=updated.eta_updated,
+                    actor=name,
+                )
+            )
+            return updated
+
     async def move_card(
         self,
         board: str,
@@ -399,6 +460,10 @@ class BoardService:
                     previous_lane=card.lane,
                     updated=stamp,
                     lane_entered=stamp,
+                    eta=None,
+                    eta_status=None,
+                    eta_note=None,
+                    eta_updated=None,
                 )
             )
             if ending is None:

@@ -24,6 +24,7 @@ commands:
   card show ID                show a card with its body
   card add TITLE              add a card to the inbox
   card edit ID                change a card (needs --revision N or --latest)
+  card eta [BOARD] ID         set or clear a card's ETA
   card move ID LANE           move a card to a lane
   card wait ID LANE           wait until a card is in a lane
   card comments ID            list a card's comments, questions and answers
@@ -454,6 +455,40 @@ def build_parser() -> Parser:
         help="read the card first and edit that revision",
     )
     card_edit.set_defaults(run=commands.card_edit)
+
+    card_eta = leaf(card_commands, "eta", "set or clear a card's ETA")
+    card_eta.add_argument(
+        "first",
+        metavar="BOARD_OR_ID",
+        help="board key (followed by card id) or card id (using --board / KABAN_BOARD)",
+    )
+    card_eta.add_argument(
+        "second",
+        metavar="CARD",
+        nargs="?",
+        help="card id when a board key is given first",
+    )
+    card_eta.add_argument(
+        "--eta",
+        metavar="ISO",
+        help="estimated completion time as UTC YYYY-MM-DDTHH:MM:SSZ",
+    )
+    card_eta.add_argument(
+        "--status",
+        metavar="STATUS",
+        help="ETA status: on-track, delayed, stuck or queued",
+    )
+    card_eta.add_argument(
+        "--note",
+        metavar="TEXT",
+        help="short single-line ETA note (max 200 chars)",
+    )
+    card_eta.add_argument(
+        "--clear",
+        action="store_true",
+        help="clear the card's ETA, status and note",
+    )
+    card_eta.set_defaults(run=commands.card_eta)
 
     card_move = leaf(card_commands, "move", "move a card to a lane")
     card_move.add_argument("id", help="card id")

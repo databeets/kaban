@@ -22,10 +22,12 @@ import {
   cardCreateUnused,
   cardEditFields,
   cardEditRequired,
+  cardEtaFields,
   cardMoveFields,
   cardMoveRequired,
   cardMoveUnused,
   cardRunFields,
+  ETA_STATUSES,
   OVERVIEW_GROUPS,
   overviewEntryFields,
   overviewFields,
@@ -363,6 +365,24 @@ test("run is an optional key of a card, with the keys of CardRun when present", 
   expect(Object.keys(realCardWithRun.run).sort()).toEqual(
     Object.keys(schemas["RunSummaryOut"]?.properties ?? {}).sort(),
   );
+});
+
+const realCardWithEta = {
+  ...realCard,
+  eta: "2026-11-29T14:35:00Z",
+  eta_status: "on-track",
+  eta_note: "Step 140 · running tests",
+  eta_updated: "2026-11-29T14:30:00Z",
+};
+
+test("eta fields are optional keys of a card, and PUT /eta declares ETA_STATUSES", () => {
+  expect(Object.keys(realCardWithEta).sort()).toEqual(
+    [...Object.keys(cardFields), ...Object.keys(cardEtaFields)].sort(),
+  );
+  const etaSchema = bodySchema("/api/v1/boards/{board}/cards/{card_id}/eta", "put");
+  const statusProp = etaSchema.properties?.["eta_status"];
+  const statusString = statusProp?.anyOf?.find((part) => part.type === "string");
+  expect([...(statusString?.enum ?? [])].sort()).toEqual([...ETA_STATUSES].sort());
 });
 
 test("every route of the API is one the page calls or one it knowingly leaves alone", () => {

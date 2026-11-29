@@ -50,6 +50,19 @@ class Store(Protocol):
         """Persist a created or updated card."""
         ...
 
+    def save_card_eta(
+        self,
+        board: str,
+        card_id: str,
+        *,
+        eta: str | None,
+        eta_status: str | None,
+        eta_note: str | None,
+        eta_updated: str | None,
+    ) -> Card:
+        """Update only a card's ETA fields without changing revision or updated."""
+        ...
+
     # Runs (`runs.py`): a card's runs, persisted apart from the card.
 
     def get_runs(self, board: str, card_id: str) -> RunHistory:

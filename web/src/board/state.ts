@@ -1,4 +1,10 @@
-import type { Card, CardCommentedEvent, CardDetail, CardMovedEvent } from "../api/types";
+import type {
+  Card,
+  CardCommentedEvent,
+  CardDetail,
+  CardEtaEvent,
+  CardMovedEvent,
+} from "../api/types";
 import { lanesOfKind, laneNameIn } from "../workflow/rules";
 import type { LaneSlug, Workflow } from "../workflow/types";
 import { blockedAgentIds } from "./derive";
@@ -69,6 +75,8 @@ export type Action =
   | { type: "confirmCancelled" }
   /** A `card.commented` event: the card's comment keys change, nothing else does. */
   | { type: "commented"; event: CardCommentedEvent }
+  /** A `card.eta` event: updates ETA fields in-place without changing revision or markers. */
+  | { type: "etaUpdated"; event: CardEtaEvent }
   | { type: "tick"; now: number };
 
 export function initialState(workflow: Workflow | null = null): BoardState {
@@ -260,6 +268,11 @@ function apply(state: BoardState, action: Action): BoardState {
         ...(known.lane_revision === undefined || event.lane === known.lane
           ? {}
           : { lane_revision: event.revision }),
+        // Moving a card clears its ETA (matching server behavior).
+        eta: null,
+        eta_status: null,
+        eta_note: null,
+        eta_updated: null,
       };
       const own = state.pending[event.card] !== undefined;
       // A lane the held workflow lacks: the cards are read again, and the workflow with them.
@@ -284,15 +297,29 @@ function apply(state: BoardState, action: Action): BoardState {
       const known = state.cards[action.card.id];
       // Only a card the page holds, and only a newer one: a read never takes the board backwards.
       if (known === undefined || action.card.revision < known.revision) return state;
-      // The same revision: only the run can have changed (read after `run.changed`). That is no
-      // change to the card, so it is not marked.
+      // The same revision: only the run or ETA can have changed (read after `run.changed` or a
+      // conflict). Neither is a revision bump on the card, so it is not marked.
       if (action.card.revision === known.revision) {
         const run = laterRun(known, action.card);
-        if (run === known.run) return state;
-        return touch(
-          { ...state, cards: { ...state.cards, [known.id]: withRun(known, run) } },
-          known.id,
-        );
+        const etaChanged =
+          (action.card.eta !== undefined && action.card.eta !== known.eta) ||
+          (action.card.eta_status !== undefined && action.card.eta_status !== known.eta_status) ||
+          (action.card.eta_note !== undefined && action.card.eta_note !== known.eta_note) ||
+          (action.card.eta_updated !== undefined && action.card.eta_updated !== known.eta_updated);
+        if (run === known.run && !etaChanged) return state;
+        let nextCard = withRun(known, run);
+        if (etaChanged) {
+          nextCard = {
+            ...nextCard,
+            ...(action.card.eta !== undefined ? { eta: action.card.eta } : {}),
+            ...(action.card.eta_status !== undefined ? { eta_status: action.card.eta_status } : {}),
+            ...(action.card.eta_note !== undefined ? { eta_note: action.card.eta_note } : {}),
+            ...(action.card.eta_updated !== undefined
+              ? { eta_updated: action.card.eta_updated }
+              : {}),
+          };
+        }
+        return touch({ ...state, cards: { ...state.cards, [known.id]: nextCard } }, known.id);
       }
       return touch(
         {
@@ -360,6 +387,21 @@ function apply(state: BoardState, action: Action): BoardState {
       const known = state.cards[action.event.card];
       if (known === undefined) return state;
       const card = withCommentKeys(known, newerCommentKeys(known, action.event));
+      return touch({ ...state, cards: { ...state.cards, [card.id]: card } }, card.id);
+    }
+    case "etaUpdated": {
+      const known = state.cards[action.event.card];
+      if (known === undefined) return state;
+      const { eta, eta_status, eta_note, eta_updated } = action.event;
+      if (
+        known.eta === eta &&
+        known.eta_status === eta_status &&
+        known.eta_note === eta_note &&
+        known.eta_updated === eta_updated
+      ) {
+        return state;
+      }
+      const card: Card = { ...known, eta, eta_status, eta_note, eta_updated };
       return touch({ ...state, cards: { ...state.cards, [card.id]: card } }, card.id);
     }
     case "tick":

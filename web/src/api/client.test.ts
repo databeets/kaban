@@ -560,6 +560,56 @@ describe("a card's run", () => {
   });
 });
 
+describe("a card's ETA fields", () => {
+  const listed = async (value: unknown) => {
+    const { client } = setup(() => Promise.resolve(reply(200, { cards: [value] })));
+    const result = await client.listCards("alpha");
+    return result.ok ? result.value[0] : undefined;
+  };
+
+  test("keeps valid ETA fields and nulls, while absent keys stay absent", async () => {
+    const plain = await listed(card);
+    expect(plain).not.toHaveProperty("eta");
+    expect(plain).not.toHaveProperty("eta_status");
+
+    const withEta = await listed({
+      ...card,
+      eta: "2026-11-29T14:35:00Z",
+      eta_status: "on-track",
+      eta_note: "Step 140",
+      eta_updated: "2026-11-29T14:30:00Z",
+    });
+    expect(withEta?.eta).toBe("2026-11-29T14:35:00Z");
+    expect(withEta?.eta_status).toBe("on-track");
+    expect(withEta?.eta_note).toBe("Step 140");
+    expect(withEta?.eta_updated).toBe("2026-11-29T14:30:00Z");
+
+    const cleared = await listed({
+      ...card,
+      eta: null,
+      eta_status: null,
+      eta_note: null,
+      eta_updated: null,
+    });
+    expect(cleared?.eta).toBeNull();
+    expect(cleared?.eta_status).toBeNull();
+  });
+
+  test("sanitizes malformed ETA status or non-string fields to null", async () => {
+    const bad = await listed({
+      ...card,
+      eta: 12345,
+      eta_status: "bogus",
+      eta_note: ["not", "string"],
+      eta_updated: false,
+    });
+    expect(bad?.eta).toBeNull();
+    expect(bad?.eta_status).toBeNull();
+    expect(bad?.eta_note).toBeNull();
+    expect(bad?.eta_updated).toBeNull();
+  });
+});
+
 describe("listing a card's runs", () => {
   const fullRun = {
     id: "r2",

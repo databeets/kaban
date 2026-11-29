@@ -43,8 +43,10 @@ from kaban.runs import (
 from kaban.workflow import DEFAULT_WORKFLOW, Workflow, parse_workflow, workflow_data
 
 DB_FILE = "kaban.db"
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 _V1_SCHEMA_VERSION = "1"
+_V2_SCHEMA_VERSION = "2"
+_ETA_COLUMNS: tuple[str, ...] = ("eta", "eta_status", "eta_note", "eta_updated")
 MAX_RETAINED_EVENTS = 10_000
 SQLITE_HEADER = b"SQLite format 3\x00"
 _V1_REQUIRED_TABLES = frozenset(
@@ -100,6 +102,10 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         change TEXT,
         ai_budget_usd,
         external_ref TEXT,
+        eta TEXT,
+        eta_status TEXT,
+        eta_note TEXT,
+        eta_updated TEXT,
         PRIMARY KEY (board_key, id)
     )
     """,
@@ -165,11 +171,12 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
     _EVENTS_TABLE_SQL,
 )
 
-_CARD_COLUMNS = (
+_V2_CARD_COLUMNS = (
     "board_key, id, seq, title, lane, revision, lane_revision, previous_lane, "
     "created, updated, lane_entered, body, type, goal, impact, urgency, source, "
     "repo, change, ai_budget_usd, external_ref"
 )
+_CARD_COLUMNS = f"{_V2_CARD_COLUMNS}, eta, eta_status, eta_note, eta_updated"
 
 _RUN_COLUMNS = (
     "board_key, card_id, seq, id, lane, lane_revision, state, skill, runner, "
@@ -273,6 +280,7 @@ def _row_to_card(row: sqlite3.Row, depends_on: tuple[str, ...]) -> Card:
     lane_entered = row["lane_entered"]
     if not isinstance(lane_entered, str) or lane_entered == "":
         raise InvalidValue("lane_entered must be YYYY-MM-DDTHH:MM:SSZ")
+    keys = set(row.keys())
     card = Card(
         id=row["id"],
         board=row["board_key"],
@@ -295,6 +303,10 @@ def _row_to_card(row: sqlite3.Row, depends_on: tuple[str, ...]) -> Card:
         depends_on=depends_on,
         ai_budget_usd=row["ai_budget_usd"],
         external_ref=row["external_ref"],
+        eta=row["eta"] if "eta" in keys else None,
+        eta_status=row["eta_status"] if "eta_status" in keys else None,
+        eta_note=row["eta_note"] if "eta_note" in keys else None,
+        eta_updated=row["eta_updated"] if "eta_updated" in keys else None,
     )
     if row["seq"] != card_number(card.id):
         raise InvalidValue(f"seq of {card.id} does not match its card number")
@@ -403,6 +415,8 @@ class SqliteStore:
                 conn.execute("PRAGMA synchronous = FULL")
                 if version == _V1_SCHEMA_VERSION:
                     self._migrate_v1_to_v2(conn)
+                if version in (_V1_SCHEMA_VERSION, _V2_SCHEMA_VERSION):
+                    self._migrate_v2_to_v3(conn)
             self._conn = conn
         except StoreError:
             if conn is not None:
@@ -594,7 +608,8 @@ class SqliteStore:
                     f"""
                     INSERT INTO cards ({_CARD_COLUMNS})
                     VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?
                     )
                     ON CONFLICT(board_key, id) DO UPDATE SET
                         seq = excluded.seq,
@@ -615,7 +630,11 @@ class SqliteStore:
                         repo = excluded.repo,
                         change = excluded.change,
                         ai_budget_usd = excluded.ai_budget_usd,
-                        external_ref = excluded.external_ref
+                        external_ref = excluded.external_ref,
+                        eta = excluded.eta,
+                        eta_status = excluded.eta_status,
+                        eta_note = excluded.eta_note,
+                        eta_updated = excluded.eta_updated
                     """,
                     (
                         card.board,
@@ -639,6 +658,10 @@ class SqliteStore:
                         card.change,
                         card.ai_budget_usd,
                         card.external_ref,
+                        card.eta,
+                        card.eta_status,
+                        card.eta_note,
+                        card.eta_updated,
                     ),
                 )
             except sqlite3.Error as error:
@@ -674,6 +697,33 @@ class SqliteStore:
                     )
             except sqlite3.Error as error:
                 raise StoreError(f"{self._db_path}: {error}") from error
+
+    def save_card_eta(
+        self,
+        board: str,
+        card_id: str,
+        *,
+        eta: str | None,
+        eta_status: str | None,
+        eta_note: str | None,
+        eta_updated: str | None,
+    ) -> Card:
+        with self.transaction():
+            conn = self._require_conn()
+            try:
+                cursor = conn.execute(
+                    "UPDATE cards SET eta = ?, eta_status = ?, eta_note = ?, "
+                    "eta_updated = ? WHERE board_key = ? AND id = ?",
+                    (eta, eta_status, eta_note, eta_updated, board, card_id),
+                )
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+            if cursor.rowcount != 1:
+                raise StoreError(f"card not found: {board}/{card_id}")
+            updated = self.get_card(board, card_id)
+            if updated is None:
+                raise StoreError(f"card not found: {board}/{card_id}")
+            return updated
 
     def get_runs(self, board: str, card_id: str) -> RunHistory:
         with self._lock:
@@ -896,6 +946,27 @@ class SqliteStore:
             conn.execute(_EVENTS_TABLE_SQL)
             conn.execute(
                 "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+                (_V2_SCHEMA_VERSION,),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                conn.execute("ROLLBACK")
+            raise
+
+    @staticmethod
+    def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            existing = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(cards)").fetchall()
+            }
+            for column in _ETA_COLUMNS:
+                if column not in existing:
+                    conn.execute(f"ALTER TABLE cards ADD COLUMN {column} TEXT")
+            conn.execute(
+                "UPDATE meta SET value = ? WHERE key = 'schema_version'",
                 (SCHEMA_VERSION,),
             )
             conn.execute("COMMIT")
@@ -924,15 +995,27 @@ class SqliteStore:
             for row in conn.execute("SELECT key, value FROM meta").fetchall()
         }
         version = meta.get("schema_version")
-        if version not in (_V1_SCHEMA_VERSION, SCHEMA_VERSION):
+        if version not in (_V1_SCHEMA_VERSION, _V2_SCHEMA_VERSION, SCHEMA_VERSION):
             raise StoreError(f"{self._db_path}: unsupported schema_version {version!r}")
         assert isinstance(version, str)
-        if version == SCHEMA_VERSION:
+        if version in (_V2_SCHEMA_VERSION, SCHEMA_VERSION):
             missing_v2 = sorted(REQUIRED_TABLES - tables)
             if missing_v2:
                 raise StoreError(
                     f"{self._db_path}: missing required tables: {', '.join(missing_v2)}"
                 )
+        if version == SCHEMA_VERSION:
+            card_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(cards)").fetchall()
+            }
+            missing_v3 = sorted(set(_ETA_COLUMNS) - card_cols)
+            if missing_v3:
+                raise StoreError(
+                    f"{self._db_path}: missing required card columns: "
+                    f"{', '.join(missing_v3)}"
+                )
+        card_columns = _CARD_COLUMNS if version == SCHEMA_VERSION else _V2_CARD_COLUMNS
         fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
         if fk_violations:
             raise StoreError(f"{self._db_path}: foreign key integrity check failed")
@@ -970,7 +1053,7 @@ class SqliteStore:
                 expected_pos[cid] = want + 1
 
             card_rows = conn.execute(
-                f"SELECT {_CARD_COLUMNS} FROM cards WHERE board_key = ? ORDER BY seq",
+                f"SELECT {card_columns} FROM cards WHERE board_key = ? ORDER BY seq",
                 (board.key,),
             ).fetchall()
             for crow in card_rows:

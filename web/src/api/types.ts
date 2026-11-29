@@ -48,7 +48,18 @@ export interface Card {
    * counts as no run.
    */
   run?: CardRun | null;
+  /**
+   * Estimated completion time, status, single-line note and last update timestamp. Read as optional
+   * (absent means no ETA), so that an older server's answers still count as cards.
+   */
+  eta?: string | null;
+  eta_status?: EtaStatus | null;
+  eta_note?: string | null;
+  eta_updated?: string | null;
 }
+
+export const ETA_STATUSES = ["on-track", "delayed", "stuck", "queued"] as const;
+export type EtaStatus = (typeof ETA_STATUSES)[number];
 
 /** A card's `run`: the run of its current visit to its lane. */
 export interface CardRun {
@@ -141,8 +152,26 @@ export interface RunChangedEvent {
   actor: string;
 }
 
+/** A card's ETA was updated or cleared; carries no revision bump. */
+export interface CardEtaEvent {
+  id: string;
+  at: string;
+  source: string;
+  kind: "card.eta";
+  board: string;
+  card: string;
+  lane: LaneSlug;
+  eta: string | null;
+  eta_status: EtaStatus | null;
+  eta_note: string | null;
+  eta_updated: string | null;
+  key: string;
+  actor: string;
+}
+
 export type CardEvent = CardMovedEvent | CardUpdatedEvent;
-export type StreamEvent = CardEvent | WorkflowReplacedEvent | CardCommentedEvent | RunChangedEvent;
+export type StreamEvent =
+  CardEvent | WorkflowReplacedEvent | CardCommentedEvent | RunChangedEvent | CardEtaEvent;
 
 export interface BoardCreate {
   key: string;
@@ -211,7 +240,15 @@ export const boardFields: Record<keyof Board, readonly JsonType[]> = {
 
 /** The keys of a card that are read as optional, and so not part of its checked shape. */
 type OptionalCardKey =
-  "lane_revision" | "previous_lane" | "comment_count" | "open_questions" | "run";
+  | "lane_revision"
+  | "previous_lane"
+  | "comment_count"
+  | "open_questions"
+  | "run"
+  | "eta"
+  | "eta_status"
+  | "eta_note"
+  | "eta_updated";
 
 export const cardFields: Record<Exclude<keyof Card, OptionalCardKey>, readonly JsonType[]> = {
   id: ["string"],
@@ -277,16 +314,27 @@ export const cardMoveRequired: readonly (keyof CardMove)[] = ["lane", "actor"];
 export const cardMoveUnused: readonly string[] = ["lane_revision"];
 
 /**
- * API routes this page does not call: agent runs and `whoami`. Listed so that the contract test
- * notices any route it does not know.
+ * API routes this page does not call: agent runs, card ETA updates, and `whoami`. Listed so that
+ * the contract test notices any route it does not know.
  */
 export const unusedRoutes: readonly [string, string][] = [
+  ["/api/v1/boards/{board}/cards/{card_id}/eta", "put"],
   ["/api/v1/boards/{board}/cards/{card_id}/runs", "post"],
   ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}", "get"],
   ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report", "post"],
   ["/api/v1/boards/{board}/open-runs", "get"],
   ["/api/v1/whoami", "get"],
 ];
+
+export const cardEtaFields: Record<
+  "eta" | "eta_status" | "eta_note" | "eta_updated",
+  readonly JsonType[]
+> = {
+  eta: ["string", "null"],
+  eta_status: ["string", "null"],
+  eta_note: ["string", "null"],
+  eta_updated: ["string", "null"],
+};
 
 /** As the server's schema declares them: `null` is allowed by the schema, and checked at run time. */
 export const cardEditFields: Record<keyof CardEdit, readonly JsonType[]> = {

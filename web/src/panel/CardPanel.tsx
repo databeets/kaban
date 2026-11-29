@@ -5,7 +5,15 @@ import { failureText } from "../api/client";
 import type { Card } from "../api/types";
 import { addressAdvice } from "../app/deps";
 import { MoveMenu } from "../board/MoveMenu";
-import { formatStamp, relativeTime } from "../board/format";
+import { etaStatusLabel } from "../board/CardTile";
+import type { EtaTone } from "../board/CardTile";
+import {
+  formatEtaRemaining,
+  formatLocalTime,
+  formatStamp,
+  isEtaOverdue,
+  relativeTime,
+} from "../board/format";
 import type { BoardView } from "../board/derive";
 import type { LaneSlug } from "../workflow/types";
 import { Icon } from "../ui/Icon";
@@ -66,6 +74,62 @@ const URGENT: ReadonlySet<Notice["kind"]> = new Set(["unreachable", "gone", "ref
 /** True while the access token dialog is open; it then holds the keyboard, Escape included. */
 function tokenDialogOpen(): boolean {
   return document.querySelector("dialog.token-dialog") !== null;
+}
+
+function EtaSection({ card, now }: { card: Card; now: number }) {
+  const headingId = useId();
+  const eta = card.eta ?? null;
+  const status = card.eta_status ?? null;
+  const note = card.eta_note ?? null;
+  const updated = card.eta_updated ?? null;
+  const remaining = eta !== null ? formatEtaRemaining(eta, now) : null;
+  if (remaining === null && status === null) return null;
+
+  const overdue = eta !== null && isEtaOverdue(eta, now);
+  const pillLabel = status !== null ? etaStatusLabel(status) : overdue ? "Delayed" : "On track";
+  const tone: EtaTone =
+    status === "stuck"
+      ? "stuck"
+      : status === "delayed"
+        ? "delayed"
+        : status === "queued"
+          ? "queued"
+          : overdue
+            ? "delayed"
+            : "on-track";
+  const localClock = eta !== null ? formatLocalTime(eta, now) : null;
+
+  return (
+    <section className="pn-eta" aria-labelledby={headingId} data-eta-panel="">
+      <h3 id={headingId} className="sr-only">
+        ETA
+      </h3>
+      <div className="pn-eta-head">
+        <span className={`eta-pill eta-${tone}`} data-eta-status={tone}>
+          {pillLabel}
+        </span>
+        {eta !== null && remaining !== null && localClock !== null ? (
+          <time dateTime={eta} title={formatStamp(eta)} className="pn-eta-time">
+            {overdue ? `${remaining} (${localClock})` : `${remaining} left (${localClock})`}
+          </time>
+        ) : null}
+        <span className="sp" />
+        {updated !== null ? (
+          <span className="pn-eta-updated">
+            Updated{" "}
+            <time dateTime={updated} title={formatStamp(updated)}>
+              {relativeTime(updated, now)}
+            </time>
+          </span>
+        ) : null}
+      </div>
+      {note !== null && note.trim() !== "" ? (
+        <p className="pn-eta-note">
+          <bdi>{note}</bdi>
+        </p>
+      ) : null}
+    </section>
+  );
 }
 
 /**
@@ -344,6 +408,7 @@ export function CardPanel({
               </time>
             </dd>
           </dl>
+          <EtaSection card={base} now={now} />
           <PanelFields
             id={id}
             state={state}

@@ -413,9 +413,13 @@ function Shell() {
         bus.emit(event);
         return;
       }
-      // A comment or a run changes no lane or revision: only the shown board, its panel and the
-      // overview follow it.
-      if (event.kind === "card.commented" || event.kind === "run.changed") {
+      // A comment, a run or an ETA changes no lane or revision: only the shown board, its panel
+      // and the overview follow it.
+      if (
+        event.kind === "card.commented" ||
+        event.kind === "run.changed" ||
+        event.kind === "card.eta"
+      ) {
         bus.emit(event);
         return;
       }

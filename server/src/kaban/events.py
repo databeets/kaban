@@ -1,5 +1,5 @@
-"""The events (`card.moved`, `card.updated`, `workflow.replaced`, `card.commented`,
-`run.changed`), their ids, and the fan-out."""
+"""The events (`card.moved`, `card.updated`, `card.eta`, `workflow.replaced`,
+`card.commented`, `run.changed`), their ids, and the fan-out."""
 
 import asyncio
 import time
@@ -211,7 +211,53 @@ class RunChanged:
         }
 
 
-AnyEvent = Event | UpdatedEvent | WorkflowReplaced | CommentedEvent | RunChanged
+@dataclass(frozen=True)
+class CardEtaUpdated:
+    """A card's ETA fields were updated or cleared without bumping its revision."""
+
+    id: str
+    at: str
+    board: str
+    card: str
+    lane: str
+    eta: str | None
+    eta_status: str | None
+    eta_note: str | None
+    eta_updated: str | None
+    actor: str
+
+    kind: ClassVar[str] = "card.eta"
+
+    @property
+    def key(self) -> str:
+        return f"{self.card}:eta:{self.at}"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "at": self.at,
+            "source": "board",
+            "kind": self.kind,
+            "board": self.board,
+            "card": self.card,
+            "lane": self.lane,
+            "eta": self.eta,
+            "eta_status": self.eta_status,
+            "eta_note": self.eta_note,
+            "eta_updated": self.eta_updated,
+            "key": self.key,
+            "actor": self.actor,
+        }
+
+
+AnyEvent = (
+    Event
+    | UpdatedEvent
+    | CardEtaUpdated
+    | WorkflowReplaced
+    | CommentedEvent
+    | RunChanged
+)
 """Every kind of event the hub carries; all share one id sequence."""
 
 

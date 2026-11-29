@@ -48,6 +48,7 @@ CARD = ("id", "lane", "title")
 EVENT = ("at", "board", "card", "lane", "actor")
 MOVED = "card.moved"
 UPDATED = "card.updated"
+CARD_ETA = "card.eta"
 COMMENTED = "card.commented"
 COMMENT = ("id", "kind", "author", "created", "text")
 COMMENT_EVENT = ("at", "board", "card", "comment", "comment_kind", "actor")
@@ -153,10 +154,10 @@ def check_whoami(body: JsonObject) -> JsonObject:
 
 def check_event(event_type: str, body: JsonObject) -> JsonObject:
     """Check the data of a stream message of type `event_type` (`card.moved`,
-    `card.updated`, `card.commented` or `run.changed`): the keys that kind has
-    (for a comment, those its text line prints), and that the data says the
-    same kind as the message, so a message cannot claim one kind and carry
-    another."""
+    `card.updated`, `card.eta`, `card.commented` or `run.changed`): the keys
+    that kind has (for a comment, those its text line prints), and that the
+    data says the same kind as the message, so a message cannot claim one kind
+    and carry another."""
     # A move without `kind` is accepted, as before the key was relied on; an
     # edit has no such past, so a missing `kind` fails there.
     if body.get("kind", MOVED) != event_type:
@@ -175,6 +176,11 @@ def check_event(event_type: str, body: JsonObject) -> JsonObject:
             _record(body, EVENT)
             and isinstance(fields, list)
             and all(isinstance(name, str) for name in fields)
+        )
+    elif event_type == CARD_ETA:
+        eta_keys = ("eta", "eta_status", "eta_note", "eta_updated")
+        valid = _record(body, EVENT, eta_keys) and all(
+            body[key] is None or isinstance(body[key], str) for key in eta_keys
         )
     else:
         valid = _record(body, EVENT, ("from",))

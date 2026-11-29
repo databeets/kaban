@@ -53,6 +53,8 @@ from kaban.requests import (
     CardCreateWithToken,
     CardEdit,
     CardEditWithToken,
+    CardEtaUpdate,
+    CardEtaUpdateWithToken,
     CardMove,
     CardMoveWithToken,
     CommentAdd,
@@ -444,6 +446,9 @@ def create_app(
         CardCreateWithToken if identity_on else CardCreate
     )
     card_edit: type[CardEditWithToken] = CardEditWithToken if identity_on else CardEdit
+    card_eta_update: type[CardEtaUpdateWithToken] = (
+        CardEtaUpdateWithToken if identity_on else CardEtaUpdate
+    )
     card_move: type[CardMoveWithToken] = CardMoveWithToken if identity_on else CardMove
     workflow_replace: type[WorkflowReplaceWithToken] = (
         WorkflowReplaceWithToken if identity_on else WorkflowReplace
@@ -543,6 +548,25 @@ def create_app(
             body.to_changes(),
             body.revision,
             claim(request, body.actor),
+        )
+        return card_answer(card, with_body=True)
+
+    @api.put(
+        "/boards/{board}/cards/{card_id}/eta",
+        openapi_extra=write_operation(card_eta_update, identity_on),
+        responses=write_responses({}, identity_on),
+    )
+    async def set_card_eta(
+        board: BoardKeyInPath, card_id: CardIdInPath, request: Request
+    ) -> dict[str, Any]:
+        body = await read_body(request, card_eta_update)
+        card = await service.set_card_eta(
+            board,
+            card_id,
+            actor=claim(request, body.actor),
+            eta=body.eta,
+            eta_status=body.eta_status,
+            eta_note=body.eta_note,
         )
         return card_answer(card, with_body=True)
 

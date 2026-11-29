@@ -1,7 +1,7 @@
 import { ACTOR } from "../api/client";
 import type { Failure } from "../api/client";
 import { bodyProblem, dutyNameProblem, textProblem, titleProblem } from "../api/text";
-import type { Card, CardDetail, CardEdit, EditableField } from "../api/types";
+import type { Card, CardDetail, CardEdit, CardEtaEvent, EditableField } from "../api/types";
 
 /** The server's limit on a request body, which an edit is checked against before it is sent. */
 export const MAX_EDIT_BYTES = 1_048_576;
@@ -368,7 +368,8 @@ export type PanelAction =
   | { type: "saveFailed"; notice: Notice }
   | { type: "elsewhere" }
   | { type: "gone" }
-  | { type: "moved"; card: Card };
+  | { type: "moved"; card: Card }
+  | { type: "etaUpdated"; event: CardEtaEvent };
 
 /** True while the panel holds edits: any field differs from the card last read, or a save waits. */
 export function panelDirty(state: PanelState): boolean {
@@ -493,7 +494,27 @@ export function panelReducer(state: PanelState, action: PanelAction): PanelState
           ...(action.card.lane_revision === undefined
             ? {}
             : { lane_revision: action.card.lane_revision }),
+          eta: null,
+          eta_status: null,
+          eta_note: null,
+          eta_updated: null,
         },
+      };
+    }
+    case "etaUpdated": {
+      if (base === null || action.event.card !== base.id) return state;
+      const { eta, eta_status, eta_note, eta_updated } = action.event;
+      if (
+        base.eta === eta &&
+        base.eta_status === eta_status &&
+        base.eta_note === eta_note &&
+        base.eta_updated === eta_updated
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        base: { ...base, eta, eta_status, eta_note, eta_updated },
       };
     }
   }

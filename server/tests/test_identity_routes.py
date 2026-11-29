@@ -23,6 +23,7 @@ VALID_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", "/api/v1/boards/{board}/cards"): {"title": "A"},
     ("POST", "/api/v1/boards/{board}/cards/{card_id}/move"): {"lane": "propose"},
     ("PATCH", "/api/v1/boards/{board}/cards/{card_id}"): {"revision": 1, "title": "X"},
+    ("PUT", "/api/v1/boards/{board}/cards/{card_id}/eta"): {"eta_status": "on-track"},
     ("PUT", "/api/v1/boards/{board}/workflow"): {"workflow": factory()},
     # Runs (`add-runs`): the walk's card is in `propose` with the claimed run r1.
     ("POST", "/api/v1/boards/{board}/cards/{card_id}/runs"): {"lane_revision": 2},

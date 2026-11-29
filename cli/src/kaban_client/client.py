@@ -169,6 +169,26 @@ class Client:
         body: JsonObject = {"revision": revision, **_actor(actor), **changes}
         return self._call("PATCH", self._card_path(board, card_id), body, check_card)
 
+    def set_card_eta(
+        self,
+        board: str,
+        card_id: str,
+        actor: str | None,
+        *,
+        eta: str | None = None,
+        eta_status: str | None = None,
+        eta_note: str | None = None,
+    ) -> JsonObject:
+        """Set or clear a card's ETA fields without bumping its revision."""
+        path = f"{self._card_path(board, card_id)}/eta"
+        body: JsonObject = {
+            **_actor(actor),
+            "eta": eta,
+            "eta_status": eta_status,
+            "eta_note": eta_note,
+        }
+        return self._call("PUT", path, body, check_card)
+
     def move_card(
         self,
         board: str,

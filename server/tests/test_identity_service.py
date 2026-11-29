@@ -31,6 +31,9 @@ def test_every_write_refuses_a_plain_name(tmp_path: Path) -> None:
             lambda: service.create_board("beta", "Beta", actor=plain),
             lambda: service.create_card("alpha", NewCard(title="U"), plain),
             lambda: service.edit_card("alpha", card.id, {"title": "X"}, 1, plain),
+            lambda: service.set_card_eta(
+                "alpha", card.id, actor=plain, eta_status="on-track"
+            ),
             lambda: service.move_card("alpha", card.id, "propose", plain),
             lambda: service.replace_workflow("alpha", parse_workflow(factory()), plain),
         ]

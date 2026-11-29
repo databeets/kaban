@@ -67,6 +67,7 @@ export function PanelHost({
     moving,
     sync,
     movedRef,
+    bus,
   });
   const comments = useComments({
     board,

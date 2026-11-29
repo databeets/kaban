@@ -89,6 +89,7 @@ def test_create_card_has_every_field(client: TestClient, tmp_path: Path) -> None
     assert set(card) == {
         "id", "board", "title", "lane", "type", "goal", "impact", "urgency",
         "source", "repo", "change", "depends_on", "ai_budget_usd", "external_ref",
+        "eta", "eta_status", "eta_note", "eta_updated",
         "revision", "lane_revision", "previous_lane", "created", "updated",
         "comment_count", "open_questions", "run", "body",
     }  # fmt: skip
@@ -369,6 +370,7 @@ def test_openapi_lists_routes_without_422(client: TestClient) -> None:
         "/api/v1/boards",
         "/api/v1/boards/{board}/cards",
         "/api/v1/boards/{board}/cards/{card_id}",
+        "/api/v1/boards/{board}/cards/{card_id}/eta",
         "/api/v1/boards/{board}/cards/{card_id}/move",
         "/api/v1/boards/{board}/workflow",
         "/api/v1/boards/{board}/cards/{card_id}/comments",
@@ -385,7 +387,7 @@ def test_openapi_lists_routes_without_422(client: TestClient) -> None:
     methods = {
         (path, method) for path, item in schema["paths"].items() for method in item
     }
-    assert len(methods) == 19
+    assert len(methods) == 20
     for item in schema["paths"].values():
         for operation in item.values():
             assert {"400", "404", "409"} <= set(operation["responses"])

@@ -2946,3 +2946,102 @@ dialog.workflow-dialog {
 .rn-elapsed {
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Card ETA badge & panel ETA section ---------- */
+.c-eta-row {
+  display: flex;
+  align-items: center;
+  margin-top: 5px;
+  min-width: 0;
+}
+.c-eta,
+.eta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0 7px;
+  line-height: 18px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.c-eta::before,
+.eta-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentcolor;
+}
+.eta-on-track {
+  color: var(--run);
+  background: color-mix(in srgb, var(--run) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--run) 30%, var(--line));
+}
+.eta-delayed {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--line));
+}
+.eta-stuck {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--bad) 40%, var(--line));
+  font-weight: 650;
+}
+.eta-stuck::before {
+  border-radius: 1px;
+}
+.eta-queued {
+  color: var(--ink2);
+  background: var(--chip);
+  border-color: var(--line);
+}
+.eta-time {
+  font-variant-numeric: tabular-nums;
+}
+.pn-eta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  min-width: 0;
+}
+.pn-eta-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.pn-eta-head .sp {
+  flex: 1;
+}
+.pn-eta-time {
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pn-eta-updated {
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.pn-eta-note {
+  margin: 0;
+  color: var(--ink2);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}

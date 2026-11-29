@@ -637,9 +637,11 @@ def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> No
         store.save_card(make_card("task-0001", "alpha", "inbox"))
         store.add_comment("alpha", "task-0001", make_comment("c1", text="persisted"))
 
-    # Simulate an existing v1 kaban.db (no events table, schema_version = '1').
+    # Simulate an existing v1 kaban.db (no events table, no ETA columns).
     with sqlite3.connect(db_dir / DB_FILE) as conn:
         conn.execute("DROP TABLE events")
+        for col in ("eta", "eta_status", "eta_note", "eta_updated"):
+            conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
 
     with SqliteStore(db_dir) as upgraded:
@@ -647,7 +649,7 @@ def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> No
         version = conn.execute(
             "SELECT value FROM meta WHERE key = 'schema_version'"
         ).fetchone()[0]
-        assert version == SCHEMA_VERSION == "2"
+        assert version == SCHEMA_VERSION == "3"
         tables = {
             row[0]
             for row in conn.execute(
@@ -655,6 +657,10 @@ def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> No
             ).fetchall()
         }
         assert "events" in tables
+        card_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(cards)").fetchall()
+        }
+        assert {"eta", "eta_status", "eta_note", "eta_updated"} <= card_cols
         # Existing data is preserved intact.
         assert upgraded.get_board("alpha") == Board("alpha", "Alpha", T0)
         card = upgraded.get_card("alpha", "task-0001")
@@ -692,6 +698,8 @@ def test_corrupt_v1_database_is_refused_without_migrating(tmp_path: Path) -> Non
 
     with sqlite3.connect(db_dir / DB_FILE) as conn:
         conn.execute("DROP TABLE events")
+        for col in ("eta", "eta_status", "eta_note", "eta_updated"):
+            conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'next_card_seq'")
 
@@ -753,3 +761,113 @@ def test_events_table_prunes_oldest_rows_past_retention_and_filters_by_board(
             "0000000000005-000000",
             "0000000000007-000000",
         ]
+
+
+# Schema v2 -> v3 auto-upgrade and save_card_eta
+
+
+def test_v2_database_auto_upgrades_to_v3_idempotently(tmp_path: Path) -> None:
+    db_dir = tmp_path / "v2_live"
+    with SqliteStore(db_dir) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+        store.save_card(make_card("task-0001", "alpha", "inbox"))
+
+    # Simulate an existing v2 kaban.db (has events table, missing ETA columns).
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        for col in ("eta", "eta_status", "eta_note", "eta_updated"):
+            conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
+        conn.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+
+    with SqliteStore(db_dir) as upgraded:
+        conn = upgraded._require_conn()
+        version = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        assert version == SCHEMA_VERSION == "3"
+        card = upgraded.get_card("alpha", "task-0001")
+        assert card is not None
+        assert (card.eta, card.eta_status, card.eta_note, card.eta_updated) == (
+            None,
+            None,
+            None,
+            None,
+        )
+        # Migration helper itself is idempotent even when some/all columns exist.
+        SqliteStore._migrate_v2_to_v3(conn)
+        updated = upgraded.save_card_eta(
+            "alpha",
+            "task-0001",
+            eta=T2,
+            eta_status="on-track",
+            eta_note="running tests",
+            eta_updated=T1,
+        )
+        assert (updated.revision, updated.updated) == (1, T0)
+        assert (
+            updated.eta,
+            updated.eta_status,
+            updated.eta_note,
+            updated.eta_updated,
+        ) == (T2, "on-track", "running tests", T1)
+
+    # Partial v2 DB (some ETA columns already exist) upgrades cleanly too.
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("ALTER TABLE cards DROP COLUMN eta_note")
+        conn.execute("ALTER TABLE cards DROP COLUMN eta_updated")
+        conn.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+
+    with SqliteStore(db_dir) as partial_upgraded:
+        card2 = partial_upgraded.get_card("alpha", "task-0001")
+        assert card2 is not None
+        assert (card2.eta, card2.eta_status, card2.eta_note, card2.eta_updated) == (
+            T2,
+            "on-track",
+            None,
+            None,
+        )
+
+
+def test_save_card_eta_missing_card_raises_and_preserves_revision(
+    tmp_path: Path,
+) -> None:
+    with SqliteStore(tmp_path) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+        store.save_card(make_card("task-0001", "alpha", "inbox"))
+
+        with pytest.raises(StoreError, match="card not found"):
+            store.save_card_eta(
+                "alpha",
+                "task-9999",
+                eta=T2,
+                eta_status="delayed",
+                eta_note="waiting",
+                eta_updated=T1,
+            )
+
+        updated = store.save_card_eta(
+            "alpha",
+            "task-0001",
+            eta=T2,
+            eta_status="delayed",
+            eta_note="waiting",
+            eta_updated=T1,
+        )
+        assert (updated.revision, updated.updated, updated.lane_revision) == (1, T0, 1)
+        assert (
+            updated.eta,
+            updated.eta_status,
+            updated.eta_note,
+            updated.eta_updated,
+        ) == (T2, "delayed", "waiting", T1)
+
+        # Persisted across reopen.
+    with SqliteStore(tmp_path) as reopened:
+        card = reopened.get_card("alpha", "task-0001")
+        assert card is not None
+        assert (card.revision, card.updated) == (1, T0)
+        assert (card.eta, card.eta_status, card.eta_note, card.eta_updated) == (
+            T2,
+            "delayed",
+            "waiting",
+            T1,
+        )

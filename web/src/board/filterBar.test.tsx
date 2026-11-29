@@ -245,4 +245,42 @@ describe("board search and filter bar", () => {
     expect((titleInput as HTMLInputElement).value).toBe("a/b");
     expect(input.value).toBe("");
   });
+
+  test("Needs attention chip also matches cards with eta_status stuck", async () => {
+    const { user } = await openBoard([
+      makeCard({
+        id: "task-0001",
+        lane: "implement",
+        title: "Stuck agent card",
+        eta_status: "stuck",
+        eta_note: "No activity for 6m",
+      }),
+      makeCard({
+        id: "task-0002",
+        lane: "implement",
+        title: "On-track card",
+        eta: "2026-11-29T15:00:00Z",
+        eta_status: "on-track",
+      }),
+      makeCard({
+        id: "task-0003",
+        lane: "implement",
+        title: "Delayed card",
+        eta: "2026-11-29T15:00:00Z",
+        eta_status: "delayed",
+      }),
+      makeCard({
+        id: "task-0004",
+        lane: "propose",
+        title: "Open question card",
+        open_questions: ["q1"],
+      }),
+    ]);
+
+    const attentionBtn = screen.getByRole("button", { name: "Needs attention" });
+    await user.click(attentionBtn);
+    // `propose` (task-0004) appears before `implement` (task-0001) in lane order.
+    expect(cardIds()).toEqual(["task-0004", "task-0001"]);
+    expect(screen.getByText("Showing 2 of 4")).toBeTruthy();
+  });
 });

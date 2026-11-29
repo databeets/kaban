@@ -6,12 +6,14 @@ import type {
   CardCreated,
   CardDetail,
   CardEdit,
+  CardEtaEvent,
   CardMovedEvent,
   CardCommentedEvent,
   CardRun,
   CardUpdatedEvent,
   Comment,
   CommentKind,
+  EtaStatus,
   Overview,
   OverviewEntry,
   OverviewGroupId,
@@ -343,6 +345,51 @@ export class FakeServer {
     };
   }
   private runSeq = 0;
+
+  /** Updates or clears a card's ETA as a dispatcher would, returning the `card.eta` event. */
+  etaElsewhere(
+    id: string,
+    fields: {
+      eta?: string | null;
+      eta_status?: EtaStatus | null;
+      eta_note?: string | null;
+      eta_updated?: string | null;
+    },
+  ): CardEtaEvent {
+    const card = this.cards.find((candidate) => candidate.id === id);
+    if (card === undefined) throw new Error(`no card ${id}`);
+    const eta = fields.eta ?? null;
+    const eta_status = fields.eta_status ?? null;
+    const eta_note = fields.eta_note ?? null;
+    const at = iso(0);
+    const eta_updated =
+      fields.eta_updated !== undefined
+        ? fields.eta_updated
+        : eta === null && eta_status === null && eta_note === null
+          ? null
+          : at;
+    card.eta = eta;
+    card.eta_status = eta_status;
+    card.eta_note = eta_note;
+    card.eta_updated = eta_updated;
+    this.etaSeq += 1;
+    return {
+      id: `evt-${id}-eta-${String(this.etaSeq)}`,
+      at,
+      source: "board",
+      kind: "card.eta",
+      board: card.board,
+      card: id,
+      lane: card.lane,
+      eta,
+      eta_status,
+      eta_note,
+      eta_updated,
+      key: `${id}:eta:${at}`,
+      actor: "dispatcher",
+    };
+  }
+  private etaSeq = 0;
 
   client: Client = {
     getOverview: () => {

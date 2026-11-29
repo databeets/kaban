@@ -486,6 +486,79 @@ describe("run.changed", () => {
   });
 });
 
+const etaJson = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    id: "e12",
+    at: "2026-11-29T14:30:00Z",
+    source: "board",
+    kind: "card.eta",
+    board: "alpha",
+    card: "task-0001",
+    lane: "implement",
+    eta: "2026-11-29T14:35:00Z",
+    eta_status: "on-track",
+    eta_note: "Step 140 · running tests",
+    eta_updated: "2026-11-29T14:30:00Z",
+    key: "task-0001:eta:2026-11-29T14:30:00Z",
+    actor: "dispatcher",
+    ...overrides,
+  });
+
+describe("card.eta", () => {
+  test("parses valid card.eta events and cleared null fields", () => {
+    expect(parseEvent(etaJson())).toEqual({
+      id: "e12",
+      at: "2026-11-29T14:30:00Z",
+      source: "board",
+      kind: "card.eta",
+      board: "alpha",
+      card: "task-0001",
+      lane: "implement",
+      eta: "2026-11-29T14:35:00Z",
+      eta_status: "on-track",
+      eta_note: "Step 140 · running tests",
+      eta_updated: "2026-11-29T14:30:00Z",
+      key: "task-0001:eta:2026-11-29T14:30:00Z",
+      actor: "dispatcher",
+    });
+    expect(
+      parseEvent(etaJson({ eta: null, eta_status: null, eta_note: null, eta_updated: null })),
+    ).toMatchObject({
+      kind: "card.eta",
+      eta: null,
+      eta_status: null,
+      eta_note: null,
+      eta_updated: null,
+    });
+  });
+
+  test.each([
+    ["unknown eta_status", { eta_status: "paused" }],
+    ["non-string eta", { eta: 123 }],
+    ["non-string eta_note", { eta_note: ["x"] }],
+    ["non-string eta_updated", { eta_updated: true }],
+    ["bad card id", { card: "bad" }],
+    ["bad lane", { lane: "Not A Slug" }],
+    ["missing board", { board: undefined }],
+  ])("drops a card.eta with %s", (_name, overrides) => {
+    expect(parseEvent(etaJson(overrides))).toBeNull();
+  });
+
+  test("is subscribed on the stream and delivered to onEvent", () => {
+    const { stream, sources, events } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(etaJson(), "card.eta");
+    sources[0]?.send(etaJson({ eta_status: "bad" }), "card.eta");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "card.eta",
+      card: "task-0001",
+      eta_status: "on-track",
+    });
+  });
+});
+
 describe("message ids", () => {
   test("a kind added to the list but not parsed hands its id on, and is no event", () => {
     const { stream, sources, events, ids } = setup(undefined, [...STREAM_KINDS, "board.deleted"]);

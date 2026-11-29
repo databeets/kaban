@@ -114,6 +114,22 @@ def edited_line(card: JsonObject, based_on: int) -> str:
     return line + "\tunchanged" if card.get("revision") == based_on else line
 
 
+def eta_line(card: JsonObject) -> str:
+    """The card's id, its ETA timestamp (or `-`), its status (or `-`), and its
+    note if present."""
+    eta = card.get("eta")
+    status = card.get("eta_status")
+    note = card.get("eta_note")
+    parts = [
+        _field(card, "id"),
+        "-" if eta is None else safe(str(eta)),
+        "-" if status is None else safe(str(status)),
+    ]
+    if note is not None:
+        parts.append(safe(str(note)))
+    return "\t".join(parts)
+
+
 def waited_line(card: JsonObject) -> str:
     return f"{_field(card, 'id')}\t{_field(card, 'lane')}"
 
@@ -135,6 +151,16 @@ def event_line(event: JsonObject) -> str:
     elif event.get("kind") == "card.updated":
         names = ",".join(safe(name) for name in event["fields"])
         columns = ["updated", _field(event, "lane"), _field(event, "actor"), names]
+    elif event.get("kind") == "card.eta":
+        eta = event.get("eta")
+        status = event.get("eta_status")
+        columns = [
+            "eta",
+            _field(event, "lane"),
+            _field(event, "actor"),
+            "-" if eta is None else safe(str(eta)),
+            "-" if status is None else safe(str(status)),
+        ]
     else:
         previous = event.get("from")
         columns = [

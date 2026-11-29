@@ -52,3 +52,57 @@ export function formatStamp(iso: string): string {
   const two = (value: number) => String(value).padStart(2, "0");
   return `${String(date.getFullYear())}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
+
+/**
+ * Local wall-clock time: `HH:MM` when on the same local date as `nowMs`, otherwise `YYYY-MM-DD HH:MM`.
+ */
+export function formatLocalTime(iso: string, nowMs?: number): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const two = (value: number) => String(value).padStart(2, "0");
+  if (nowMs !== undefined) {
+    const ref = new Date(nowMs);
+    if (
+      date.getFullYear() === ref.getFullYear() &&
+      date.getMonth() === ref.getMonth() &&
+      date.getDate() === ref.getDate()
+    ) {
+      return `${two(date.getHours())}:${two(date.getMinutes())}`;
+    }
+  }
+  return formatStamp(iso);
+}
+
+/** True when `etaIso` is a valid ISO timestamp at or before `nowMs`. */
+export function isEtaOverdue(etaIso: string, nowMs: number): boolean {
+  const target = Date.parse(etaIso);
+  return !Number.isNaN(target) && target <= nowMs;
+}
+
+/**
+ * Formats remaining time until an ETA ISO timestamp (or how long overdue it is).
+ * Future: `<1m`, `~12m`, `~1h`, `~1h 15m`. Past: `overdue`, `overdue 3m`, `overdue 1h 15m`.
+ * Returns `null` for an invalid ISO string.
+ */
+export function formatEtaRemaining(etaIso: string, nowMs: number): string | null {
+  const target = Date.parse(etaIso);
+  if (Number.isNaN(target)) return null;
+  const diffMs = target - nowMs;
+  if (diffMs > 0) {
+    if (diffMs < 60_000) return "<1m";
+    const totalMinutes = Math.round(diffMs / 60_000);
+    if (totalMinutes < 60) return `~${String(totalMinutes)}m`;
+    const hours = Math.floor(totalMinutes / 60);
+    const remMinutes = totalMinutes % 60;
+    return remMinutes === 0 ? `~${String(hours)}h` : `~${String(hours)}h ${String(remMinutes)}m`;
+  }
+  const pastMs = -diffMs;
+  if (pastMs < 60_000) return "overdue";
+  const totalMinutes = Math.round(pastMs / 60_000);
+  if (totalMinutes < 60) return `overdue ${String(totalMinutes)}m`;
+  const hours = Math.floor(totalMinutes / 60);
+  const remMinutes = totalMinutes % 60;
+  return remMinutes === 0
+    ? `overdue ${String(hours)}h`
+    : `overdue ${String(hours)}h ${String(remMinutes)}m`;
+}

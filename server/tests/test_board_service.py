@@ -29,6 +29,7 @@ from kaban.models import (
     Board,
     Card,
     NewCard,
+    StoreError,
     card_number,
 )
 from kaban.runs import RunHistory
@@ -85,6 +86,30 @@ class MemoryStore:
     def save_card(self, card: Card) -> None:
         self.saves += 1
         self.cards[(card.board, card.id)] = card
+
+    def save_card_eta(
+        self,
+        board: str,
+        card_id: str,
+        *,
+        eta: str | None,
+        eta_status: str | None,
+        eta_note: str | None,
+        eta_updated: str | None,
+    ) -> Card:
+        card = self.cards.get((board, card_id))
+        if card is None:
+            raise StoreError(f"card not found: {board}/{card_id}")
+        updated = replace(
+            card,
+            eta=eta,
+            eta_status=eta_status,
+            eta_note=eta_note,
+            eta_updated=eta_updated,
+        )
+        self.saves += 1
+        self.cards[(board, card_id)] = updated
+        return updated
 
     def get_runs(self, board: str, card_id: str) -> RunHistory:
         return self.runs.get((board, card_id), RunHistory())

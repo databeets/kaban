@@ -151,6 +151,31 @@ class ServerHandle:
         data: dict[str, Any] = resp.json()
         return data
 
+    def set_eta(
+        self,
+        board: str,
+        card_id: str,
+        *,
+        eta: str | None = None,
+        eta_status: str | None = None,
+        eta_note: str | None = None,
+        actor: str = "dispatcher",
+    ) -> dict[str, Any]:
+        resp = self.client.put(
+            f"/api/v1/boards/{board}/cards/{card_id}/eta",
+            json={
+                "actor": actor,
+                "eta": eta,
+                "eta_status": eta_status,
+                "eta_note": eta_note,
+            },
+        )
+        assert resp.status_code == 200, (
+            f"set_eta({board!r}, {card_id!r}) failed: {resp.status_code} {resp.text}"
+        )
+        data: dict[str, Any] = resp.json()
+        return data
+
 
 def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is not None:

@@ -15,7 +15,15 @@ from pydantic import (
 from pydantic import StringConstraints as Str
 from pydantic.config import JsonDict
 
-from kaban.models import BOARD_KEY_PATTERN, EDITABLE_FIELDS, CardChanges, NewCard
+from kaban.models import (
+    BOARD_KEY_PATTERN,
+    EDITABLE_FIELDS,
+    CardChanges,
+    EtaStatus,
+    NewCard,
+    check_eta,
+    check_eta_note,
+)
 from kaban.runs import (
     EndReason,
     ReportState,
@@ -371,6 +379,27 @@ class CardEdit(CardEditWithToken):
     """Each named field is replaced whole; `null` clears it (title cannot be)."""
 
     model_config = ConfigDict(title="CardEdit")
+    actor: Actor
+
+
+EtaTimestamp = Annotated[str, AfterValidator(check_eta)]
+EtaNote = Annotated[str, AfterValidator(check_eta_note)]
+
+
+class CardEtaUpdateWithToken(StrictModel):
+    """Set or clear a card's ETA fields without bumping its revision."""
+
+    model_config = ConfigDict(title="CardEtaUpdate")
+    actor: Actor | None = None
+    eta: EtaTimestamp | None = None
+    eta_status: EtaStatus | None = None
+    eta_note: EtaNote | None = None
+
+
+class CardEtaUpdate(CardEtaUpdateWithToken):
+    """Set or clear a card's ETA fields without bumping its revision."""
+
+    model_config = ConfigDict(title="CardEtaUpdate")
     actor: Actor
 
 

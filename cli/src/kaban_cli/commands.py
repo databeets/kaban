@@ -254,6 +254,41 @@ def card_edit(args: argparse.Namespace, env: Environment) -> None:
     output.print_result(card, args.json, lambda c: output.edited_line(c, revision))
 
 
+def card_eta(args: argparse.Namespace, env: Environment) -> None:
+    if args.second is not None:
+        if args.board is not None and args.board != args.first:
+            raise UsageError("board was given both as an argument and with --board")
+        board, card_id = args.first, args.second
+    else:
+        board = settings.board_key(args.board, env)
+        card_id = args.first
+    if args.clear:
+        if any(value is not None for value in (args.eta, args.status, args.note)):
+            raise UsageError(
+                "--clear cannot be combined with --eta, --status or --note"
+            )
+        eta = eta_status = eta_note = None
+    else:
+        if all(value is None for value in (args.eta, args.status, args.note)):
+            raise UsageError(
+                "give --clear or at least one of --eta, --status, --note"
+            )
+        eta, eta_status, eta_note = args.eta, args.status, args.note
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        card = client.set_card_eta(
+            board,
+            card_id,
+            actor,
+            eta=eta,
+            eta_status=eta_status,
+            eta_note=eta_note,
+        )
+    output.print_result(card, args.json, output.eta_line)
+
+
 def card_move(args: argparse.Namespace, env: Environment) -> None:
     board = settings.board_key(args.board, env)
     token = settings.token_from(env)

@@ -4,6 +4,7 @@ import { failureText } from "../api/client";
 import { CARD_ID } from "../api/ids";
 import type { Card, CardDetail } from "../api/types";
 import { addressAdvice, useDeps } from "../app/deps";
+import type { EventBus } from "../live/bus";
 import { useFeedback } from "../ui/notices";
 import {
   check,
@@ -51,6 +52,7 @@ export function usePanelCard({
   moving,
   sync,
   movedRef,
+  bus,
 }: {
   board: string;
   id: string;
@@ -64,6 +66,8 @@ export function usePanelCard({
   sync: PanelSync;
   /** Set to the handler of a move made from the panel, which moves the card read forward. */
   movedRef: MutableRefObject<((card: Card) => void) | null>;
+  /** The page's live event bus, used to sync `card.eta` in-place without disturbing edits. */
+  bus: EventBus;
 }): PanelCard {
   const { client } = useDeps();
   const { announce } = useFeedback();
@@ -146,6 +150,17 @@ export function usePanelCard({
       movedRef.current = null;
     };
   }, [movedRef]);
+
+  // Live `card.eta` updates sync ETA fields in-place without disturbing unsaved edits.
+  useEffect(
+    () =>
+      bus.subscribe((event) => {
+        if (event.kind === "card.eta" && event.board === board && event.card === id) {
+          dispatch({ type: "etaUpdated", event });
+        }
+      }),
+    [bus, board, id],
+  );
 
   const save = useCallback(() => {
     if (base === null || draft === null || phase !== "ready" || saving) return;

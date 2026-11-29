@@ -85,6 +85,9 @@ for (const { name, map } of themes) {
   };
   const banner = mix(get("bad"), get("bar"), 0.12);
   const panelMessage = mix(get("bad"), get("card"), 0.1);
+  const etaRunBg = mix(get("run"), get("card"), 0.1);
+  const etaWarnBg = mix(get("warn"), get("card"), 0.1);
+  const etaBadBg = mix(get("bad"), get("card"), 0.1);
   const pairs = [
     { fg: get("ink"), bg: get("bg"), min: 4.5, label: "text on the page" },
     { fg: get("ink"), bg: get("card"), min: 4.5, label: "card title" },
@@ -122,6 +125,10 @@ for (const { name, map } of themes) {
     { fg: get("run"), bg: get("card"), min: 4.5, label: "agent working marker on a card" },
     { fg: get("bad"), bg: get("card"), min: 4.5, label: "run failed and stuck markers" },
     { fg: get("ask"), bg: get("card"), min: 4.5, label: "waiting to be moved marker" },
+    { fg: get("run"), bg: etaRunBg, min: 4.5, label: "ETA on-track badge" },
+    { fg: get("warn"), bg: etaWarnBg, min: 4.5, label: "ETA delayed or overdue badge" },
+    { fg: get("bad"), bg: etaBadBg, min: 4.5, label: "ETA stuck badge" },
+    { fg: get("ink2"), bg: get("chip"), min: 4.5, label: "ETA queued badge" },
     { fg: get("ink2"), bg: get("card"), min: 4.5, label: "runner name and overview details" },
     { fg: get("ink3"), bg: get("card"), min: 4.5, label: "run and overview times" },
     { fg: get("ink"), bg: get("bg"), min: 4.5, label: "overview heading and group names" },

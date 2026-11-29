@@ -54,7 +54,8 @@ export function matchesBoardFilter(
   if (filter.attention) {
     const hasQuestion = (card.open_questions?.length ?? 0) > 0;
     const state = card.run?.state;
-    if (!hasQuestion && state !== "failed" && state !== "needs-input") return false;
+    const stuck = card.eta_status === "stuck";
+    if (!hasQuestion && state !== "failed" && state !== "needs-input" && !stuck) return false;
   }
   if (filter.repo !== "" && card.repo !== filter.repo) {
     return false;

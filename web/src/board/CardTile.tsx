@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
-import type { Card } from "../api/types";
+import type { Card, EtaStatus } from "../api/types";
 import { neighbourTarget } from "../workflow/rules";
 import type { LaneSlug } from "../workflow/types";
 import { Icon } from "../ui/Icon";
@@ -11,9 +11,11 @@ import { useBoardApi } from "./context";
 import {
   cardSelector,
   formatBudget,
+  formatEtaRemaining,
   formatStamp,
   goalClass,
   idNumber,
+  isEtaOverdue,
   relativeTime,
   repoName,
   sourceKind,
@@ -95,6 +97,123 @@ function RunMark({ run, now }: { run: Card["run"]; now: number }) {
       <time dateTime={marker.time} title={formatStamp(marker.time)}>
         {relativeTime(marker.time, now)}
       </time>
+    </div>
+  );
+}
+
+export type EtaTone = "on-track" | "delayed" | "stuck" | "queued";
+
+/** Human label for an `EtaStatus` value. */
+export function etaStatusLabel(status: EtaStatus): string {
+  switch (status) {
+    case "on-track":
+      return "On track";
+    case "delayed":
+      return "Delayed";
+    case "stuck":
+      return "Stuck";
+    case "queued":
+      return "Queued";
+  }
+}
+
+/** What a card's ETA shows on its tile face, or `null` when no ETA or status is present. */
+export function etaMarker(
+  card: Pick<Card, "eta" | "eta_status" | "eta_note">,
+  now: number,
+): {
+  tone: EtaTone;
+  prefix: string;
+  remaining: string | null;
+  eta: string | null;
+  title: string | undefined;
+  description: string;
+} | null {
+  const eta = card.eta ?? null;
+  const status = card.eta_status ?? null;
+  const note = card.eta_note ?? null;
+  const remaining = eta !== null ? formatEtaRemaining(eta, now) : null;
+  if (remaining === null && status === null) return null;
+
+  const overdue = eta !== null && isEtaOverdue(eta, now);
+  const tooltipParts = [
+    eta !== null ? `ETA ${formatStamp(eta)}` : "",
+    note !== null && note.trim() !== "" ? note : "",
+  ].filter((part) => part !== "");
+  const title = tooltipParts.length > 0 ? tooltipParts.join(" — ") : undefined;
+
+  if (status === "stuck") {
+    return {
+      tone: "stuck",
+      prefix: "Stuck",
+      remaining: null,
+      eta,
+      title,
+      description:
+        note !== null && note.trim() !== "" ? `ETA status: stuck (${note})` : "ETA status: stuck",
+    };
+  }
+  if (status === "delayed") {
+    return {
+      tone: "delayed",
+      prefix: remaining !== null ? "ETA" : "Delayed",
+      remaining,
+      eta,
+      title,
+      description: remaining !== null ? `ETA ${remaining} (delayed)` : "ETA status: delayed",
+    };
+  }
+  if (status === "queued") {
+    return {
+      tone: "queued",
+      prefix: remaining !== null ? "Queued · ETA" : "Queued",
+      remaining,
+      eta,
+      title,
+      description: remaining !== null ? `Queued, ETA ${remaining}` : "ETA status: queued",
+    };
+  }
+  if (remaining !== null) {
+    const tone: EtaTone = overdue ? "delayed" : "on-track";
+    return {
+      tone,
+      prefix: "ETA",
+      remaining,
+      eta,
+      title,
+      description: overdue ? `ETA ${remaining}` : `ETA ${remaining} (on track)`,
+    };
+  }
+  return {
+    tone: "on-track",
+    prefix: "On track",
+    remaining: null,
+    eta: null,
+    title,
+    description: "ETA status: on track",
+  };
+}
+
+function EtaMark({ card, now }: { card: Card; now: number }) {
+  const marker = etaMarker(card, now);
+  if (marker === null) return null;
+  return (
+    <div className="c-eta-row">
+      <span
+        className={`c-eta eta-${marker.tone}`}
+        data-eta-status={marker.tone}
+        title={marker.title}
+      >
+        <span className="eta-label">{marker.prefix}</span>
+        {marker.remaining !== null && marker.eta !== null ? (
+          <>
+            {" "}
+            <time dateTime={marker.eta} className="eta-time">
+              {marker.remaining}
+            </time>
+          </>
+        ) : null}
+      </span>
     </div>
   );
 }
@@ -211,9 +330,11 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
 
   // What the name leaves out: state, blockers and the keys that move the card, as a description.
   const run = runMarker(card.run);
+  const eta = etaMarker(card, now);
   const description = [
     moving ? "This card is moving." : "",
     run !== null ? `Run: ${run.description}.` : "",
+    eta !== null ? `${eta.description}.` : "",
     marker !== undefined ? `Marked ${marker.kind}.` : "",
     openQuestions === 1 ? "Has an open question." : "",
     openQuestions > 1 ? `Has ${String(openQuestions)} open questions.` : "",
@@ -268,6 +389,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
         {card.title}
       </div>
       <RunMark run={card.run} now={now} />
+      <EtaMark card={card} now={now} />
       {showBlockers ? (
         <div className="c-wait" role="group" aria-label="Blocked by">
           <Icon name="lock" />

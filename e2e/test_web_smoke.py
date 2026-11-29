@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from playwright.sync_api import Locator, Page, expect
@@ -483,4 +484,47 @@ def test_open_run_live_elapsed_timer(kaban_server: ServerHandle, page: Page) -> 
     expect(elapsed).to_have_text(re.compile(r"^\d+s$"))
     first_reading = elapsed.inner_text()
     expect(elapsed).not_to_have_text(first_reading, timeout=4_000)
+
+
+def test_live_card_eta_sse_updates(kaban_server: ServerHandle, page: Page) -> None:
+    """Setting, marking stuck, and clearing a card's ETA updates its tile live over SSE."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    card_id: str = kaban_server.create_card("alpha", "Track live ETA")["id"]
+    kaban_server.move_card("alpha", card_id, "propose")
+
+    _open_board(page, kaban_server)
+    card_tile = _card_in_lane(page, "propose", card_id)
+    expect(card_tile).to_be_visible()
+    expect(card_tile.locator("[data-eta-status]")).to_have_count(0)
+
+    eta_iso = (
+        (datetime.now(timezone.utc) + timedelta(minutes=10))
+        .replace(microsecond=0)
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    kaban_server.set_eta(
+        "alpha",
+        card_id,
+        eta=eta_iso,
+        eta_status="on-track",
+        eta_note="Step 140 · running tests",
+    )
+
+    on_track_badge = card_tile.locator("[data-eta-status='on-track']")
+    expect(on_track_badge).to_be_visible()
+    expect(on_track_badge).to_have_text(re.compile(r"^ETA ~\d+m$"))
+
+    kaban_server.set_eta(
+        "alpha",
+        card_id,
+        eta=eta_iso,
+        eta_status="stuck",
+        eta_note="No activity for 6m",
+    )
+    stuck_badge = card_tile.locator("[data-eta-status='stuck']")
+    expect(stuck_badge).to_be_visible()
+    expect(stuck_badge).to_have_text("Stuck")
+
+    kaban_server.set_eta("alpha", card_id, eta=None, eta_status=None, eta_note=None)
+    expect(card_tile.locator("[data-eta-status]")).to_have_count(0)
 

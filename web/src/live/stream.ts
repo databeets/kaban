@@ -1,4 +1,11 @@
-import type { CardCommentedEvent, RunChangedEvent, StreamEvent } from "../api/types";
+import type {
+  CardCommentedEvent,
+  CardEtaEvent,
+  EtaStatus,
+  RunChangedEvent,
+  StreamEvent,
+} from "../api/types";
+import { ETA_STATUSES } from "../api/types";
 import { isLaneSlug } from "../workflow/types";
 
 export const STREAM_URL = "/api/v1/events/stream";
@@ -82,6 +89,7 @@ export interface Stream {
 export const STREAM_KINDS = [
   "card.moved",
   "card.updated",
+  "card.eta",
   "workflow.replaced",
   "card.commented",
   "run.changed",
@@ -89,8 +97,8 @@ export const STREAM_KINDS = [
 
 /**
  * Parses an event defensively; anything that is not a well-formed `card.moved`, `card.updated`,
- * `workflow.replaced`, `card.commented` or `run.changed` is null. A `stream.ping` (add-stream-ping)
- * is no event: its data parses as null, and its own listener never passes it here.
+ * `card.eta`, `workflow.replaced`, `card.commented` or `run.changed` is null. A `stream.ping`
+ * (add-stream-ping) is no event: its data parses as null, and its own listener never passes it here.
  */
 export function parseEvent(data: string): StreamEvent | null {
   let value: unknown;
@@ -104,6 +112,7 @@ export function parseEvent(data: string): StreamEvent | null {
   const { kind, board, card, lane, from, revision, at, fields } = record;
   if (kind === "card.commented") return parseCommented(record);
   if (kind === "run.changed") return parseRunChanged(record);
+  if (kind === "card.eta") return parseCardEta(record);
   if (kind !== "card.moved" && kind !== "card.updated" && kind !== "workflow.replaced") {
     return null;
   }
@@ -166,6 +175,38 @@ function messageId(message: MessageEvent<string>): string {
   } catch {
     return "";
   }
+}
+
+/** A `card.eta` event: updates or clears a card's ETA fields in-place without a revision bump. */
+function parseCardEta(record: Record<string, unknown>): CardEtaEvent | null {
+  const text = (key: string) => (typeof record[key] === "string" ? record[key] : "");
+  const { board, card, lane, eta, eta_status, eta_note, eta_updated, at } = record;
+  if (typeof board !== "string" || typeof card !== "string") return null;
+  if (!/^[a-z]{4}-[0-9]{4,}$/.test(card) || !isLaneSlug(lane)) return null;
+  if (eta !== null && typeof eta !== "string") return null;
+  if (
+    eta_status !== null &&
+    (typeof eta_status !== "string" || !(ETA_STATUSES as readonly string[]).includes(eta_status))
+  ) {
+    return null;
+  }
+  if (eta_note !== null && typeof eta_note !== "string") return null;
+  if (eta_updated !== null && typeof eta_updated !== "string") return null;
+  return {
+    id: text("id"),
+    at: typeof at === "string" ? at : "",
+    source: text("source"),
+    kind: "card.eta",
+    board,
+    card,
+    lane,
+    eta,
+    eta_status: eta_status as EtaStatus | null,
+    eta_note,
+    eta_updated,
+    key: text("key"),
+    actor: text("actor"),
+  };
 }
 
 /** A `run.changed` event: the page reads which card of which board it is about. */

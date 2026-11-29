@@ -250,6 +250,10 @@ export function Board({
           dispatch({ type: "commented", event });
           return;
         }
+        if (event.kind === "card.eta") {
+          dispatch({ type: "etaUpdated", event });
+          return;
+        }
         const state = stateRef.current;
         if (event.kind === "run.changed") {
           // The event carries no times: the card read does. A card the board does not hold has no

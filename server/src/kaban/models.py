@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 from kaban.lanes import is_lane_slug
 from kaban.text import check_line, check_single_line, check_text
@@ -15,6 +15,9 @@ BOARD_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9]{1,19}$")
 TIMESTAMP_PATTERN = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
 )
+ETA_STATUSES = frozenset({"on-track", "delayed", "stuck", "queued"})
+ETA_NOTE_MAX_LENGTH = 200
+EtaStatus = Literal["on-track", "delayed", "stuck", "queued"]
 
 
 class StoreError(Exception):
@@ -94,6 +97,30 @@ def check_card_type(value: str) -> None:
         is_duty and not any(char.isspace() for char in value[5:])
     ):
         raise InvalidValue("type must be change, note or duty:<name>")
+
+
+def check_eta(value: str) -> str:
+    check_timestamp("eta", value)
+    return value
+
+
+def check_eta_status(value: str) -> str:
+    _string("eta_status", value)
+    if value not in ETA_STATUSES:
+        raise InvalidValue(
+            "eta_status must be one of delayed, on-track, queued, stuck"
+        )
+    return value
+
+
+def check_eta_note(value: str) -> str:
+    _check("eta_note", lambda: check_single_line(_string("eta_note", value)))
+    stripped = value.strip()
+    if len(stripped) > ETA_NOTE_MAX_LENGTH:
+        raise InvalidValue(
+            f"eta_note must be at most {ETA_NOTE_MAX_LENGTH} characters"
+        )
+    return stripped
 
 
 def utc_now() -> datetime:
@@ -222,6 +249,10 @@ class Card:
     depends_on: tuple[str, ...] = ()
     ai_budget_usd: float | None = None
     external_ref: str | None = None
+    eta: str | None = None
+    eta_status: str | None = None
+    eta_note: str | None = None
+    eta_updated: str | None = None
 
     def __post_init__(self) -> None:
         if CARD_ID_PATTERN.fullmatch(_string("id", self.id)) is None:
@@ -262,6 +293,14 @@ class Card:
         _score("urgency", self.urgency)
         _check_budget(self.ai_budget_usd)
         self._check_depends_on()
+        if self.eta is not None:
+            check_timestamp("eta", self.eta)
+        if self.eta_status is not None:
+            check_eta_status(self.eta_status)
+        if self.eta_note is not None:
+            check_eta_note(self.eta_note)
+        if self.eta_updated is not None:
+            check_timestamp("eta_updated", self.eta_updated)
 
     def _check_depends_on(self) -> None:
         if not isinstance(self.depends_on, tuple):
@@ -297,6 +336,10 @@ def card_json(card: Card, *, with_body: bool) -> dict[str, Any]:
         "depends_on": list(card.depends_on),
         "ai_budget_usd": card.ai_budget_usd,
         "external_ref": card.external_ref,
+        "eta": card.eta,
+        "eta_status": card.eta_status,
+        "eta_note": card.eta_note,
+        "eta_updated": card.eta_updated,
         "revision": card.revision,
         "lane_revision": card.lane_revision,
         "previous_lane": card.previous_lane,
