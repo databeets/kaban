@@ -127,22 +127,31 @@ function newerCommentKeys(held: Card | undefined, incoming: CommentKeys): Commen
   return keys;
 }
 
-/** The same run: both absent, both `null`, or the same values. */
-function sameRun(a: Card["run"], b: Card["run"]): boolean {
-  return (
-    JSON.stringify(a ?? null) === JSON.stringify(b ?? null) &&
-    (a === undefined) === (b === undefined)
-  );
+/** How far a visit's run has come: none, claimed, running, ended. A visit never loses its run. */
+function runRank(run: Card["run"]): number {
+  if (run === undefined || run === null) return 0;
+  if (run.state === "claimed") return 1;
+  if (run.state === "running") return 2;
+  return 3;
 }
 
 /**
- * `card` with the run `from` holds. A run changes without a revision (add-runs): a copy of the
- * card at the same revision says nothing about which run is newer, so the one learnt last wins.
+ * The run to keep of two copies of a card at the same revision. A run changes without a revision
+ * (add-runs), so the revision cannot say which copy is newer; within one visit (the same
+ * `lane_revision`) the run that is further along is, whichever copy arrived last. A copy without
+ * the key (an older server) says nothing about the run.
  */
-function withRunOf(card: Card, from: Card): Card {
+export function laterRun(held: Card, incoming: Card): Card["run"] {
+  if (incoming.run === undefined) return held.run;
+  if (held.run === undefined || held.lane_revision !== incoming.lane_revision) return incoming.run;
+  return runRank(held.run) > runRank(incoming.run) ? held.run : incoming.run;
+}
+
+/** `card` with this run, or without the key when it is `undefined`. */
+function withRun(card: Card, run: Card["run"]): Card {
   const result: Card = { ...card };
   delete result.run;
-  return from.run === undefined ? result : { ...result, run: from.run };
+  return run === undefined ? result : { ...result, run };
 }
 
 /** `card` with the comment keys `newerCommentKeys` picks, and no others of its own. */
@@ -160,7 +169,11 @@ function withCommentKeys(card: Card, keys: CommentKeys): Card {
 function merged(existing: Card | undefined, incoming: Card): Card {
   const card =
     existing !== undefined && existing.revision > incoming.revision ? existing : incoming;
-  return withCommentKeys(card, newerCommentKeys(existing, incoming));
+  const run =
+    existing !== undefined && existing.revision === incoming.revision
+      ? laterRun(existing, incoming)
+      : card.run;
+  return withCommentKeys(withRun(card, run), newerCommentKeys(existing, incoming));
 }
 
 function touch(state: BoardState, id: string): BoardState {
@@ -193,15 +206,7 @@ function apply(state: BoardState, action: Action): BoardState {
     case "listLoaded": {
       const cards: Record<string, Card> = {};
       for (const card of action.cards) {
-        const held = state.cards[card.id];
-        const next = merged(held, card);
-        // A run learnt after this read started (a card read after `run.changed`) is newer than
-        // the list's copy at the same revision.
-        const newer =
-          held !== undefined &&
-          (state.touched[card.id] ?? 0) > action.since &&
-          held.revision === next.revision;
-        cards[card.id] = newer ? withRunOf(next, held) : next;
+        cards[card.id] = merged(state.cards[card.id], card);
       }
       // A card added or changed after this read started is newer than the list: keep it.
       for (const [id, card] of Object.entries(state.cards)) {
@@ -252,6 +257,9 @@ function apply(state: BoardState, action: Action): BoardState {
         previous_lane: event.from,
         // A move starts a new visit to a lane, which has no run yet.
         ...(known.run === undefined ? {} : { run: null }),
+        ...(known.lane_revision === undefined || event.lane === known.lane
+          ? {}
+          : { lane_revision: event.revision }),
       };
       const own = state.pending[event.card] !== undefined;
       // A lane the held workflow lacks: the cards are read again, and the workflow with them.
@@ -279,11 +287,9 @@ function apply(state: BoardState, action: Action): BoardState {
       // The same revision: only the run can have changed (read after `run.changed`). That is no
       // change to the card, so it is not marked.
       if (action.card.revision === known.revision) {
-        if (action.card.run === undefined || sameRun(known.run, action.card.run)) return state;
-        return touch(
-          { ...state, cards: { ...state.cards, [known.id]: withRunOf(known, action.card) } },
-          known.id,
-        );
+        const run = laterRun(known, action.card);
+        if (run === known.run) return state;
+        return touch({ ...state, cards: { ...state.cards, [known.id]: withRun(known, run) } }, known.id);
       }
       return touch(
         {

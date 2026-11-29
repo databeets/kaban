@@ -257,3 +257,77 @@ describe("run.changed on the stream", () => {
     expect(server.calls.slice(before)).toEqual([]);
   });
 });
+
+describe("a visit never loses its run to a copy at the same revision", () => {
+  // The factory flow: the owner moves a card into an agent lane, a dispatcher claims it before
+  // the move's answer arrives, and that answer (same revision, run null) must not wipe the claim.
+  const inAgent = (extra: Partial<Card> = {}) =>
+    card({ lane: "propose", revision: 3, lane_revision: 3, previous_lane: "inbox", ...extra });
+  const start = () =>
+    run([
+      loaded([card({ lane: "inbox", revision: 2, lane_revision: 1 })]),
+      { type: "moveStarted", id: P, lane: "propose" },
+    ]);
+  const answered: Action = { type: "moveSucceeded", card: inAgent({ run: null }), now: NOW };
+  const claimRead = read(inAgent({ run: claimed }));
+  const movedEvent: Action = {
+    type: "eventReceived",
+    event: makeEvent(P, "propose", 3, { from: "inbox" }),
+    now: NOW,
+  };
+
+  test("the move's answer held until after the claim: the claim stays", () => {
+    const state = run([movedEvent, claimRead, answered], start());
+    expect(state.cards[P]?.run).toEqual(claimed);
+  });
+
+  test("the move's answer before the claim: the claim shows", () => {
+    const state = run([answered, movedEvent, claimRead], start());
+    expect(state.cards[P]?.run).toEqual(claimed);
+  });
+
+  const paths: [string, (copy: Card) => Action][] = [
+    ["a list read", (copy) => loaded([copy], 0)],
+    ["a card read", (copy) => read(copy)],
+    ["the answer to a move", (copy) => ({ type: "moveSucceeded", card: copy, now: NOW })],
+    ["the answer to a save", (copy) => ({ type: "cardSaved", card: copy, now: NOW })],
+    ["the answer to a create", (copy) => ({ type: "cardCreated", card: copy, now: NOW })],
+  ];
+  describe.each(paths)("through %s", (_name, through) => {
+    test("an older run arriving after a newer one changes nothing", () => {
+      for (const [newer, older] of [
+        [claimed, null],
+        [running, claimed],
+        [ended("failed"), running],
+        [ended("done"), null],
+      ] as const) {
+        const state = run([loaded([inAgent({ run: newer })]), through(inAgent({ run: older }))]);
+        expect(state.cards[P]?.run).toEqual(newer);
+      }
+    });
+
+    test("a run further along arriving later is taken", () => {
+      for (const [older, newer] of [
+        [null, claimed],
+        [claimed, running],
+        [running, ended("needs-input")],
+      ] as const) {
+        const state = run([loaded([inAgent({ run: older })]), through(inAgent({ run: newer }))]);
+        expect(state.cards[P]?.run).toEqual(newer);
+      }
+    });
+
+    test("a newer revision wins whatever its run", () => {
+      const state = run([
+        loaded([inAgent({ run: running })]),
+        through(inAgent({ revision: 4, lane: "inbox", lane_revision: 4, run: null })),
+      ]);
+      expect(state.cards[P]?.run).toBeNull();
+    });
+  });
+
+  test("a copy without the key says nothing about the run", () => {
+    const state = run([loaded([inAgent({ run: running })]), loaded([inAgent()], 0)]);
+    expect(state.cards[P]?.run).toEqual(running);
+  });
+});
