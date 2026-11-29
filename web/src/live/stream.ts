@@ -4,6 +4,13 @@ import { isLaneSlug } from "../workflow/types";
 export const STREAM_URL = "/api/v1/events/stream";
 /** Seconds to wait before the 1st, 2nd, ... retry; the last value repeats forever. */
 export const RETRY_DELAYS_S = [1, 2, 4, 8, 10] as const;
+/** A live stream with no message at all for this long is taken as lost (three missed pings). */
+export const SILENCE_LIMIT_MS = 15_000;
+/**
+ * How often the page looks at the clock, for a sleep and for a silent stream. A fine step keeps a
+ * loss noticed within a second of the limit, whatever the phase of the pings against the timer.
+ */
+export const LOOK_EVERY_MS = 1_000;
 /** After this long lost, the indicator reads Offline instead of Reconnecting. */
 export const OFFLINE_AFTER_MS = 10_000;
 
@@ -26,7 +33,7 @@ export interface EventSourceLike {
   onopen: ((event: Event) => void) | null;
   onerror: ((event: Event) => void) | null;
   addEventListener(
-    type: StreamEvent["kind"],
+    type: StreamEvent["kind"] | "stream.ping" | "run.changed",
     listener: (event: MessageEvent<string>) => void,
   ): void;
   close: () => void;
@@ -169,6 +176,14 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
   let running = false;
   let attempt = 0;
   let connection: ConnectionInfo = { state: "connecting", lostAt: null };
+  // When the last message of any kind arrived on the current stream (or when it was opened).
+  let lastMessageAt = 0;
+  // Silence counts only on a connection that has pinged: an older server sends no pings.
+  let pinged = false;
+  // Every listener added to a source must call this first: any message shows the stream is alive.
+  const noteMessage = () => {
+    lastMessageAt = deps.now();
+  };
 
   const setConnection = (next: ConnectionInfo) => {
     connection = next;
@@ -184,15 +199,33 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
     }
   };
 
-  const open = () => {
+  // Every cause of a loss ends here: the source is closed, the loss shown, a retry scheduled.
+  const lost = () => {
+    closeSource();
+    setConnection(connection.state === "lost" ? connection : { state: "lost", lostAt: deps.now() });
+    const seconds = RETRY_DELAYS_S[Math.min(attempt, RETRY_DELAYS_S.length - 1)] ?? 10;
+    attempt += 1;
+    timer = setTimeout(open, seconds * 1000);
+    void handlers.checkBoard().then((answer) => {
+      if (answer === "gone" && running) {
+        stop();
+        handlers.onBoardGone();
+      }
+    });
+  };
+
+  function open() {
     if (!running) return;
     clearTimeout(timer);
     timer = undefined;
     closeSource();
+    noteMessage();
+    pinged = false;
     const current = deps.createSource(STREAM_URL);
     source = current;
     current.onopen = () => {
       if (source !== current) return;
+      noteMessage();
       attempt = 0;
       setConnection({ state: "live", lostAt: null });
       handlers.onOpen();
@@ -200,27 +233,28 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
     for (const type of EVENT_KINDS) {
       current.addEventListener(type, (message) => {
         if (source !== current) return;
+        noteMessage();
         const event = parseEvent(message.data);
         if (event !== null) handlers.onEvent(event);
       });
     }
+    // The page does not show runs, but a run event is a message like any other: the
+    // stream is alive.
+    current.addEventListener("run.changed", () => {
+      if (source !== current) return;
+      noteMessage();
+    });
+    // A ping says nothing the page needs to read: that it arrived is the whole message.
+    current.addEventListener("stream.ping", () => {
+      if (source !== current) return;
+      pinged = true;
+      noteMessage();
+    });
     current.onerror = () => {
       if (source !== current) return;
-      closeSource();
-      setConnection(
-        connection.state === "lost" ? connection : { state: "lost", lostAt: deps.now() },
-      );
-      const seconds = RETRY_DELAYS_S[Math.min(attempt, RETRY_DELAYS_S.length - 1)] ?? 10;
-      attempt += 1;
-      timer = setTimeout(open, seconds * 1000);
-      void handlers.checkBoard().then((answer) => {
-        if (answer === "gone" && running) {
-          stop();
-          handlers.onBoardGone();
-        }
-      });
+      lost();
     };
-  };
+  }
 
   // Lost: try at once. Live: the connection may be dead without the browser knowing (the machine
   // slept, the network changed), so open a fresh one; opening re-reads everything.
@@ -240,7 +274,6 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
 
   let watch: ReturnType<typeof setInterval> | undefined;
   let lastLook = 0;
-  const WAKE_CHECK_MS = 5_000;
   const WAKE_GAP_MS = 20_000;
 
   function stop() {
@@ -268,8 +301,19 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
         lastLook = current;
         // A hidden page's timers are slowed by the browser to about one a minute: that gap is not
         // a sleep. Becoming visible is what reopens the stream then.
-        if (gap > WAKE_GAP_MS && (deps.isVisible?.() ?? true)) retryIfLost();
-      }, WAKE_CHECK_MS);
+        const visibleNow = deps.isVisible?.() ?? true;
+        if (gap > WAKE_GAP_MS && visibleNow) retryIfLost();
+        // A live stream that says nothing for too long may be dead without the browser knowing.
+        // A hidden page does not judge: becoming visible opens a fresh stream.
+        if (
+          visibleNow &&
+          pinged &&
+          connection.state === "live" &&
+          current - lastMessageAt >= SILENCE_LIMIT_MS
+        ) {
+          lost();
+        }
+      }, LOOK_EVERY_MS);
       deps.windowTarget?.addEventListener("online", onOnline);
       deps.documentTarget?.addEventListener("visibilitychange", onVisibility);
       open();

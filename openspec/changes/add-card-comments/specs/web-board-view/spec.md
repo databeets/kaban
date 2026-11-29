@@ -25,6 +25,6 @@ The page SHALL take each card's `open_questions` from the card list it reads, an
 - **THEN** `<a>` shows `Question`, and the page sent no `GET` to `<a>`'s comments
 
 #### Scenario: List entry without the comment keys
-- **GIVEN** card `<a>` on `alpha` has the open question `c1`, and the API answers the next `GET /api/v1/boards/alpha/cards` with the cards as they are, except that `<a>`'s entry has no `comment_count` and no `open_questions`
+- **GIVEN** card `<a>` on `alpha` has the open question `c1`, and the API answers every `GET /api/v1/boards/alpha/cards` (the page reads the list more than once while a board opens) with the cards as they are, except that `<a>`'s entry has no `comment_count` and no `open_questions`
 - **WHEN** the user opens `/boards/alpha`
 - **THEN** `<a>` is shown, shows no `Question`, and its accessible description does not contain `open question`

@@ -25,7 +25,7 @@ from tests.helpers import OWNER, build_app_and_hub, snapshot
 from tests.identity_helpers import identity_app
 from tests.runs_helpers import DISPATCHER
 from tests.runs_helpers import Board as Runs
-from tests.test_stream import read_message, running_server
+from tests.test_stream import read_any_message, read_message, running_server
 from tests.workflow_helpers import document_review, factory
 
 OWNER_CLAIM = ActorClaim.unproven("owner")
@@ -358,7 +358,11 @@ def test_the_answer_reflects_exactly_the_events_up_to_last_event(
 ) -> None:
     """Moves race with reads on a real server: in every answer, each card is at
     the revision of its latest event at or before `last_event`, never later."""
-    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+    # Pings every 50 ms interleave with the events; they must not count.
+    with (
+        running_server(tmp_path, ping_seconds=0.05) as server,
+        httpx.Client(base_url=server.url) as api,
+    ):
         api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
         cards = []
         for _ in range(4):
@@ -614,3 +618,32 @@ def test_a_counts_only_read_builds_no_card_entry(
     full = service.overview()
     # Every entry the answer returns is built once per group it is in.
     assert len(built) == sum(len(g["entries"]) for g in full["groups"]) == 30
+
+
+def test_a_ping_is_not_an_event_and_does_not_move_last_event(tmp_path: Path) -> None:
+    """On a quiet server that pings every 50 ms, the overview keeps answering
+    the id of the last real event, while the stream goes on pinging."""
+    with (
+        running_server(tmp_path, ping_seconds=0.05) as server,
+        httpx.Client(base_url=server.url) as api,
+    ):
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        with api.stream("GET", "/api/v1/events/stream", timeout=10) as stream:
+            lines = stream.iter_lines()
+            api.post("/api/v1/boards/alpha/cards", json={"title": "T", **OWNER})
+            created = read_message(lines)
+            first = api.get("/api/v1/overview").json()
+            assert first["last_event"] == created.fields["id"]
+            pings = 0
+            answers = []
+            deadline = time.monotonic() + 5
+            while pings < 5:
+                assert time.monotonic() < deadline, "no pings arrived"
+                message = read_any_message(lines)
+                assert message.fields["event"] == "stream.ping"
+                assert "id" not in message.fields
+                pings += 1
+                answers.append(api.get("/api/v1/overview").json())
+        assert server.hub.last_id == created.fields["id"]
+    assert all(a["last_event"] == created.fields["id"] for a in answers)
+    assert all({**a, "at": None} == {**first, "at": None} for a in answers)

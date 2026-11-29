@@ -292,12 +292,12 @@ def test_replace_sends_unknown_keys_and_slugs_as_written(
     text = (
         REVIEW_TEXT.replace("start: drafted", "start: Drafted")
         + '# limits\naging:\n  approve: {stuck_after: "2d"}\n'
-        + "outcomes: {}\ncolour: Red\n"
+        + "nudges: {}\ncolour: Red\n"
     )
     assert replace(capsys, server, "--workflow-file", source(text)).code == 0
     sent = server.seen[0].json()["workflow"]
     assert sent == yaml.safe_load(text) and sent["start"] == "Drafted"
-    assert list(sent)[-3:] == ["aging", "outcomes", "colour"]
+    assert list(sent)[-3:] == ["aging", "nudges", "colour"]
 
 
 def test_replace_sends_json_with_nulls_unchanged(

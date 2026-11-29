@@ -21,12 +21,12 @@
 - **THEN** the body is exactly `{"identity": true, "actor": "owner"}`, the subscriber receives no event within 2 seconds, and no file in the data directory or the tokens file has changed
 
 ### Requirement: Who am I needs a token when identity is on
-As an exception to "Reads stay open", with identity on, `GET /api/v1/whoami` without a valid token SHALL be refused exactly as a write without one is: 401 with the same body and `WWW-Authenticate` header ("One answer for every refused token"), and 503 while the tokens file cannot be used. Its token check SHALL come after the Host check (421).
+As an exception to "Reads stay open", with identity on, `GET /api/v1/whoami` without a valid token SHALL be refused as a write without one is: 401 with the `WWW-Authenticate` header of a write's 401 and one JSON error body for every refused token ("One answer for every refused token"), whose `error` does not speak of changes, and 503 while the tokens file cannot be used. Its token check SHALL come after the Host check (421).
 
 #### Scenario: No token
-- **GIVEN** identity is on, and `B` and `W` are the body and the `WWW-Authenticate` header of the 401 answer to `POST /api/v1/boards/alpha/cards` with `{"title": "A"}` and no `Authorization` header
+- **GIVEN** identity is on, and `W` is the `WWW-Authenticate` header of the 401 answer to `POST /api/v1/boards/alpha/cards` with `{"title": "A"}` and no `Authorization` header
 - **WHEN** a client sends `GET /api/v1/whoami` without an `Authorization` header, and again with `<X>`
-- **THEN** both responses are 401 with the header `W` and byte-for-byte the body `B`
+- **THEN** both responses are 401 with the header `W` and byte-for-byte the same body, a JSON object whose `error` is a non-empty string that does not contain `change` in any letter case
 
 #### Scenario: Tokens file gone
 - **GIVEN** identity is on and the tokens file is then moved away
@@ -37,3 +37,11 @@ As an exception to "Reads stay open", with identity on, `GET /api/v1/whoami` wit
 - **GIVEN** identity is on
 - **WHEN** a client sends `GET /api/v1/whoami` with `Host: rebind.example` and no `Authorization` header
 - **THEN** the response status is 421
+
+### Requirement: Log line of a refused whoami
+With identity on, for a refused `GET /api/v1/whoami` the server SHALL write on standard error the line it writes for a refused write, with `request` in place of `write`: `kaban: request refused: no valid access token (<missing | malformed | unknown>) GET /api/v1/whoami` for a 401, and `kaban: request refused with 503: ` and the reason for a 503. The lines for refused writes SHALL stay as they are.
+
+#### Scenario: A whoami without a token in the log
+- **GIVEN** identity is on and the checker records the server's standard error
+- **WHEN** a client sends `GET /api/v1/whoami` without an `Authorization` header, and then `POST /api/v1/boards/alpha/cards` with `{"title": "A"}` and no `Authorization` header
+- **THEN** both responses are 401, the recorded output holds a line that is exactly `kaban: request refused: no valid access token (missing) GET /api/v1/whoami` and a line that is exactly `kaban: write refused: no valid access token (missing) POST /api/v1/boards/alpha/cards`

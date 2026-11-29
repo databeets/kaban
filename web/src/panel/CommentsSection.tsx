@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { KeyboardEvent, ReactNode, Ref } from "react";
 import { failureText } from "../api/client";
 import type { Comment } from "../api/types";
 import { addressAdvice } from "../app/deps";
 import { formatStamp, relativeTime } from "../board/format";
+import { useFeedback } from "../ui/notices";
 import { ANSWERED_ELSEWHERE_MESSAGE, answeredQuestions } from "./comments";
 import type { FieldState, SendNotice, Target } from "./comments";
 import type { PanelComments } from "./useComments";
@@ -67,8 +68,9 @@ export function CommentsSection({
   const ids = useId();
   const section = useRef<HTMLElement>(null);
   const newComment = useRef<HTMLTextAreaElement>(null);
-  // Set when an answer was saved but its move back could not be sent: said, never silent.
-  const [notSentBack, setNotSentBack] = useState<string | null>(null);
+  // An answer saved whose move back could not be sent is said in the page's Notices, as a refused
+  // move is; never silent.
+  const { notify } = useFeedback();
   const { state } = comments;
   const { sending } = state;
 
@@ -175,11 +177,10 @@ export function CommentsSection({
               disabled={!comments.canSend}
               onClick={() => {
                 if (!comments.canSend) return;
-                setNotSentBack(null);
                 comments.sendAnswer(question, () => {
                   const reason = onSendBack(newComment.current);
                   if (reason !== null) {
-                    setNotSentBack(`${id} was answered but not sent back, because ${reason}.`);
+                    notify(`${id} was answered but not sent back, because ${reason}.`, id);
                   }
                 });
               }}
@@ -265,11 +266,6 @@ export function CommentsSection({
         <ul className="cm-list" aria-label={`Comments on ${id}`}>
           {list.map(item)}
         </ul>
-      ) : null}
-      {notSentBack !== null ? (
-        <p className="cm-notice" role="alert">
-          {notSentBack}
-        </p>
       ) : null}
       <div className="cm-new">
         {field(

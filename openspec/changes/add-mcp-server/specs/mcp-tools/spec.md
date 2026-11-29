@@ -125,7 +125,7 @@ An edit refused because the card has moved on from the `revision` given SHALL be
 - **THEN** the result is a success whose `structuredContent` has `lane` `"propose"` and `revision` 2, and the card through the API is in `propose`
 
 ### Requirement: A refused move
-A move the server refuses SHALL be a tool error with the server's status and `error`, and SHALL change nothing. For a refusal with 403 or 409, the `hint` SHALL name `allowed_moves`.
+A move the server refuses SHALL be a tool error with the server's status and `error`, and SHALL change nothing. For a refusal with 403 or 409, the `hint` SHALL name `allowed_moves`, except for a 409 whose body has `reason` `file-changed` (a runs file changed by hand, `card-files`): its `hint` SHALL say that a file was changed by hand and SHALL NOT name `allowed_moves`.
 
 #### Scenario: A move the workflow does not allow
 - **GIVEN** a card `<d>` in `drafted` on board `docs`
@@ -136,6 +136,11 @@ A move the server refuses SHALL be a tool error with the server's status and `er
 - **GIVEN** a card `<id>` in `propose` on `alpha`, so at `lane_revision` 2
 - **WHEN** the checker starts the program and calls `move_card` with `{"card": "<id>", "lane": "approve", "lane_revision": 1}`
 - **THEN** the result is a tool error with `status` 409, whose `card` has `lane_revision` 2 and whose `hint` contains `allowed_moves`, and the card through the API is still in `propose`
+
+#### Scenario: A runs file changed by hand
+- **GIVEN** card `<id>` in `propose` has the run `r1`, claimed through the API by `dispatcher`, and a person then deletes its runs file
+- **WHEN** the checker starts the program and calls `move_card` with `{"card": "<id>", "lane": "inbox"}`
+- **THEN** the result is a tool error with `status` 409, no `card` and a `hint` containing `by hand` and not `allowed_moves`, and the card through the API is still in `propose`
 
 ### Requirement: Moves the actor may make
 `allowed_moves` SHALL take `card`, send `GET` of the card and of its board's workflow (and `GET /api/v1/whoami` when a token is set), and answer with exactly the keys `board`, `card`, `lane`, `previous_lane`, `revision`, `lane_revision`, `actor`, `kind` and `moves`, from the card and the workflow as read.
