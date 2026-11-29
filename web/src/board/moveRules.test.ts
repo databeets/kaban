@@ -38,7 +38,7 @@ test("leaving a gate asks first, except leaving Needs input", () => {
 });
 
 test("the announcement names the card and isolates the lane's name", () => {
-  expect(movedText("task-0001", "Implement")).toBe("task-0001 moved to ⁨Implement⁩");
+  expect(movedText("task-0001", "Implement")).toBe("task-0001 moved to \u2068Implement\u2069");
 });
 
 describe("moveOutcome", () => {

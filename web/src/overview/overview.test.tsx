@@ -116,7 +116,7 @@ describe("the page", () => {
   });
 
   test("server text stays text: a title with markup and direction controls is shown as written", async () => {
-    const title = "<img src=x onerror=alert(1)> ‮evil";
+    const title = "<img src=x onerror=alert(1)> \u202Eevil";
     await open(servers([onBuild(A, "approve", { title })]));
     const element = entryIn("Waiting on me", A);
     expect(element.querySelector("img")).toBeNull();
