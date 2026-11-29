@@ -391,7 +391,7 @@ With identity on (the `actor-identity` spec), `GET /api/v1/overview` SHALL be an
 With 10 boards of 200 cards each, spread over every lane kind, and a run on every card in an `agent` lane, `GET /api/v1/overview` SHALL answer within one second, and so SHALL `GET /api/v1/overview?group=waiting-on-me&limit=0`, the read a badge makes.
 
 #### Scenario: Two thousand cards
-- **GIVEN** 10 boards with the `factory` example, each holding 200 cards spread over its lanes through the API, and a claim on every card in `propose` or `implement`
+- **GIVEN** 10 boards with the `factory` example, each holding 200 cards spread over its lanes (made through the API or as card files written while the server was stopped), and a claim on every card in `propose` or `implement`
 - **WHEN** a client sends `GET /api/v1/overview`
 - **THEN** the response arrives within one second of the request, and the sum of the `count` values of `waiting-on-me` and `agents-working` equals the number of cards in `approve`, `verify` and `needs-input` plus the number of claims
 - **AND** `GET /api/v1/overview?group=waiting-on-me&limit=0`, sent next, also arrives within one second of the request
