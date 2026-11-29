@@ -512,8 +512,8 @@ describe("decisions in the list", () => {
     });
     expect(status()).toContain(`${A} moved to`);
     expect(status()).toContain("Implement");
-    // The entry left: the focus went to the heading, not to nothing.
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    // The entry left an empty group: the focus went to the group's heading, not to nothing.
+    expect(document.activeElement).toBe(heading("Waiting on me"));
   });
 
   describe("the Blocked sentence, as on the board", () => {
@@ -707,6 +707,70 @@ describe("decisions in the list", () => {
     await later(() => {
       expect(entryIn("Recently done", V)).toBeTruthy();
     });
+  });
+});
+
+describe("focus when an entry goes away", () => {
+  const B = "task-0006";
+  const C = "task-0007";
+  const decideByKeyboard = async (id: string) => {
+    entryIn("Waiting on me", id).focus();
+    const target = screen.getByRole("button", { name: `Move ${id} to Archive` });
+    for (let step = 0; step < 10 && document.activeElement !== target; step += 1) {
+      await userEvent.tab();
+    }
+    expect(document.activeElement).toBe(target);
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
+    await settle(6);
+  };
+
+  test("to the next entry of the group", async () => {
+    const server = servers([onBuild(A, "verify"), onBuild(B, "verify"), onBuild(C, "verify")]);
+    await open(server);
+    await decideByKeyboard(A);
+    await later(() => {
+      expect(queryEntryIn("Waiting on me", A)).toBeNull();
+    });
+    expect(document.activeElement).toBe(entryIn("Waiting on me", B));
+  });
+
+  test("to the previous entry when it was the last", async () => {
+    const server = servers([onBuild(A, "verify"), onBuild(B, "verify")]);
+    await open(server);
+    await decideByKeyboard(B);
+    await later(() => {
+      expect(queryEntryIn("Waiting on me", B)).toBeNull();
+    });
+    expect(document.activeElement).toBe(entryIn("Waiting on me", A));
+  });
+
+  test("to the group's heading when the group is now empty", async () => {
+    const server = servers([onBuild(V, "verify")]);
+    await open(server);
+    await decideByKeyboard(V);
+    await later(() => {
+      expect(within(region("Waiting on me")).getByText("Nothing here")).toBeTruthy();
+    });
+    expect(document.activeElement).toBe(heading("Waiting on me"));
+  });
+
+  test("focus on the page body stays there, also after the user let go of an entry", async () => {
+    const server = servers([onBuild(A, "approve"), onBuild(B, "approve")]);
+    const page = await open(server);
+    entryIn("Waiting on me", A).focus();
+    act(() => {
+      entryIn("Waiting on me", A).blur();
+    });
+    await settle(2);
+    expect(document.activeElement).toBe(document.body);
+    server.lastEventId = "evt-z";
+    await page.deliver({ ...server.moveElsewhere(A, "implement"), id: "evt-z" });
+    await later(() => {
+      expect(queryEntryIn("Waiting on me", A)).toBeNull();
+    });
+    await settle(2);
+    expect(document.activeElement).toBe(document.body);
   });
 });
 

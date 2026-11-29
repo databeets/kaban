@@ -105,3 +105,40 @@ export function notYetShown(
   }
   return kept;
 }
+
+/** Where the focus goes when the entry that had it is gone from its group. */
+export type FocusTarget =
+  | { kind: "entry"; group: OverviewGroupId; key: string }
+  | { kind: "heading"; group: OverviewGroupId };
+
+/**
+ * The owner works down a list and keeps his place: the entry after the removed one in its group
+ * as the earlier answer had them, that is still in the group, else the one before it, else the
+ * group's heading.
+ */
+export function focusAfterRemoval(
+  before: Overview | null,
+  after: Overview | null,
+  group: OverviewGroupId,
+  key: string,
+): FocusTarget {
+  const keysOf = (answer: Overview | null) =>
+    (answer?.groups.find((item) => item.group === group)?.entries ?? []).map((entry) =>
+      entryKey(entry.card.board, entry.card.id),
+    );
+  const old = keysOf(before);
+  const now = new Set(keysOf(after));
+  const at = old.indexOf(key);
+  if (at >= 0) {
+    const next = old.slice(at + 1).find((candidate) => now.has(candidate));
+    if (next !== undefined) return { kind: "entry", group, key: next };
+    const previous = old
+      .slice(0, at)
+      .reverse()
+      .find((candidate) => now.has(candidate));
+    if (previous !== undefined) return { kind: "entry", group, key: previous };
+  }
+  const first = keysOf(after)[0];
+  if (at < 0 && first !== undefined) return { kind: "entry", group, key: first };
+  return { kind: "heading", group };
+}

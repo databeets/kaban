@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Card, OverviewEntry } from "../api/types";
+import type { Card, OverviewEntry, OverviewGroupId } from "../api/types";
 import { blockersWith } from "../board/derive";
 import type { WaitingIndex } from "../boards/waiting";
 import { lanesOfKind } from "../workflow/rules";
@@ -22,6 +22,7 @@ import {
   entrySelector,
 } from "./model";
 import type { Asked, Decided } from "./model";
+import { focusAfterRemoval } from "./model";
 import { useOverview } from "./useOverview";
 
 /** The element of the page's heading, which takes the focus when nothing else on the page can. */
@@ -212,41 +213,89 @@ export function OverviewPage({
     );
   }, [voided, notify]);
 
-  // The element that last held the focus on the page: when an answer takes it away (the card left
-  // its group), the focus goes to the card's first entry, else to the heading, never to nothing.
-  const focused = useRef<{ element: HTMLElement; board: string; id: string } | null>(null);
-  const focusedElsewhere = useRef<HTMLElement | null>(null);
+  // The element that holds the keyboard focus on the page, with the entry and group it is in. The
+  // page moves the focus only when an answer removed that element while it had the focus: never
+  // when the focus was elsewhere or on the page itself (a click on empty space lets it go).
+  const focused = useRef<{
+    element: HTMLElement;
+    entry: { board: string; id: string; key: string; group: OverviewGroupId } | null;
+  } | null>(null);
   const pageRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const onFocus = (event: FocusEvent) => {
       const target = event.target;
       focused.current = null;
-      focusedElsewhere.current = null;
       if (!(target instanceof HTMLElement) || pageRef.current?.contains(target) !== true) return;
-      const key = target.closest<HTMLElement>("[data-entry]")?.dataset["entry"];
+      const item = target.closest<HTMLElement>("[data-entry]");
+      const key = item?.dataset["entry"];
+      const group = target.closest<HTMLElement>("[data-group]")?.dataset["group"];
       const slash = key?.indexOf("/") ?? -1;
-      if (key === undefined || slash < 0) focusedElsewhere.current = target;
-      else
-        focused.current = { element: target, board: key.slice(0, slash), id: key.slice(slash + 1) };
+      focused.current = {
+        element: target,
+        entry:
+          key === undefined || slash < 0 || group === undefined
+            ? null
+            : {
+                board: key.slice(0, slash),
+                id: key.slice(slash + 1),
+                key,
+                group: group as OverviewGroupId,
+              },
+      };
+    };
+    const onBlur = (event: FocusEvent) => {
+      const target = event.target;
+      // Let go by the user (still on the page, focus now on nothing): forget it.
+      setTimeout(() => {
+        if (
+          focused.current?.element === target &&
+          target instanceof HTMLElement &&
+          target.isConnected &&
+          document.activeElement !== target
+        ) {
+          focused.current = null;
+        }
+      }, 0);
     };
     document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onBlur);
     return () => {
       document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("focusout", onBlur);
     };
   }, []);
+  /** The card whose panel just closed, until an answer has been drawn after it. */
+  const returnTo = useRef<{ board: string; id: string } | null>(null);
+  const previousAnswer = useRef(answer);
   useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (active !== null && active !== document.body) return;
+    const before = previousAnswer.current;
+    previousAnswer.current = answer;
     const last = focused.current;
-    if (last !== null && !last.element.isConnected) {
-      focusEntryOrHeading(last.board, last.id);
+    const active = document.activeElement;
+    const back = returnTo.current;
+    if (before !== answer) returnTo.current = null;
+    if (last === null || last.element.isConnected) return;
+    if (active !== null && active !== document.body) return;
+    focused.current = null;
+    if (last.entry === null) {
+      // `Retry`, gone with the message once an answer is shown.
+      document.querySelector<HTMLElement>(HEADING)?.focus();
       return;
     }
-    // `Retry`, gone with the message once an answer is shown.
-    const other = focusedElsewhere.current;
-    if (other !== null && !other.isConnected) {
-      document.querySelector<HTMLElement>(HEADING)?.focus();
+    // The panel's own rule: to where its card now is, or to the page's heading.
+    if (back !== null && back.board === last.entry.board && back.id === last.entry.id) {
+      focusEntryOrHeading(back.board, back.id);
+      return;
     }
+    const target = focusAfterRemoval(before, answer, last.entry.group, last.entry.key);
+    const group = document.querySelector(`[data-group="${target.group}"]`);
+    const element =
+      target.kind === "entry"
+        ? group?.querySelector<HTMLElement>(
+            `[data-entry="${target.key.replace(/["\\]/g, "\\$&")}"]`,
+          )
+        : group?.querySelector<HTMLElement>("h2");
+    (element ?? document.querySelector<HTMLElement>(HEADING))?.focus();
   }, [answer, status]);
 
   // Closing the panel gives the focus to the card's first entry, or to the heading.
@@ -255,6 +304,7 @@ export function OverviewPage({
     const before = panelBefore.current;
     panelBefore.current = panelFor;
     if (before === null || panelFor !== null) return;
+    returnTo.current = before;
     focusEntryOrHeading(before.board, before.id);
   }, [panelFor]);
 
@@ -416,8 +466,13 @@ export function OverviewPage({
             const nameId = `ov-group-${group.group}`;
             const more = group.count - group.entries.length;
             return (
-              <section key={group.group} className="ov-group" aria-labelledby={nameId}>
-                <h2>
+              <section
+                key={group.group}
+                className="ov-group"
+                aria-labelledby={nameId}
+                data-group={group.group}
+              >
+                <h2 tabIndex={-1}>
                   <span id={nameId}>{GROUP_NAMES[group.group]}</span>{" "}
                   <span className="cnt">{group.count}</span>
                 </h2>
