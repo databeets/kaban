@@ -3,12 +3,13 @@
 ## ADDED Requirements
 
 ### Requirement: The top bar at every width
-At every viewport width from 360 px up, no control of the top bar SHALL overlap another, and the brand `Kaban` SHALL stay in its first row.
+At every viewport width from 360 px up, no control of the top bar SHALL be drawn over another, and the brand `Kaban` SHALL stay in its first row. Board tabs that do not fit MAY scroll inside their own strip: the part of a tab outside the strip is not drawn, and moving keyboard focus to a tab SHALL bring it into view.
 
 #### Scenario: Three widths with four boards
 - **GIVEN** boards `alpha`, `beta`, `gamma` and `delta` exist
 - **WHEN** the user opens `/boards/alpha` in a viewport 360, then 800, then 1280 px wide
-- **THEN** at each width the bounding boxes of the top bar's controls do not overlap one another, and `Kaban` is in the top bar's first row
+- **THEN** at each width the visible parts of the top bar's controls (each control's box cut to the scrolling strip that holds it, if any) do not overlap one another, and `Kaban` is in the top bar's first row
+- **AND** at 360 px, after keyboard focus is moved to the tab of `delta`, that tab's visible part is its whole box
 
 ## MODIFIED Requirements
 

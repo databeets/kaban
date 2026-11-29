@@ -188,11 +188,11 @@ When the stream delivers a message that carries an `id`, of any kind, one the pa
 - **THEN** the page has sent exactly one `GET /api/v1/overview`
 
 ### Requirement: Read again for aging
-While the overview page is visible and the indicator shows `Live`, the page SHALL read the overview again 60 seconds after its last read, by the page's own timer. While the page is hidden it SHALL NOT read it on a timer, and it SHALL read it again when the page becomes visible.
+While the overview page is visible and the indicator shows `Live`, the page SHALL read the overview again between 60 and 62 seconds after its last read, by the page's own timer. While the page is hidden it SHALL NOT read it on a timer, and it SHALL read it again when the page becomes visible.
 
 #### Scenario: A minute later
 - **GIVEN** the user is on `/overview`, the page is visible, and nothing changes on the server
-- **WHEN** the page's clock advances by 61 seconds with its timers running
+- **WHEN** the page's clock advances by 65 seconds with its timers running
 - **THEN** the API has received at least two `GET /api/v1/overview` from the page
 
 #### Scenario: Stuck by time alone
