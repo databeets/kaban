@@ -6,6 +6,9 @@
 writes anything itself.
 """
 
+import contextlib
+import json
+import math
 import sys
 import time
 from collections import deque
@@ -15,7 +18,7 @@ from typing import Any
 
 from kaban_cli.settings import Session
 from kaban_client.client import Client
-from kaban_client.shapes import JsonObject, parse_json
+from kaban_client.shapes import JsonObject
 from kaban_mcp import tools
 from kaban_mcp.results import HINT_RATE, RATE_ERROR, tool_error
 
@@ -31,6 +34,7 @@ TTL_MS = 3_600_000
 CACHE_SCOPE = "private"
 RATE_CALLS = 10
 RATE_SECONDS = 1.0
+MAX_ANSWER = 4_194_304  # bytes of one answer of the Kaban server
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -68,10 +72,47 @@ def _id_key(value: Id) -> tuple[str, Id]:
 def error_message(
     message_id: Id | None, code: int, text: str, data: Any = None
 ) -> JsonObject:
+    """An error answer. Without a readable id the `id` key is left out: the
+    later revisions make it optional for exactly that case, and none allows
+    `null`."""
     error: JsonObject = {"code": code, "message": text}
     if data is not None:
         error["data"] = data
+    if message_id is None:
+        return {"jsonrpc": "2.0", "error": error}
     return {"jsonrpc": "2.0", "id": message_id, "error": error}
+
+
+def _finite(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("a number too large to be JSON")
+    return value
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
+def parse_line(text: str) -> tuple[Any, bool, bool]:
+    """The JSON value of a line, whether any object in it holds a key twice,
+    and whether the outermost object holds `id` twice. Refuses `NaN` and the
+    infinities with `ValueError`, as the client core does."""
+    repeated = False
+    last: list[str] = []
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        nonlocal repeated, last
+        keys = [key for key, _ in items]
+        twice = {key for key in keys if keys.count(key) > 1}
+        repeated = repeated or bool(twice)
+        last = sorted(twice)  # the outermost object is built last
+        return dict(items)
+
+    value = json.loads(
+        text, object_pairs_hook=pairs, parse_constant=_no_constant, parse_float=_finite
+    )
+    return value, repeated, "id" in last
 
 
 def instructions(session: Session) -> str:
@@ -85,6 +126,13 @@ def instructions(session: Session) -> str:
         "read with show_card. Report your run's outcome with report_run; Kaban "
         "does not move the card for you."
     )
+
+
+def _note(line: str) -> None:
+    """One line on standard error, best effort."""
+    with contextlib.suppress(OSError, ValueError):
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
 
 
 class _Refusal(Exception):
@@ -112,12 +160,13 @@ class Server:
             or Client(
                 session.address,
                 token=None if session.token is None else session.token.value,
+                max_answer=MAX_ANSWER,
             ),
         )
         self.tools = tools.build_tools(session)
         self._by_name = {tool.name: tool for tool in self.tools}
         self._clock = clock
-        self._log = log or (lambda line: print(line, file=sys.stderr, flush=True))
+        self._log = log or _note
         self._calls: deque[float] = deque(maxlen=RATE_CALLS)
         self.initialized = False
         # Open subscriptions: id key -> the id as the client sent it.
@@ -129,11 +178,20 @@ class Server:
     def handle(self, line: bytes) -> list[JsonObject]:
         try:
             text = line.decode("utf-8")
-            message = parse_json(text)
+            message, repeated, id_twice = parse_line(text)
         except ValueError, RecursionError:  # bad UTF-8, not JSON, NaN
             return [error_message(None, PARSE_ERROR, "parse error")]
         if not isinstance(message, dict):
             return [error_message(None, INVALID_REQUEST, "not a JSON-RPC message")]
+        if repeated:
+            readable = message.get("id") if not id_twice else None
+            return [
+                error_message(
+                    readable if _valid_id(readable) else None,
+                    INVALID_REQUEST,
+                    "a key is given twice",
+                )
+            ]
         if "method" not in message and ("result" in message or "error" in message):
             return []  # a response; this server sends no requests
         has_id = "id" in message

@@ -82,6 +82,8 @@ def check(value: Any, schema: JsonObject, path: str = "") -> str | None:
         if "integer" in types and _range_words_apply(schema):
             wanted = f"an integer {_range_words(schema)}"
         return f"{where}must be {wanted}"
+    if isinstance(value, str) and has_surrogate(value):
+        return f"{where}must be valid Unicode text"
     if "enum" in schema and value not in schema["enum"]:
         choices = ", ".join(json.dumps(choice) for choice in schema["enum"])
         return f"{where}must be one of {choices}"
@@ -95,6 +97,12 @@ def check(value: Any, schema: JsonObject, path: str = "") -> str | None:
     if isinstance(value, dict):
         return _check_object(value, schema, path)
     return None
+
+
+def has_surrogate(text: str) -> bool:
+    """Whether `text` holds a lone surrogate, which a JSON escape can give but
+    which is not Unicode text and cannot be sent as UTF-8."""
+    return any(0xD800 <= ord(char) <= 0xDFFF for char in text)
 
 
 def _range_words_apply(schema: JsonObject) -> bool:

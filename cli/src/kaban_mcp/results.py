@@ -3,6 +3,7 @@ every protocol message and every result text goes through (design decisions
 10 and 11)."""
 
 import json
+import re
 from typing import Any
 
 from kaban_client.errors import ApiRefused, ClientError, Unreachable
@@ -37,7 +38,25 @@ def plain(text: str) -> str:
     )
 
 
+def _whole(text: str) -> str:
+    return "".join("\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in text)
+
+
+def clean(value: Any) -> Any:
+    """`value` with each lone surrogate in a string or key (which a JSON escape
+    from the server can give, and strict JSON parsers refuse) replaced by
+    U+FFFD, so that a result holds only Unicode text."""
+    if isinstance(value, str):
+        return _whole(value)
+    if isinstance(value, list):
+        return [clean(item) for item in value]
+    if isinstance(value, dict):
+        return {_whole(key): clean(item) for key, item in value.items()}
+    return value
+
+
 def success(value: JsonObject) -> JsonObject:
+    value = clean(value)
     return {
         "content": [{"type": "text", "text": dump(value)}],
         "structuredContent": value,
@@ -46,7 +65,7 @@ def success(value: JsonObject) -> JsonObject:
 
 
 def tool_error(error: str, status: int | None, hint: str, **extra: Any) -> JsonObject:
-    value: JsonObject = {"error": error, "status": status, "hint": hint, **extra}
+    value: JsonObject = clean({"error": error, "status": status, "hint": hint, **extra})
     return {
         "content": [{"type": "text", "text": dump(value)}],
         "structuredContent": value,
@@ -118,6 +137,38 @@ def not_found_hint(all_boards: bool) -> str:
     return hint
 
 
+_SLUG = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
+
+
+def _revision(card: JsonObject) -> str | None:
+    """The card's revision as JSON, only when it is a positive integer."""
+    value = card.get("revision")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return json.dumps(value)
+    return None
+
+
+def _lane(card: JsonObject) -> str | None:
+    """The card's lane as a JSON string, only when it has a lane slug's form."""
+    value = card.get("lane")
+    if isinstance(value, str) and 2 <= len(value) <= 30 and _SLUG.fullmatch(value):
+        return json.dumps(value)
+    return None
+
+
+def _now(card: JsonObject, lane: bool = True) -> str:
+    """Where the card is now, from checked values only: no other text from the
+    server ever enters a hint. Empty when neither value passes."""
+    parts = []
+    revision = _revision(card)
+    if revision is not None:
+        parts.append(f"at revision {revision}")
+    slug = _lane(card) if lane else None
+    if slug is not None:
+        parts.append(f"in lane {slug}")
+    return f" (now {', '.join(parts)})" if parts else ""
+
+
 def refusal(tool: str, error: ApiRefused, all_boards: bool) -> JsonObject:
     """A tool error for the server's 4xx, with the hint the table of decision
     10 gives for it, in that table's order."""
@@ -130,15 +181,19 @@ def refusal(tool: str, error: ApiRefused, all_boards: bool) -> JsonObject:
         hint = HINT_FILE_CHANGED
     elif card is not None and tool == "move_card":
         hint = (
-            f"The card has moved on: it is now at revision {card.get('revision')} "
-            f"in lane {card.get('lane')}. Read it with show_card and call "
+            f"The card has moved on{_now(card)}. Read it with show_card and call "
             "allowed_moves before moving it again."
         )
     elif card is not None:
-        revision = card.get("revision")
+        revision = _revision(card)
+        retry = (
+            "the revision show_card gives"
+            if revision is None
+            else (f"revision {revision}")
+        )
         hint = (
-            f"The card is now at revision {revision}. Read it with show_card, "
-            f"decide again, and retry with revision {revision}."
+            f"The card has changed{_now(card, lane=False)}. Read it with "
+            f"show_card, decide again, and retry with {retry}."
         )
     elif status in (403, 409) and tool == "move_card":
         hint = HINT_MOVES

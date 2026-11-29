@@ -6,6 +6,7 @@ settings, and both are wanted here: the client must reach exactly the address
 it was given, and a 3xx is not an answer of the API.
 """
 
+import copy
 import json
 import re
 import secrets
@@ -69,11 +70,37 @@ class Client:
         timeout: float = REQUEST_TIMEOUT,
         stream_timeout: float = STREAM_TIMEOUT,
         token: str | None = None,
+        max_answer: int | None = None,
     ) -> None:
+        """`max_answer` bounds the bytes of an answer that are read: a longer
+        one is `UnexpectedAnswer`. `None` reads every answer whole."""
         self.address = base_url.rstrip("/")
         self._timeout = timeout
         self._stream_timeout = stream_timeout
         self._token = token
+        self._max_answer = max_answer
+        # The monotonic time by which every request of this client must have
+        # its whole answer, or `None` for `timeout` per request.
+        self._deadline: float | None = None
+
+    def with_deadline(self, seconds: float) -> Client:
+        """A client like this one whose requests, all together, must have
+        their answers within `seconds` from now."""
+        bounded = copy.copy(self)
+        bounded._deadline = time.monotonic() + seconds
+        return bounded
+
+    def _limit(self) -> float:
+        """The time the next request may take: `timeout`, or less when the
+        deadline is nearer. Out of time is `Unreachable`, before any request."""
+        if self._deadline is None:
+            return self._timeout
+        left = min(self._timeout, self._deadline - time.monotonic())
+        if left <= 0:
+            raise Unreachable(
+                self.address, f"no complete answer within {self._timeout:g} seconds"
+            )
+        return left
 
     def __repr__(self) -> str:
         return f"Client({self.address!r})"  # never the token
@@ -363,7 +390,8 @@ class Client:
         the request time. There is no `Origin` header, and the JSON comes from
         a dict so no key can repeat. The token goes on writes, and on a read
         only `with_token`."""
-        connection = self._connection(self._timeout)
+        limit = self._limit()
+        connection = self._connection(limit)
         started = time.monotonic()
         watchdog: Watchdog | None = None
         try:
@@ -371,7 +399,7 @@ class Client:
             sock = (
                 connection.sock
             )  # kept: the connection drops it on a close-delimited answer
-            watchdog = Watchdog(sock, self._timeout - (time.monotonic() - started))
+            watchdog = Watchdog(sock, limit - (time.monotonic() - started))
             headers = {
                 "Accept": accept,
                 "User-Agent": _user_agent(),
@@ -397,6 +425,14 @@ class Client:
             self._fail(error, watchdog)
         return _Exchange(connection, response, sock, watchdog)
 
+    def _read(self, response: HTTPResponse) -> bytes:
+        if self._max_answer is None:
+            return response.read()
+        raw = response.read(self._max_answer + 1)
+        if len(raw) > self._max_answer:
+            raise UnexpectedAnswer("the server's answer is too large", response.status)
+        return raw
+
     def _call(
         self,
         method: str,
@@ -409,7 +445,7 @@ class Client:
         exchange = self._open(method, path, body, "application/json", with_token)
         try:
             status: int = exchange.response.status
-            raw: bytes = exchange.response.read()
+            raw: bytes = self._read(exchange.response)
             # An answer without a length ends when the connection does, so a
             # cut-off answer looks complete.
             self._raise_if_expired(exchange)

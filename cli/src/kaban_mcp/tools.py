@@ -72,6 +72,8 @@ CARD_FIELDS: dict[str, JsonObject] = {
     ),
     "external_ref": _described({"type": "string"}, "reference in another system"),
 }
+# All the requests of one call must have their answers within this time.
+CALL_SECONDS = 10.0
 # Fields an edit may not clear.
 UNCLEARABLE = frozenset({"title", "body"})
 
@@ -183,9 +185,6 @@ def edit_card(context: Context, board: str | None, args: JsonObject) -> JsonObje
         raise ArgumentError(
             "give at least one field to change besides card and revision"
         )
-    for name in UNCLEARABLE:
-        if name in changes and changes[name] is None:
-            raise ArgumentError(f"{name}: cannot be cleared; give text instead")
     return context.client.edit_card(
         _board(board), args["card"], args["revision"], changes, _actor(context)
     )
@@ -534,6 +533,10 @@ def call(tool: Tool, context: Context, arguments: JsonObject) -> JsonObject:
     requests, and turn every refusal into a tool error."""
     session = context.session
     problem = schema.check(arguments, tool.input_schema)
+    if tool.name == "edit_card":
+        for name in sorted(UNCLEARABLE):
+            if name in arguments and arguments[name] is None:
+                problem = f"{name}: cannot be cleared with null; give text instead"
     if problem is not None:
         return tool_error(problem, None, argument_hint(tool.name, tool.input_schema))
     args: dict[str, Any] = schema.coerce(arguments, tool.input_schema)
@@ -543,8 +546,10 @@ def call(tool: Tool, context: Context, arguments: JsonObject) -> JsonObject:
     if "run" in properties and "run" not in args:
         args["run"] = session.run
     board = args["board"] if tool.takes_board else session.board
+    # One time limit for all the requests of the call.
+    bounded = Context(session, context.client.with_deadline(CALL_SECONDS))
     try:
-        return success(tool.handler(context, board, args))
+        return success(tool.handler(bounded, board, args))
     except ArgumentError as error:
         return tool_error(
             error.message, None, argument_hint(tool.name, tool.input_schema)
@@ -558,3 +563,10 @@ def call(tool: Tool, context: Context, arguments: JsonObject) -> JsonObject:
         )
     except ClientError as error:
         return client_failure(tool.name, error, session.all_boards)
+    except UnicodeError:
+        # A second line behind the argument check: text that cannot be sent.
+        return tool_error(
+            "an argument is not valid Unicode text",
+            None,
+            argument_hint(tool.name, tool.input_schema),
+        )

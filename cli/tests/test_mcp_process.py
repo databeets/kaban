@@ -307,3 +307,56 @@ def test_a_closed_output_ends_the_program_quietly(stand_in: MakeStandIn) -> None
         assert process.wait(timeout=10) == 0
         assert process.stderr is not None
         assert process.stderr.read() == START_LINE
+
+
+def test_a_closed_standard_error_stops_nothing(stand_in: MakeStandIn) -> None:
+    stand = stand_in(Reply(200, {"cards": []}))
+    read_end, write_end = os.pipe()
+    os.close(read_end)  # the harness stopped reading before anything was sent
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "kaban_cli", "mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=write_end,
+            env=environment(stand.url),
+        )
+    finally:
+        os.close(write_end)
+    out, _ = process.communicate(
+        line(request("server/discover", 1)) + line(call("list_cards", {}, 2)),
+        timeout=30,
+    )
+    found = messages(out)
+    assert [m["id"] for m in found] == [1, 2]
+    assert "result" in found[0] and found[1]["result"]["isError"] is False
+    assert process.returncode == 0
+
+
+def test_several_slow_requests_share_one_time_limit(stand_in: MakeStandIn) -> None:
+    workflow = {
+        "start": "inbox",
+        "lanes": [{"slug": "inbox", "name": "Inbox", "kind": "queue"}],
+        "transitions": [],
+        "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},
+    }
+
+    def slow(seen: Seen) -> Reply:
+        time.sleep(6)
+        if seen.target.endswith("/workflow"):
+            return Reply(200, workflow)
+        return Reply(200, CARD)
+
+    stand = stand_in(slow)
+    with kept_open(stand.url) as process:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(line(call("allowed_moves", {"card": "task-0001"}, 1)))
+        process.stdin.flush()
+        sent = time.monotonic()
+        answer = json.loads(process.stdout.readline())
+        took = time.monotonic() - sent
+        process.stdin.close()
+        assert process.wait(timeout=10) == 0
+    found = answer["result"]
+    assert found["isError"] is True and found["structuredContent"]["status"] is None
+    assert 10 <= took < 15

@@ -6,6 +6,7 @@ private copy of it and points descriptor 1 and `sys.stdout` at standard error,
 so nothing else in the process can ever write to the protocol channel.
 """
 
+import contextlib
 import os
 import sys
 from collections.abc import Callable
@@ -77,6 +78,13 @@ def _fd_writer(fd: int) -> Write:
     return write
 
 
+def note(line: str) -> None:
+    """One line on standard error, best effort: a harness that closed it or
+    stopped reading never ends the program or loses a request."""
+    with contextlib.suppress(OSError):
+        _fd_writer(2)((line + "\n").encode("utf-8", "replace"))
+
+
 def run(session: Session) -> int:
     """Serve on this process's standard input and output; exit status 0."""
     sys.stdout.flush()
@@ -85,10 +93,9 @@ def run(session: Session) -> int:
     sys.stdout = sys.stderr
     scope = "all boards" if session.board is None else f"board {plain(session.board)}"
     actor = "the token's actor" if session.actor is None else plain(session.actor)
-    sys.stderr.write(f"kaban mcp: serving {scope} as {actor}\n")
-    sys.stderr.flush()
+    note(f"kaban mcp: serving {scope} as {actor}")
     try:
-        serve(Server(session), sys.stdin.buffer, _fd_writer(protocol_fd))
+        serve(Server(session, log=note), sys.stdin.buffer, _fd_writer(protocol_fd))
     finally:
         os.close(protocol_fd)
     return 0

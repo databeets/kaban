@@ -79,7 +79,7 @@ def test_dump_escapes_every_character_of_the_set() -> None:
 
 
 def test_dump_leaves_other_text_alone() -> None:
-    text = "Café 👩‍💻 zero‍joiner Ελληνικά"
+    text = "Café 👩 Ελληνικά ¡ñ 中文 \u00a0\u2010"
     out = dump({"t": text})
     assert text in out and json.loads(out) == {"t": text}
 
@@ -107,7 +107,8 @@ def test_broken_lines_then_a_good_request() -> None:
         -32600,
         None,
     ]
-    assert messages[0]["id"] is None and messages[3]["id"] == 5
+    assert "id" not in messages[0] and "id" not in messages[1]
+    assert messages[2]["id"] == 4 and messages[3]["id"] == 5
 
 
 def test_bytes_that_are_not_utf8() -> None:
@@ -115,7 +116,7 @@ def test_bytes_that_are_not_utf8() -> None:
     messages, _ = run_lines(
         server(), bad, line({"jsonrpc": "2.0", "id": 2, "method": "ping"})
     )
-    assert messages[0]["error"]["code"] == -32700 and messages[0]["id"] is None
+    assert messages[0]["error"]["code"] == -32700 and "id" not in messages[0]
     assert messages[1] == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
 
@@ -133,7 +134,11 @@ def test_bytes_that_are_not_utf8() -> None:
 )
 def test_invalid_requests(text: bytes, answer_id: Any) -> None:
     answer = one(server(), json.loads(text))
-    assert answer["error"]["code"] == -32600 and answer["id"] == answer_id
+    assert answer["error"]["code"] == -32600
+    if answer_id is None:
+        assert "id" not in answer
+    else:
+        assert answer["id"] == answer_id
 
 
 def test_nan_is_not_json() -> None:
@@ -158,7 +163,7 @@ def test_a_line_of_five_mebibytes_then_a_ping() -> None:
     messages, _ = run_lines(
         server(), padded + b"\n", line({"jsonrpc": "2.0", "id": 9, "method": "ping"})
     )
-    assert messages[0]["error"]["code"] == -32600 and messages[0]["id"] is None
+    assert messages[0]["error"]["code"] == -32600 and "id" not in messages[0]
     assert messages[1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
 
 
@@ -494,3 +499,98 @@ def test_escape_sequences_in_a_title_never_reach_the_output(
     assert found["structuredContent"]["title"] == title
     assert found["structuredContent"]["body"] == "a\n\tb"
     assert json.loads(found["content"][0]["text"]) == found["structuredContent"]
+
+
+# Review round: keys given twice, unknown methods without metadata, a closed
+# standard error, lone surrogates and invisible characters
+
+
+def test_a_key_given_twice() -> None:
+    messages, _ = run_lines(
+        server(),
+        b'{"jsonrpc": "2.0", "id": 6, "method": "ping", "method": "ping"}\n',
+        b'{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": '
+        b'"show_card", "arguments": {"card": "task-0001", "card": "task-0002"}, '
+        b'"_meta": ' + json.dumps(MODERN_META).encode() + b"}}\n",
+        b'{"jsonrpc": "2.0", "id": 1, "id": 2, "method": "ping"}\n',
+        line({"jsonrpc": "2.0", "id": 8, "method": "ping"}),
+    )
+    assert [m.get("error", {}).get("code") for m in messages] == [
+        -32600,
+        -32600,
+        -32600,
+        None,
+    ]
+    assert [m.get("id") for m in messages] == [6, 7, None, 8]
+    assert "id" not in messages[2]
+
+
+def test_an_unknown_method_without_metadata_is_missing_metadata() -> None:
+    plain = server()
+    answer = one(plain, {"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
+    assert answer["error"]["code"] == -32602
+    result(plain, initialize())
+    after = one(plain, {"jsonrpc": "2.0", "id": 4, "method": "resources/list"})
+    assert after["error"]["code"] == -32601
+
+
+def test_invisible_characters_never_reach_the_output(stand_in: MakeStandIn) -> None:
+    title = "A\u200bB\u2060C\ufeffD\u200cE\u200dF\u2064G"
+    card = {"id": "task-0001", "board": "alpha", "lane": "inbox", "revision": 1}
+    stand = stand_in(Reply(200, {**card, "body": "", "title": title}))
+    messages, raw = run_lines(
+        server(url=stand.url), line(call("show_card", {"card": "task-0001"}))
+    )
+    for char in ("\u200b", "\u2060", "\ufeff", "\u200c", "\u200d", "\u2064"):
+        assert char.encode("utf-8") not in raw
+    assert messages[0]["result"]["structuredContent"]["title"] == title
+
+
+def test_a_lone_surrogate_from_the_server_becomes_a_replacement_character(
+    stand_in: MakeStandIn,
+) -> None:
+    body = (
+        '{"id": "task-0001", "board": "alpha", "lane": "inbox", "revision": 1, '
+        '"body": "", "title": "x\\ud800y", "\\udc80k": "v"}'
+    )
+    stand = stand_in(Reply(200, body))
+    _, raw = run_lines(
+        server(url=stand.url), line(call("show_card", {"card": "task-0001"}))
+    )
+    raw.decode("utf-8")
+    assert b"\\ud800" not in raw and b"\\udc80" not in raw
+    found = json.loads(raw)["result"]
+    assert found["isError"] is False
+    assert found["structuredContent"]["title"] == "x\ufffdy"
+    assert found["structuredContent"]["\ufffdk"] == "v"
+    assert json.loads(found["content"][0]["text"]) == found["structuredContent"]
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "argument"),
+    [
+        ("add_comment", {"card": "task-0001", "text": "x\ud800y"}, "text"),
+        ("show_card", {"card": "x\udc80"}, "card"),
+        ("list_cards", {"lane": "in\ud800"}, "lane"),
+        ("create_card", {"title": "A", "depends_on": ["t\ud800"]}, "depends_on[0]"),
+    ],
+)
+def test_a_lone_surrogate_in_an_argument(
+    stand_in: MakeStandIn, name: str, arguments: dict[str, Any], argument: str
+) -> None:
+    stand = stand_in(Reply(200, {"cards": []}))
+    lines: list[str] = []
+    plain = Server(make_session(url=stand.url), log=lines.append)
+    messages, raw = run_lines(
+        plain,
+        line(call(name, arguments)),
+        line({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+    )
+    raw.decode("utf-8")
+    found = messages[0]["result"]
+    assert found["isError"] is True
+    error = found["structuredContent"]
+    assert error["status"] is None
+    assert error["error"].startswith(f"{argument}: ") and "Unicode" in error["error"]
+    assert messages[1]["result"] == {}
+    assert stand.seen == [] and lines == []
