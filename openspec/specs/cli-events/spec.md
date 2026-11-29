@@ -7,7 +7,7 @@ Lets a shell script or an agent react to the board without polling: `watch` prin
 ## Requirements
 
 ### Requirement: Watch events
-`kaban watch` SHALL open `GET /api/v1/events/stream`, with `?board=<board>` when a board is set by `--board` or `KABAN_BOARD`, unless `--all-boards` is given. It SHALL print each `card.moved`, `card.updated` and `card.commented` event within one second of receiving it, one line per event, flushed at once, and print nothing for comment lines or for a message of any other event type. It SHALL check only the keys it prints as text, and an extra key in an event SHALL never be an error.
+`kaban watch` SHALL open `GET /api/v1/events/stream`, with `?board=<board>` when a board is set by `--board` or `KABAN_BOARD`, unless `--all-boards` is given. It SHALL print each `card.moved`, `card.updated`, `card.commented` and `run.changed` event within one second of receiving it, one line per event, flushed at once, and print nothing for comment lines or for a message of any other event type. It SHALL check only the keys it prints as text; an extra key SHALL never be an error.
 
 #### Scenario: Events as text
 - **GIVEN** a board `alpha` exists and `kaban watch --board alpha` is running
@@ -43,6 +43,11 @@ Lets a shell script or an agent react to the board without polling: `watch` prin
 - **GIVEN** a card `<id>` on board `alpha`, and `kaban watch --board alpha --json` is running
 - **WHEN** a comment is added to the card through the API
 - **THEN** within two seconds of the response the command has printed one more line, parsing as a JSON object with `kind` `"card.commented"` and `card` `"<id>"`
+
+#### Scenario: A run change is printed
+- **GIVEN** a card `<id>` on board `alpha` in `propose` at `lane_revision` 2, and `kaban watch --board alpha --json` is running
+- **WHEN** the card is claimed through the API with actor `dispatcher`
+- **THEN** within two seconds of the response the command has printed one more line, parsing as a JSON object with `kind` `"run.changed"` and `card` `"<id>"`
 
 ### Requirement: Watch output as JSON
 With `--json`, `watch` SHALL print each event as one line holding the event's JSON object, equal (as parsed JSON) to the `data` of the stream message.
@@ -220,4 +225,33 @@ With `--json`, `watch` SHALL print a `card.commented` event as one line holding 
 #### Scenario: A comment while waiting
 - **GIVEN** cards `<id>` and `<c>` in `inbox` on board `alpha`, and `kaban card wait <id> propose --board alpha` has been running for two seconds
 - **WHEN** a comment is added through the API to `<c>` and then to `<id>`, and two seconds later `<id>` is moved to `propose`
+- **THEN** the command is still running just before the move, and exits 0 within two seconds of the move's response
+
+### Requirement: Run events as text
+Without `--json`, `watch` SHALL print a `run.changed` event as one line holding its time (`at`), board, card id, the word `run`, the run's id, its state, the run's lane and the actor.
+
+#### Scenario: A claim as a line
+- **GIVEN** card `<id>` on board `alpha` is in `propose` at `lane_revision` 2, and `kaban watch --board alpha` is running
+- **WHEN** the card is claimed through the API with actor `dispatcher`
+- **THEN** within two seconds of the response the command has printed one more line, holding `<id>`, `run`, `r1`, `claimed`, `propose` and `dispatcher`
+
+### Requirement: Run events as JSON
+With `--json`, `watch` SHALL print a `run.changed` event as one line holding the event's JSON object, equal as parsed JSON to the `data` of the stream message, in the order the stream sent it among the other events it prints.
+
+#### Scenario: A dispatcher sees the outcome arrive
+- **GIVEN** card `<id>` on board `alpha` is in `propose` with run `r1`, claimed by `dispatcher` with `"reporter": "agent:planner"`, and `kaban watch --board alpha --json` is running
+- **WHEN** `done` is reported on `r1` through the API with actor `agent:planner`
+- **THEN** within two seconds of the response the command has printed one more line, parsing as a JSON object with `kind` `"run.changed"`, `card` `"<id>"`, `run` `"r1"`, `state` `"done"` and `actor` `"agent:planner"`
+
+#### Scenario: Run ended by a move, then the move
+- **GIVEN** card `<id>` on board `alpha` is in `propose` with the claimed run `r1`, and `kaban watch --board alpha --json` is running
+- **WHEN** the card is moved to `inbox` through the API
+- **THEN** the command prints two more lines, the first with `kind` `"run.changed"` and `state` `"failed"`, the second with `kind` `"card.moved"` and `lane` `"inbox"`
+
+### Requirement: Wait ignores runs
+`card wait` SHALL end only on the card reaching the lane, as "Wait for a lane" says; a `run.changed` event, for the awaited card or another, SHALL NOT end it, with any exit code.
+
+#### Scenario: A claim while waiting
+- **GIVEN** card `<id>` on board `alpha` is in `propose` at `lane_revision` 2, and `kaban card wait <id> approve --board alpha` has been running for two seconds
+- **WHEN** the card is claimed through the API, and two seconds later moved to `approve`
 - **THEN** the command is still running just before the move, and exits 0 within two seconds of the move's response
