@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { defaultWorkflow, documentReview, factory } from "./fixtures";
-import { actorKind, allowedTargets, lanesOfKind, laneNameIn, neighbourTarget } from "./rules";
+import {
+  actorKind,
+  allowedTargets,
+  explainDisallowedMove,
+  lanesOfKind,
+  laneNameIn,
+  neighbourTarget,
+} from "./rules";
 import type { ActorKind } from "./types";
 
 describe("allowedTargets", () => {
@@ -39,26 +46,45 @@ describe("allowedTargets", () => {
     ]);
   });
 
-  test("factory: Needs input goes back to the previous lane, and to Archive", () => {
+  test("factory: Needs input allows backlog, inbox, propose, previous lane, and archive", () => {
     expect(allowedTargets(factory, "needs-input", "propose", "owner")).toEqual([
+      "backlog",
+      "inbox",
       "propose",
       "archive",
     ]);
-    expect(allowedTargets(factory, "needs-input", null, "owner")).toEqual(["archive"]);
+    expect(allowedTargets(factory, "needs-input", "implement", "owner")).toEqual([
+      "backlog",
+      "inbox",
+      "propose",
+      "implement",
+      "archive",
+    ]);
+    expect(allowedTargets(factory, "needs-input", null, "owner")).toEqual([
+      "backlog",
+      "inbox",
+      "propose",
+      "archive",
+    ]);
   });
 
-  test("factory: Inbox and Backlog", () => {
+  test("factory: Inbox, Backlog, and Archive", () => {
     expect(allowedTargets(factory, "inbox", null, "owner")).toEqual([
       "backlog",
       "propose",
       "archive",
     ]);
     expect(allowedTargets(factory, "backlog", null, "owner")).toEqual(["inbox", "archive"]);
+    expect(allowedTargets(factory, "archive", null, "owner")).toEqual(["backlog", "inbox"]);
   });
 
-  test("factory: nothing for an agent, and a lane the workflow lacks has no target", () => {
+  test("factory: nothing for an agent, and wildcard targets match any unknown lane", () => {
     expect(allowedTargets(factory, "inbox", null, "agent")).toEqual([]);
-    expect(allowedTargets(factory, "drafted", null, "owner")).toEqual(["archive"]);
+    expect(allowedTargets(factory, "drafted", null, "owner")).toEqual([
+      "backlog",
+      "inbox",
+      "archive",
+    ]);
   });
 });
 
@@ -86,9 +112,99 @@ describe("neighbourTarget", () => {
 
   test("skips lanes that are not allowed, and finds nothing past the ends", () => {
     const allowed = allowedTargets(factory, "propose", "inbox", "owner");
-    expect(neighbourTarget(factory, allowed, "propose", -1)).toBeUndefined();
+    expect(neighbourTarget(factory, allowed, "propose", -1)).toBe("inbox");
     expect(neighbourTarget(factory, allowed, "propose", 1)).toBe("archive");
+    expect(
+      neighbourTarget(factory, allowedTargets(factory, "backlog", null, "owner"), "backlog", -1),
+    ).toBeUndefined();
     expect(neighbourTarget(factory, [], "propose", 1)).toBeUndefined();
+  });
+});
+
+describe("explainDisallowedMove", () => {
+  test("returns null for same-lane or allowed moves", () => {
+    expect(explainDisallowedMove(factory, "inbox", "inbox", null, "owner")).toBeNull();
+    expect(explainDisallowedMove(factory, "inbox", "propose", null, "owner")).toBeNull();
+    expect(
+      explainDisallowedMove(factory, "needs-input", "implement", "implement", "owner"),
+    ).toBeNull();
+    expect(explainDisallowedMove(factory, "needs-input", "backlog", "propose", "owner")).toBeNull();
+    expect(explainDisallowedMove(factory, "propose", "approve", null, "dispatcher")).toBeNull();
+  });
+
+  test("distinguishes wrong-actor from no-transition", () => {
+    expect(explainDisallowedMove(factory, "propose", "approve", "inbox", "owner")).toEqual({
+      from: "propose",
+      to: "approve",
+      actorKind: "owner",
+      reason: { kind: "wrong-actor", allowedActors: ["dispatcher"] },
+      allowed: ["backlog", "inbox", "archive"],
+      otherActorsFromLane: ["dispatcher"],
+    });
+    expect(explainDisallowedMove(factory, "backlog", "propose", null, "owner")).toEqual({
+      from: "backlog",
+      to: "propose",
+      actorKind: "owner",
+      reason: { kind: "no-transition" },
+      allowed: ["inbox", "archive"],
+      otherActorsFromLane: [],
+    });
+  });
+
+  test("includes @previous context when the lane has a @previous transition", () => {
+    expect(explainDisallowedMove(factory, "needs-input", "implement", "propose", "owner")).toEqual({
+      from: "needs-input",
+      to: "implement",
+      actorKind: "owner",
+      reason: { kind: "no-transition", previousRule: { previousLane: "propose" } },
+      allowed: ["backlog", "inbox", "propose", "archive"],
+      otherActorsFromLane: [],
+    });
+    expect(explainDisallowedMove(factory, "needs-input", "implement", null, "owner")).toEqual({
+      from: "needs-input",
+      to: "implement",
+      actorKind: "owner",
+      reason: { kind: "no-transition", previousRule: { previousLane: null } },
+      allowed: ["backlog", "inbox", "propose", "archive"],
+      otherActorsFromLane: [],
+    });
+  });
+
+  test("reports zero allowed targets and names other actors that can move out", () => {
+    expect(
+      explainDisallowedMove(documentReview, "revising", "decided", "open-for-comment", "owner"),
+    ).toEqual({
+      from: "revising",
+      to: "decided",
+      actorKind: "owner",
+      reason: { kind: "no-transition" },
+      allowed: [],
+      otherActorsFromLane: ["dispatcher"],
+    });
+    expect(
+      explainDisallowedMove(
+        documentReview,
+        "revising",
+        "awaiting-decision",
+        "open-for-comment",
+        "owner",
+      ),
+    ).toEqual({
+      from: "revising",
+      to: "awaiting-decision",
+      actorKind: "owner",
+      reason: { kind: "wrong-actor", allowedActors: ["dispatcher"] },
+      allowed: [],
+      otherActorsFromLane: ["dispatcher"],
+    });
+    expect(explainDisallowedMove(documentReview, "decided", "drafted", null, "owner")).toEqual({
+      from: "decided",
+      to: "drafted",
+      actorKind: "owner",
+      reason: { kind: "no-transition" },
+      allowed: [],
+      otherActorsFromLane: [],
+    });
   });
 });
 

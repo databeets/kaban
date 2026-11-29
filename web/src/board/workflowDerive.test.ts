@@ -186,8 +186,14 @@ describe("allowedOf", () => {
       makeCard({ id: "task-0001", lane: "needs-input", previous_lane: "implement" }),
       makeCard({ id: "task-0002", lane: "needs-input" }),
     ]);
-    expect(view.allowedOf("task-0001")).toEqual(["implement", "archive"]);
-    expect(view.allowedOf("task-0002")).toEqual(["archive"]);
+    expect(view.allowedOf("task-0001")).toEqual([
+      "backlog",
+      "inbox",
+      "propose",
+      "implement",
+      "archive",
+    ]);
+    expect(view.allowedOf("task-0002")).toEqual(["backlog", "inbox", "propose", "archive"]);
   });
 
   test("a card being moved, an unknown card and a card in an unknown lane have none", () => {

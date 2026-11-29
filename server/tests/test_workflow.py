@@ -458,21 +458,23 @@ def test_every_lane_as_source_and_as_target() -> None:
 
 def test_back_to_the_previous_lane() -> None:
     build = parse_workflow(factory())
-    allowed = build.check_move("needs-input", "propose", "propose", "owner")
-    assert allowed is MoveCheck.ALLOWED
+    assert build.check_move("needs-input", "implement", "implement", "owner") is (
+        MoveCheck.ALLOWED
+    )
     assert build.check_move("needs-input", "implement", "propose", "owner") is (
         MoveCheck.NO_TRANSITION
     )
-    assert build.check_move("needs-input", "propose", None, "owner") is (
+    assert build.check_move("needs-input", "implement", None, "owner") is (
         MoveCheck.NO_TRANSITION
     )
-    assert build.check_move("needs-input", "propose", "propose", "dispatcher") is (
+    assert build.check_move("needs-input", "implement", "implement", "dispatcher") is (
         MoveCheck.WRONG_KIND
     )
-    # The wildcard row to archive still applies when the previous lane is not it.
-    assert build.check_move("needs-input", "archive", "propose", "owner") is (
-        MoveCheck.ALLOWED
-    )
+    # Explicit backwards and wildcard rows apply regardless of previous_lane.
+    for target in ("backlog", "inbox", "propose", "archive"):
+        assert build.check_move("needs-input", target, "propose", "owner") is (
+            MoveCheck.ALLOWED
+        )
 
 
 def test_any_matching_row_listing_the_kind_allows_the_move() -> None:

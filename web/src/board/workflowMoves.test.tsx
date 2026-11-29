@@ -47,9 +47,9 @@ describe("the moves a menu offers", () => {
     expect(await menuOf(A)).toEqual(["Open for comment", "Revising", "Decided"]);
   });
 
-  test("the way back from Needs input names the lane the card came from", async () => {
+  test("the way back from Needs input includes backlog, inbox, propose, previous lane, and archive", async () => {
     await build("needs-input", { previous_lane: "propose" });
-    expect(await menuOf(A)).toEqual(["Propose", "Archive"]);
+    expect(await menuOf(A)).toEqual(["Backlog", "Inbox", "Propose", "Archive"]);
   });
 
   test("out of Inbox on the factory board", async () => {
@@ -101,9 +101,9 @@ describe("the moves a menu offers", () => {
 describe("a card with no allowed move", () => {
   test("has its control disabled, says why, and Shift with an arrow sends nothing", async () => {
     const { server } = await docs("revising", { previous_lane: "open-for-comment" });
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: `Move ${A}` }).disabled).toBe(
-      true,
-    );
+    const moveButton = screen.getByRole<HTMLButtonElement>("button", { name: `Move ${A}` });
+    expect(moveButton.disabled).toBe(true);
+    expect(moveButton.title).toBe("No moves allowed from Revising");
     const description = document.getElementById(card(A).getAttribute("aria-describedby") ?? "");
     expect(description?.textContent).toContain("No moves allowed");
     card(A).focus();
@@ -124,21 +124,28 @@ describe("dropping a card", () => {
     expect(idsIn("Open for comment")).toEqual([A]);
   });
 
-  test("on a lane the workflow does not allow sends nothing and shows no hint", async () => {
+  test("on a lane the workflow does not allow sets is-denied without a slot hint and opens the explainer", async () => {
     const { server } = await docs("drafted");
     dragOver(card(A), lane("Revising"));
     await settle();
+    expect(lane("Revising").classList.contains("is-denied")).toBe(true);
+    expect(lane("Revising").classList.contains("is-target")).toBe(false);
     expect(screen.queryByText("Move to Revising")).toBeNull();
     drag(card(A), lane("Revising"));
     await settle();
     expect(server.count("moveCard")).toBe(0);
     expect(idsIn("Drafted")).toEqual([A]);
+    const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Revising` });
+    expect(dialog.textContent).toContain("does not allow moving cards from Drafted to Revising");
+    expect(within(dialog).getByRole("button", { name: "Open for comment" })).toBeTruthy();
   });
 
   test("shows the hint on an allowed lane", async () => {
     await docs("drafted");
     dragOver(card(A), lane("Open for comment"));
     await settle();
+    expect(lane("Open for comment").classList.contains("is-target")).toBe(true);
+    expect(lane("Open for comment").classList.contains("is-denied")).toBe(false);
     expect(document.querySelector(".slot")?.textContent).toBe("Move to Open for comment");
   });
 
@@ -153,13 +160,35 @@ describe("dropping a card", () => {
     expect(idsIn("Inbox")).toEqual([]);
   });
 
-  test("on a closed rail the workflow does not allow sends nothing", async () => {
-    const { server } = await build("propose");
+  test("from Needs input to Backlog succeeds directly without confirmation", async () => {
+    const { server } = await build("needs-input", { previous_lane: "propose" });
     drag(card(A), lane("Backlog"));
     await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.callsOf("moveCard")).toEqual([
+      { kind: "moveCard", board: "build", id: A, lane: "backlog" },
+    ]);
+    expect(laneCount("Backlog")).toBe("1");
+    expect(idsIn("Needs input")).toEqual([]);
+  });
+
+  test("on a closed rail the workflow does not allow sends nothing and opens the explainer", async () => {
+    const { server } = await docs("drafted");
+    drag(card(A), lane("Decided"));
+    await settle();
     expect(server.count("moveCard")).toBe(0);
+    expect(idsIn("Drafted")).toEqual([A]);
+    expect(laneCount("Decided")).toBe("0/0");
+    expect(screen.getByRole("dialog", { name: `Cannot move ${A} to Decided` })).toBeTruthy();
+  });
+
+  test("same-lane drop stays a silent cancel and does not open the explainer", async () => {
+    const { server } = await build("propose");
+    drag(card(A), lane("Propose"));
+    await settle();
+    expect(server.count("moveCard")).toBe(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(idsIn("Propose")).toEqual([A]);
-    expect(laneCount("Backlog")).toBe("0");
   });
 
   test("a card dropped on a blocked-lane hint still names its blockers on an agent lane", async () => {
@@ -177,6 +206,103 @@ describe("dropping a card", () => {
   });
 });
 
+describe("disallowed move explainer popup", () => {
+  test("explains wrong-actor refusal and lets the user pick a valid move", async () => {
+    const { server } = await build("propose", { previous_lane: "inbox" });
+    drag(card(A), lane("Approve"));
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Approve` });
+    expect(dialog.textContent).toContain("Only dispatcher can move cards from Propose to Approve");
+    expect(dialog.textContent).toContain("you are acting as owner");
+    expect(
+      within(dialog)
+        .getAllByRole("button")
+        .map((btn) => btn.textContent ?? "")
+        .filter((text) => !text.startsWith("Got it")),
+    ).toEqual(["Backlog", "Inbox", "Archive"]);
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Inbox" }));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.callsOf("moveCard")).toEqual([
+      { kind: "moveCard", board: "build", id: A, lane: "inbox" },
+    ]);
+    expect(idsIn("Inbox")).toEqual([A]);
+  });
+
+  test("picking a valid target out of a gate opens GateConfirm", async () => {
+    const { server } = await build("approve", { previous_lane: "propose" });
+    drag(card(A), lane("Verify"));
+    await settle();
+    const explainer = screen.getByRole("dialog", { name: `Cannot move ${A} to Verify` });
+    await userEvent.click(within(explainer).getByRole("button", { name: "Implement" }));
+    expect(screen.queryByRole("dialog", { name: `Cannot move ${A} to Verify` })).toBeNull();
+    const confirm = screen.getByRole("dialog", { name: `Approve ${A}` });
+    expect(within(confirm).getByRole("button", { name: /^Approve/ })).toBeTruthy();
+    expect(server.count("moveCard")).toBe(0);
+  });
+
+  test("explains @previous context on Needs input", async () => {
+    await build("needs-input", { previous_lane: "propose" });
+    drag(card(A), lane("Implement"));
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Implement` });
+    expect(dialog.textContent).toContain(
+      "Returning to the previous lane only sends this card back to Propose",
+    );
+    expect(within(dialog).getByRole("button", { name: "Backlog" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Propose" })).toBeTruthy();
+  });
+
+  test("when no moves are allowed for owner, names the actor that can move the card out", async () => {
+    await docs("revising", { previous_lane: "open-for-comment" });
+    drag(card(A), lane("Decided"));
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Decided` });
+    expect(dialog.textContent).toContain("No moves from Revising are allowed for owner");
+    expect(dialog.textContent).toContain("only dispatcher can move cards out");
+  });
+
+  test("Escape, Got it, and backdrop close the explainer and restore focus to the card", async () => {
+    await build("inbox");
+    // Open & close with Escape
+    drag(card(A), lane("Implement"));
+    await settle();
+    expect(screen.getByRole("dialog", { name: `Cannot move ${A} to Implement` })).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(card(A));
+
+    // Open & close with Got it
+    drag(card(A), lane("Implement"));
+    await settle();
+    await userEvent.click(screen.getByRole("button", { name: /^Got it/ }));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(card(A));
+
+    // Open & close with backdrop click
+    drag(card(A), lane("Implement"));
+    await settle();
+    const backdrop = document.querySelector<HTMLElement>(".confirm-wrap");
+    expect(backdrop).not.toBeNull();
+    if (backdrop !== null) await userEvent.click(backdrop);
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(card(A));
+  });
+
+  test("auto-closes if the card moves elsewhere while the explainer is open", async () => {
+    const { server, page } = await build("propose", { previous_lane: "inbox" });
+    drag(card(A), lane("Approve"));
+    await settle();
+    expect(screen.getByRole("dialog", { name: `Cannot move ${A} to Approve` })).toBeTruthy();
+    await page.deliver(server.moveElsewhere(A, "approve"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
 describe("Shift with an arrow key", () => {
   test("skips lanes the workflow does not allow, and asks first out of a gate", async () => {
     const { server } = await build("verify", { previous_lane: "implement" });
@@ -190,13 +316,13 @@ describe("Shift with an arrow key", () => {
   });
 
   test("with no allowed lane on that side nothing happens", async () => {
-    const { server } = await build("propose", { previous_lane: "inbox" });
+    const { server } = await docs("drafted");
     card(A).focus();
     await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
     await settle();
     expect(server.count("moveCard")).toBe(0);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(idsIn("Propose")).toEqual([A]);
+    expect(idsIn("Drafted")).toEqual([A]);
   });
 
   test("on document-review the way right out of Drafted is Open for comment", async () => {
@@ -342,7 +468,7 @@ describe("the previous lane stays current", () => {
     ]);
     await page.deliver(server.moveElsewhere(A, "needs-input"));
     expect(idsIn("Needs input")).toEqual([A]);
-    expect(await menuOf(A)).toEqual(["Implement", "Archive"]);
+    expect(await menuOf(A)).toEqual(["Backlog", "Inbox", "Propose", "Implement", "Archive"]);
   });
 });
 

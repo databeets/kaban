@@ -35,17 +35,22 @@ FACTORY_WORKFLOW: dict[str, Any] = {
         {"slug": "archive", "name": "Archive", "kind": "done", "display": "rail"},
     ],
     "transitions": [
-        {"from": "inbox", "to": "backlog", "by": ["owner"]},
-        {"from": "backlog", "to": "inbox", "by": ["owner"]},
+        {"from": "*", "to": "backlog", "by": ["owner"]},
+        {"from": "*", "to": "inbox", "by": ["owner"]},
+        {"from": "*", "to": "archive", "by": ["owner"]},
         {"from": "inbox", "to": "propose", "by": ["owner"]},
         {"from": "propose", "to": "approve", "by": ["dispatcher"]},
         {"from": "propose", "to": "needs-input", "by": ["dispatcher"]},
         {"from": "approve", "to": "implement", "by": ["owner"]},
+        {"from": "approve", "to": "propose", "by": ["owner"]},
         {"from": "implement", "to": "verify", "by": ["dispatcher"]},
         {"from": "implement", "to": "needs-input", "by": ["dispatcher"]},
-        {"from": "verify", "to": "archive", "by": ["owner"]},
+        {"from": "implement", "to": "approve", "by": ["owner"]},
+        {"from": "implement", "to": "propose", "by": ["owner"]},
+        {"from": "verify", "to": "implement", "by": ["owner"]},
+        {"from": "verify", "to": "propose", "by": ["owner"]},
         {"from": "needs-input", "to": "@previous", "by": ["owner"]},
-        {"from": "*", "to": "archive", "by": ["owner"]},
+        {"from": "needs-input", "to": "propose", "by": ["owner"]},
     ],
     "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},
     "outcomes": {
@@ -536,4 +541,43 @@ def test_live_card_eta_sse_updates(kaban_server: ServerHandle, page: Page) -> No
 
     kaban_server.set_eta("alpha", card_id, eta=None, eta_status=None, eta_note=None)
     expect(card_tile.locator("[data-eta-status]")).to_have_count(0)
+
+
+def test_factory_backwards_move_and_disallowed_explainer(
+    kaban_server: ServerHandle, page: Page
+) -> None:
+    """Needs input -> Backlog works; disallowed drop opens explainer."""
+    kaban_server.create_board("factory", name="Factory", workflow=FACTORY_WORKFLOW)
+    c_needs: str = kaban_server.create_card("factory", "Park from needs input")["id"]
+    kaban_server.move_card("factory", c_needs, "propose", actor="owner")
+    kaban_server.move_card("factory", c_needs, "needs-input", actor="dispatcher")
+
+    c_prop: str = kaban_server.create_card("factory", "Blocked forward skip")["id"]
+    kaban_server.move_card("factory", c_prop, "propose", actor="owner")
+
+    _open_board(page, kaban_server, board="factory")
+
+    # Legit backwards move: Needs input -> collapsed Backlog rail
+    _drag_card_to_lane(page, c_needs, "backlog")
+    expect(_card_in_lane(page, "needs-input", c_needs)).to_have_count(0)
+    backlog_open = page.locator("[data-lane='backlog']").get_by_role(
+        "button", name="Open Backlog, 1"
+    )
+    expect(backlog_open).to_be_visible()
+    assert kaban_server.get_card("factory", c_needs)["lane"] == "backlog"
+
+    # Disallowed move: Propose -> Approve (dispatcher-only) opens explainer popup
+    _drag_card_to_lane(page, c_prop, "approve")
+    explainer = page.get_by_role("dialog", name=f"Cannot move {c_prop} to Approve")
+    expect(explainer).to_be_visible()
+    expect(explainer).to_contain_text(
+        "Only dispatcher can move cards from Propose to Approve"
+    )
+    assert kaban_server.get_card("factory", c_prop)["lane"] == "propose"
+
+    # Picking a valid target inside the popup moves the card cleanly
+    explainer.get_by_role("button", name="Inbox", exact=True).click()
+    expect(explainer).to_be_hidden()
+    expect(_card_in_lane(page, "inbox", c_prop)).to_be_visible()
+    assert kaban_server.get_card("factory", c_prop)["lane"] == "inbox"
 

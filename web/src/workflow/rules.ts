@@ -64,3 +64,79 @@ export function lanesOfKind(workflow: Workflow, kind: LaneKind): Set<LaneSlug> {
 export function laneNameIn(workflow: Workflow, slug: LaneSlug): string | undefined {
   return workflow.lanes.find((lane) => lane.slug === slug)?.name;
 }
+
+const ALL_ACTOR_KINDS: readonly ActorKind[] = ["owner", "dispatcher", "agent"];
+
+/** Why a move from one lane to another is not allowed under the workflow's rules. */
+export type DisallowedReason =
+  | { kind: "wrong-actor"; allowedActors: ActorKind[] }
+  | {
+      kind: "no-transition";
+      /** Present when a transition from the lane uses `"@previous"` for this actor kind. */
+      previousRule?: { previousLane: LaneSlug | null };
+    };
+
+export interface DisallowedMove {
+  from: LaneSlug;
+  to: LaneSlug;
+  actorKind: ActorKind;
+  reason: DisallowedReason;
+  /** The lanes, in workflow order, that `actorKind` may move the card to from `from`. */
+  allowed: LaneSlug[];
+  /** Other actor kinds that have at least one allowed move out of `from`. */
+  otherActorsFromLane: ActorKind[];
+}
+
+/**
+ * Explains why moving a card from `from` to `to` is disallowed for `kind`, mirroring the server's
+ * `Workflow.check_move` rules. Returns `null` for a same-lane or allowed move.
+ */
+export function explainDisallowedMove(
+  workflow: Workflow,
+  from: LaneSlug,
+  to: LaneSlug,
+  previousLane: LaneSlug | null,
+  kind: ActorKind,
+): DisallowedMove | null {
+  if (from === to) return null;
+  const matching = workflow.transitions.filter(
+    (transition) =>
+      (transition.from === from || transition.from === "*") &&
+      (transition.to === to ||
+        transition.to === "*" ||
+        (transition.to === "@previous" && previousLane !== null && to === previousLane)),
+  );
+  if (matching.some((transition) => transition.by.includes(kind))) return null;
+
+  const allowed = allowedTargets(workflow, from, previousLane, kind);
+  const otherActorsFromLane = ALL_ACTOR_KINDS.filter(
+    (other) => other !== kind && allowedTargets(workflow, from, previousLane, other).length > 0,
+  );
+
+  let reason: DisallowedReason;
+  if (matching.length > 0) {
+    const allowedActors = ALL_ACTOR_KINDS.filter((candidate) =>
+      matching.some((transition) => transition.by.includes(candidate)),
+    );
+    reason = { kind: "wrong-actor", allowedActors };
+  } else {
+    const hasPreviousRule = workflow.transitions.some(
+      (transition) =>
+        (transition.from === from || transition.from === "*") &&
+        transition.to === "@previous" &&
+        transition.by.includes(kind),
+    );
+    reason = hasPreviousRule
+      ? { kind: "no-transition", previousRule: { previousLane } }
+      : { kind: "no-transition" };
+  }
+
+  return {
+    from,
+    to,
+    actorKind: kind,
+    reason,
+    allowed,
+    otherActorsFromLane,
+  };
+}

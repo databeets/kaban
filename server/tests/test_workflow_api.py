@@ -622,12 +622,80 @@ def test_a_listed_name_counts_as_its_kind(api: Api) -> None:
 def test_factory_backlog_and_archive_rules(api: Api) -> None:
     api.board("build", factory())
     card = api.walk(api.card("build"), ("propose", "owner"))
-    assert_refused_without_effect(api, card, "backlog", "owner", 409)
+    assert_refused_without_effect(api, card, "approve", "owner", 403)
+    assert api.move(card, "backlog", "owner").json()["lane"] == "backlog"
     assert api.move(card, "archive", "owner").json()["lane"] == "archive"
+    assert api.move(card, "inbox", "owner").json()["lane"] == "inbox"
+    assert_refused_without_effect(api, card, "implement", "owner", 409)
     other = api.walk(api.card("build"), ("backlog", "owner"))
     assert_refused_without_effect(api, other, "propose", "owner", 409)
     assert api.move(other, "inbox", "owner").json()["lane"] == "inbox"
     assert_refused_without_effect(api, other, "backlog", "agent:helper", 403)
+
+
+def test_factory_backwards_moves_allowed_and_forward_skips_refused(api: Api) -> None:
+    api.board("build", factory())
+    # needs-input -> backlog, inbox, propose, archive, and @previous (implement)
+    for target in ("backlog", "inbox", "propose", "archive"):
+        card = api.walk(
+            api.card("build"), ("propose", "owner"), ("needs-input", "dispatcher")
+        )
+        assert api.move(card, target, "owner").json()["lane"] == target
+    from_impl = api.walk(
+        api.card("build"),
+        ("propose", "owner"),
+        ("approve", "dispatcher"),
+        ("implement", "owner"),
+        ("needs-input", "dispatcher"),
+    )
+    assert api.move(from_impl, "implement", "owner").json()["lane"] == "implement"
+
+    # propose -> inbox/backlog, approve -> backlog/inbox
+    for target in ("backlog", "inbox"):
+        c = api.walk(api.card("build"), ("propose", "owner"))
+        assert api.move(c, target, "owner").json()["lane"] == target
+        a = api.walk(
+            api.card("build"), ("propose", "owner"), ("approve", "dispatcher")
+        )
+        assert api.move(a, target, "owner").json()["lane"] == target
+
+    # implement -> approve, propose, inbox, backlog
+    for target in ("approve", "propose", "inbox", "backlog"):
+        c = api.walk(
+            api.card("build"),
+            ("propose", "owner"),
+            ("approve", "dispatcher"),
+            ("implement", "owner"),
+        )
+        assert api.move(c, target, "owner").json()["lane"] == target
+
+    # verify -> propose, inbox, backlog
+    for target in ("propose", "inbox", "backlog"):
+        c = api.walk(
+            api.card("build"),
+            ("propose", "owner"),
+            ("approve", "dispatcher"),
+            ("implement", "owner"),
+            ("verify", "dispatcher"),
+        )
+        assert api.move(c, target, "owner").json()["lane"] == target
+
+    # archive -> inbox, backlog
+    for target in ("inbox", "backlog"):
+        c = api.walk(api.card("build"), ("archive", "owner"))
+        assert api.move(c, target, "owner").json()["lane"] == target
+
+    # Enforced refusals
+    c_backlog = api.walk(api.card("build"), ("backlog", "owner"))
+    assert_refused_without_effect(api, c_backlog, "propose", "owner", 409)
+    c_inbox = api.card("build")
+    assert_refused_without_effect(api, c_inbox, "implement", "owner", 409)
+    c_propose = api.walk(api.card("build"), ("propose", "owner"))
+    assert_refused_without_effect(api, c_propose, "approve", "owner", 403)
+    c_needs = api.walk(
+        api.card("build"), ("propose", "owner"), ("needs-input", "dispatcher")
+    )
+    assert_refused_without_effect(api, c_needs, "implement", "owner", 409)
 
 
 def test_needs_input_goes_back_where_it_came_from(api: Api) -> None:

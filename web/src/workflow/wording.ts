@@ -155,12 +155,15 @@ export function decisionName(from: LaneSlug, to: LaneSlug): string {
   if (from === "approve") {
     if (to === "implement") return "Approve";
     if (to === "propose" || to === "inbox") return "Send back";
+    if (to === "backlog") return "Park";
     if (to === "archive") return "Drop";
     return "Move";
   }
   if (from === "verify") {
     if (to === "archive") return "Accept";
     if (to === "implement") return "Reject";
+    if (to === "propose" || to === "inbox") return "Send back";
+    if (to === "backlog") return "Park";
     return "Move";
   }
   return "Move";
@@ -208,6 +211,8 @@ export function decisionParts(
     }
     if (to.slug === "inbox")
       return ["Back to ", { lane: nameOf("inbox") }, ", to be triaged again."];
+    if (to.slug === "backlog")
+      return ["Parked in ", { lane: nameOf("backlog") }, " for later; no build starts."];
     if (to.slug === "archive") return ["Archived without being built. Nothing is deleted."];
     return ["Leaves ", { lane: from.name }, " without approving it; no build starts."];
   }
@@ -216,6 +221,15 @@ export function decisionParts(
   }
   if (to.slug === "implement") {
     return ["Back to ", { lane: nameOf("implement") }, ": an agent builds it again.", ...wait];
+  }
+  if (to.slug === "propose") {
+    return ["Back to ", { lane: nameOf("propose") }, ": an agent revises the proposal."];
+  }
+  if (to.slug === "inbox") {
+    return ["Back to ", { lane: nameOf("inbox") }, ", to be triaged again."];
+  }
+  if (to.slug === "backlog") {
+    return ["Parked in ", { lane: nameOf("backlog") }, " for later without accepting the work."];
   }
   return ["Leaves ", { lane: from.name }, " without accepting the work."];
 }

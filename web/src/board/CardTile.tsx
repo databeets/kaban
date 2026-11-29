@@ -467,7 +467,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={`Move ${card.id}`}
-          title="Move to another lane"
+          title={noMoves ? `No moves allowed from ${view.nameOf(lane)}` : "Move to another lane"}
           disabled={locked || noMoves}
           onClick={() => {
             setMenuOpen((open) => !open);
