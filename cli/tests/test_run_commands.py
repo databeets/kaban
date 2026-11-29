@@ -10,6 +10,7 @@ import pytest
 
 from kaban_client.client import Client, JsonNumber
 from kaban_client.errors import UnexpectedAnswer
+from kaban_client.stream import parse_events
 from tests.fakekaban import FakeKaban
 from tests.helpers import Run, run
 from tests.standin import Reply, StandIn, Writer
@@ -833,3 +834,79 @@ def test_question_is_a_flag_for_comments_and_takes_a_value_for_reports(
     )
     assert asked.code == 0, asked.err
     assert asked_server.seen[-1].json()["kind"] == "question"
+
+
+PING_EVENT = {"kind": "stream.ping", "at": "2026-11-28T10:00:00Z"}
+
+
+def test_watch_prints_run_lines_and_no_ping(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    done = {**RUN_EVENT, "state": "done"}
+    server = stand_in(
+        stream_of(
+            ("stream.ping", PING_EVENT),
+            ("run.changed", RUN_EVENT),
+            ("stream.ping", PING_EVENT),
+            ("run.changed", done),
+            ("stream.ping", PING_EVENT),
+        )
+    )
+    text = run(capsys, "watch", "--all-boards", url=server.url)
+    assert [line.split("\t")[5] for line in text.out.splitlines()] == [
+        "claimed",
+        "done",
+    ]
+    as_json = run(capsys, "watch", "--all-boards", "--json", url=server.url)
+    assert [json.loads(line) for line in as_json.out.splitlines()] == [RUN_EVENT, done]
+
+
+def test_a_reader_of_run_events_gets_them_in_order_between_pings() -> None:
+    def message(kind: str, data: dict[str, Any]) -> list[bytes]:
+        return [
+            f"event: {kind}\n".encode(),
+            f"data: {json.dumps(data)}\n".encode(),
+            b"\n",
+        ]
+
+    lines = [
+        *message("stream.ping", PING_EVENT),
+        *message("run.changed", RUN_EVENT),
+        *message("stream.ping", PING_EVENT),
+        *message("run.changed", {**RUN_EVENT, "state": "running"}),
+    ]
+    states = [event["state"] for event in parse_events(lines, ("run.changed",))]
+    assert states == ["claimed", "running"]
+
+
+def test_pings_and_run_events_do_not_end_a_wait(
+    capsys: pytest.CaptureFixture[str], fake_kaban: FakeKaban
+) -> None:
+    fake_kaban.add_card("task-0001", "propose")
+    result: list[Run] = []
+    thread = threading.Thread(
+        target=lambda: result.append(
+            run(
+                capsys,
+                "card",
+                "wait",
+                "task-0001",
+                "approve",
+                url=fake_kaban.url,
+                env={"KABAN_BOARD": "alpha"},
+            )  # fmt: skip
+        )
+    )
+    thread.start()
+    fake_kaban.wait_for_subscribers()
+    for _ in range(3):
+        fake_kaban._send(
+            f"event: stream.ping\ndata: {json.dumps(PING_EVENT)}\n\n".encode()
+        )
+        data = json.dumps({**RUN_EVENT, "lane": "approve"})
+        fake_kaban._send(f"event: run.changed\ndata: {data}\n\n".encode())
+    thread.join(1)
+    assert thread.is_alive()
+    fake_kaban.move("task-0001", "approve")
+    thread.join(5)
+    assert result[0].code == 0 and result[0].out == "task-0001\tapprove\n"

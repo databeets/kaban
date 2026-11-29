@@ -198,6 +198,7 @@ A tool error is the same with `isError: true` and `V = {"error": ..., "status": 
 | 401 | `The token this program was started with was refused, or none was set. The person who runs it must fix KABAN_TOKEN or KABAN_TOKEN_FILE.` |
 | 409 with a card on `move_card` (a stale `revision` or `lane_revision`) | `The card has moved on: it is now at revision <n> in lane <lane>. Read it with show_card and call allowed_moves before moving it again.` |
 | 409 with a card | `The card is now at revision <n>. Read it with show_card, decide again, and retry with revision <n>.` |
+| 409 with `reason` `file-changed`, on any tool (a runs file changed by hand while the server runs) | `A file of this card was changed by hand on the server, which will not write it again before a restart. Tell the person who runs it.` |
 | 403 on `move_card`, other 409 on `move_card` | `Call allowed_moves to see the moves you may make from the card's lane.` |
 | 403 on a run tool | `Only the run's claimer or its reporter may report this run; see show_run.` |
 | 404 | `Check the id: list_cards lists the board's cards, list_runs a card's runs, list_comments its comments.` (with `list_boards` named in all-boards sessions) |
@@ -296,7 +297,7 @@ Where this knowingly does less than the specification allows, each allowed by it
 - [Untrusted text still reaches the model] → it is marked by JSON and declared as data in two places; it cannot be made harmless, only visible. The tools cannot act beyond the session's actor, board and the workflow's rules, which bounds what an injected instruction can do.
 - [A harness shows a protocol error for a tool name it cached from an older program version] → the tool list's `ttlMs` is one hour and the list is fixed per process; restarting the harness refreshes it.
 - [`allowed_moves` is computed by the program from the workflow, so a rewritten server with different transition rules would disagree] → the rules are in the `board-workflows` spec, and the server still judges every move.
-- [The amended `add-runs` and the `whoami` endpoint are still being written] → the `whoami` scenarios rely only on `{"identity", "actor"}` and the 401 the coordinator fixed; task 1.1 re-checks them.
+- [The `whoami` endpoint's refusal is not a write's] → as the amended `add-runs` defines it, its 401 has the `WWW-Authenticate` header of a write's 401 but a body of its own, whose `error` does not speak of changes; the `whoami` scenarios rely only on `{"identity", "actor"}` and on the status 401, the tool error carries the server's `error` as it comes, and the 401 hint is the same for every tool.
 - [Standard error lines are shown to the owner by some harnesses as warnings] → one start line only; the protocol says clients must not take standard error as an error.
 
 ## Migration Plan
