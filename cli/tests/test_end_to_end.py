@@ -119,7 +119,8 @@ def test_every_command_against_the_real_server(
     text = kaban(capsys, server_url, "card", "list").out.splitlines()
     assert text == [
         f"{first['id']}\tinbox\tFirst",
-        f"{second['id']}\tinbox\tSecond 👩‍💻",
+        # The zero width joiner of the emoji is in the escaped set.
+        f"{second['id']}\tinbox\tSecond 👩\\u200d💻",
     ]
 
     # card move with a forgiving lane name

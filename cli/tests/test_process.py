@@ -73,7 +73,9 @@ def test_streams_are_utf8_whatever_the_locale_says(stand_in: MakeStandIn) -> Non
     extra = {"PYTHONIOENCODING": "ascii", "LC_ALL": "C", "KABAN_BOARD": "alpha"}
     code, out, err = run_process("card", "list", url=server.url, extra=extra)
     assert (code, err) == (0, b"")
-    assert out.decode("utf-8") == f"task-0001\tinbox\t{title}\n"
+    # The zero width joiner of the emoji is in the escaped set.
+    shown = title.replace("\u200d", "\\u200d")
+    assert out.decode("utf-8") == f"task-0001\tinbox\t{shown}\n"
     code, out, err = run_process("card", "list", "--json", url=server.url, extra=extra)
     assert json.loads(out.decode("utf-8"))["cards"][0]["title"] == title
 

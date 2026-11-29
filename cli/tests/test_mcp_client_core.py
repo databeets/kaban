@@ -66,3 +66,23 @@ def test_the_escaped_set_is_what_safe_escapes() -> None:
         if 0xD800 <= code <= 0xDFFF:
             continue
         assert (safe(char) != char) == (code in ESCAPED), hex(code)
+
+
+def test_invisible_format_characters_in_text_output(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    from tests.helpers import run
+
+    title = "A‍B⁢C﻿D"
+    card = {"id": "task-0001", "board": "alpha", "lane": "inbox", "revision": 1}
+    server = stand_in(Reply(200, {"cards": [{**card, "title": title}]}))
+    done = run(capsys, "card", "list", "--board", "alpha", url=server.url)
+    assert done.code == 0
+    assert not {"‍", "⁢", "﻿"} & set(done.out)
+    assert "A\\u200dB\\u2062C\\ufeffD" in done.out
+
+
+def test_the_escaped_set_holds_the_invisible_characters() -> None:
+    invisible = {0x200B, 0x200C, 0x200D, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064}
+    assert invisible | {0xFEFF} <= ESCAPED
+    assert 0x2065 not in ESCAPED and 0x200A not in ESCAPED
