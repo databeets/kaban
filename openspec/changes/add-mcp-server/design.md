@@ -34,6 +34,10 @@ What the specs rely on from the protocol, in one place:
 | Cancellation | `notifications/cancelled`; the server may ignore it for a request already answered | same |
 | Subscriptions | `subscriptions/listen`: acknowledge with the honoured filter, then notifications; a completion result when the server ends it | none |
 
+Notes to the table:
+
+- **Invalid arguments.** The `2025-06-18` tools page lists invalid arguments among protocol errors, while `2025-11-25` and `2026-07-28` make input validation a tool error. This program answers a tool error in every era: one behaviour, and the model sees the message and can correct its call (proposal, item 37, the orchestrator's decision).
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -77,7 +81,7 @@ Why a subcommand: the client's `settings.py` already resolves the address, board
 
 The program needs `initialize`, `ping`, `server/discover`, `tools/list`, `tools/call`, three notifications to ignore, and five error codes. That is about 300 lines with the framing.
 
-Rejected: the official Python SDK (`mcp` 2.x). Version 2.3.0 is old enough for `exclude-newer`, but it requires `anyio`, `httpx2`, `jsonschema`, `mcp-types`, `opentelemetry-api`, `pydantic`, `pyjwt[crypto]`, `python-multipart`, `sse-starlette`, `starlette`, `typing-extensions`, `typing-inspection` and `uvicorn`, with their own dependencies, for a stdio server; the client project has no runtime dependency on purpose (archived client design, decision 2), and every one of those is a release that can break or be compromised. Its 2.x line has also changed how tool exceptions map to results between minor versions (its migration guide), which is exactly the contract the specs fix. Rejected too: `jsonschema` alone for argument checks (decision 8 needs a tenth of it).
+Rejected: the official Python SDK (`mcp` 2.x). Version 2.3.0 is old enough for `exclude-newer`, but it requires `anyio`, `httpx2`, `jsonschema`, `mcp-types`, `opentelemetry-api`, `pydantic`, `pyjwt[crypto]`, `python-multipart`, `sse-starlette`, `starlette`, `typing-extensions`, `typing-inspection` and `uvicorn`, with their own dependencies, for a stdio server; this change adds no new dependency to the client project (whose one runtime dependency, the YAML library, came with the workflow commands), and every one of those is a release that can break or be compromised. Its 2.x line has also changed how tool exceptions map to results between minor versions (its migration guide), which is exactly the contract the specs fix. Rejected too: `jsonschema` alone for argument checks (decision 8 needs a tenth of it).
 
 ### 3. Start-up settings and the session
 
@@ -110,9 +114,9 @@ No request is sent at start (proposal item 15). The tool list depends only on `a
 `protocol.py` turns a line into one of: a request, a notification, or a protocol error to send back.
 
 1. Not UTF-8 or not JSON (including `NaN` and infinities, refused with `parse_constant` as in the client): -32700, `id` `null`.
-2. Not an object, `jsonrpc` not `"2.0"`, `method` not a string, or an `id` present that is neither a string nor an integer (`null` included): -32600, with the `id` when it is a string or integer, else `null`. An array is -32600: batches were removed from the protocol in `2025-06-18`.
-3. No `id`: a notification; nothing is answered, whatever its method.
-4. An object with `result` or `error` and no `method` (a response from the client, which no revision sends): ignored.
+2. An object with `result` or `error` and no `method` (a response from the client, which no revision sends): ignored. This comes before the next rule, so such a message is never answered -32600 for its missing `method`.
+3. Not an object, `jsonrpc` not `"2.0"`, `method` not a string, or an `id` present that is neither a string nor an integer (`null` included): -32600, with the `id` when it is a string or integer, else `null`. An array is -32600: batches were removed from the protocol in `2025-06-18`.
+4. No `id`: a notification; nothing is answered, whatever its method.
 
 A request is then served in one of two eras, decided per request:
 

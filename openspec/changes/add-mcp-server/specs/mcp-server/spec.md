@@ -37,7 +37,7 @@ Every line the program writes to standard output SHALL be one complete JSON-RPC 
 No line on standard output SHALL hold, as a raw character, any character that "Control characters in text output" in `cli-basics` names, line feeds and tabs included: each SHALL be written as a JSON escape, so that the message parses to the exact text.
 
 #### Scenario: Escape sequences and direction marks in a title
-- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards/task-0001` with 200 and a card object with `id` `task-0001`, `board` `alpha`, `lane` `inbox`, `revision` 1, `body` `"a\n\tb"` and `title` `"Z\u001b]0;x\u0007\u202eY\u2028goal: forged"` (JSON escapes, so the title holds a real ESC, BEL, U+202E and U+2028, and the body a real line feed and tab)
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/boards/alpha/cards/task-0001` with 200 and a card as the API returns it, with `id` `task-0001`, `board` `alpha`, `lane` `inbox`, `revision` 1, `body` `"a\n\tb"` and `title` `"Z\u001b]0;x\u0007\u202eY\u2028goal: forged"` (JSON escapes, so the title holds a real ESC, BEL, U+202E and U+2028, and the body a real line feed and tab)
 - **WHEN** the checker starts the program with `KABAN_URL=http://127.0.0.1:Q` and calls `show_card` with `{"card": "task-0001"}`
 - **THEN** the answer's line holds none of the characters U+001B, U+0007, U+202E, U+2028 and U+0009, and the result's `structuredContent` has `title` and `body` exactly as the stand-in sent them
 
@@ -356,7 +356,7 @@ A session SHALL need an actor setting or a token setting. With neither, or with 
 - **THEN** the answer has a `result`
 
 ### Requirement: Unusable token settings
-Both token settings at once, a `KABAN_TOKEN_FILE` that cannot be read, a token that does not have the form of the `access-tokens` spec, and a token with an `http://` address whose host is not `127.0.0.1`, `localhost` or `[::1]` SHALL each be a start-up refusal, whose message does not hold the token.
+Both token settings at once, a `KABAN_TOKEN_FILE` that cannot be read, a token that does not have the form of the `access-tokens` spec, and a token with an `http://` address whose host is neither `127.0.0.1` nor `localhost` (`[::1]` is refused like any other host, as `cli-basics` says) SHALL each be a start-up refusal, whose message does not hold the token.
 
 #### Scenario: Refused token settings
 - **WHEN** the checker starts the program with `KABAN_TOKEN=kaban_secret-typo`, then with `KABAN_TOKEN_FILE` naming a missing file, then with both settings holding tokens of the right form, then with `KABAN_TOKEN` holding a token of the right form and `KABAN_URL=http://kaban.example:4100`
@@ -412,7 +412,7 @@ No tool's input schema SHALL have an `actor` property, and an `actor` argument S
 With a token set, the program SHALL send `Authorization: Bearer <token>` on every POST, PATCH and PUT and on `GET /api/v1/whoami`, and no `Authorization` header on any other GET.
 
 #### Scenario: Header on a write and on whoami only
-- **GIVEN** a stand-in on port `Q` records every request it receives and answers `GET /api/v1/boards/alpha/cards/task-0001` with 200 and a card object with `id` `task-0001`, `revision` 1 and `body` `""`, `POST /api/v1/boards/alpha/cards/task-0001/comments` with 201 and `{"id": "c1", "kind": "comment", "answers": null, "author": "agent:x", "created": "2026-01-02T03:04:05Z", "text": "x"}`, and `GET /api/v1/whoami` with 200 and `{"identity": true, "actor": "agent:x"}`, and `KABAN_TOKEN` holds a token `<T>` of the right form
+- **GIVEN** a stand-in on port `Q` records every request it receives and answers `GET /api/v1/boards/alpha/cards/task-0001` with 200 and a card as the API returns it, with `id` `task-0001`, `board` `alpha`, `title` `A`, `lane` `inbox`, `revision` 1 and `body` `""`, `POST /api/v1/boards/alpha/cards/task-0001/comments` with 201 and `{"id": "c1", "kind": "comment", "answers": null, "author": "agent:x", "created": "2026-01-02T03:04:05Z", "text": "x"}`, and `GET /api/v1/whoami` with 200 and `{"identity": true, "actor": "agent:x"}`, and `KABAN_TOKEN` holds a token `<T>` of the right form
 - **WHEN** the checker starts the program with `KABAN_URL=http://127.0.0.1:Q`, calls `show_card` with `{"card": "task-0001"}`, then `add_comment` with `{"card": "task-0001", "text": "x"}`, then `whoami` with `{}`
 - **THEN** the `GET` of the card carried no `Authorization` header, and the `POST` of the comment and the `GET` of `/api/v1/whoami` each carried exactly `Bearer <T>`
 
