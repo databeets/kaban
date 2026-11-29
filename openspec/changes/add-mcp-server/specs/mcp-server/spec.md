@@ -139,17 +139,17 @@ A `ping` request SHALL be answered with a result that is a JSON object and no er
 - **THEN** the answer has `id` `"p1"` and a `result` that is a JSON object
 
 ### Requirement: Malformed messages
-A line not valid UTF-8 or not JSON SHALL be answered with the error code -32700 and no `id` key. A JSON value not a request or notification object (an array, an object without a string `method`, one whose `jsonrpc` is not `"2.0"`, or a line in which any object holds a key twice) SHALL be answered with -32600, with the request's `id` when it could be read, else no `id` key. The program SHALL go on serving, and SHALL answer any line within the size limit within 5 seconds, whatever its shape.
+A line not valid UTF-8 or not JSON SHALL be answered with the error code -32700 and `"id": null`. A JSON value not a request or notification object (an array, an object without a string `method`, one whose `jsonrpc` is not `"2.0"`, or a line in which any object holds a key twice) SHALL be answered with -32600, with the request's `id` when it could be read, else `"id": null`. The program SHALL go on serving, and SHALL answer any line within the size limit within 5 seconds, whatever its shape.
 
 #### Scenario: Broken lines, then a good request
 - **GIVEN** the checker started the program
 - **WHEN** the checker sends the line `{oops`, then the line `[]`, then the line `{"jsonrpc": "1.0", "id": 4, "method": "ping"}`, then a modern `server/discover` request with `id` 5
-- **THEN** the program writes four lines: an error with `code` -32700 and no `id` key, an error with `code` -32600 and no `id` key, an error with `code` -32600, and a result with `id` 5
+- **THEN** the program writes four lines: an error with `code` -32700 and `id` `null`, an error with `code` -32600 and `id` `null`, an error with `code` -32600, and a result with `id` 5
 
 #### Scenario: Bytes that are not UTF-8
 - **GIVEN** the checker started the program
 - **WHEN** the checker sends a line made of the bytes of `{"jsonrpc": "2.0", "id": 1, "method": "ping", "x": "` followed by the byte `FF` and `"}`, and then a `ping` request with `id` 2
-- **THEN** the first line written is an error with `code` -32700 and no `id` key, and the second has `id` 2 and a `result`
+- **THEN** the first line written is an error with `code` -32700 and `id` `null`, and the second has `id` 2 and a `result`
 
 #### Scenario: A key given twice
 - **GIVEN** the checker started the program
@@ -186,12 +186,12 @@ A subscription cancelled with `notifications/cancelled` naming its request SHALL
 - **THEN** the program writes exactly one more line, a result with `id` 8, `resultType` `"complete"` and `_meta["io.modelcontextprotocol/subscriptionId"]` 8, writes no `notifications/cancelled`, and exits with status 0
 
 ### Requirement: Long lines
-A line longer than 4,194,304 bytes SHALL be answered with the error code -32600 and no `id` key, and the program SHALL go on serving.
+A line longer than 4,194,304 bytes SHALL be answered with the error code -32600 and `"id": null`, and the program SHALL go on serving.
 
 #### Scenario: A line of five mebibytes
 - **GIVEN** the checker started the program
 - **WHEN** the checker sends one line of 5,242,880 bytes that is a `ping` request padded with spaces, then a `ping` request with `id` 9
-- **THEN** the first line written is an error with `code` -32600 and no `id` key, and the next has `id` 9 and a `result`
+- **THEN** the first line written is an error with `code` -32600 and `id` `null`, and the next has `id` 9 and a `result`
 
 ### Requirement: List the tools
 A `tools/list` request SHALL be answered with every tool of the session in one result, in a fixed order, with no `nextCursor`. Each tool SHALL have a `name`, a non-empty `description`, an `inputSchema` of `"type": "object"` with `"additionalProperties": false`, and `annotations` with a boolean `readOnlyHint`.
