@@ -16,7 +16,6 @@ from kaban.lanes import is_lane_slug
 from kaban.models import (
     CARD_ID_PATTERN,
     InvalidValue,
-    StoreError,
     check_actor,
     check_board_key,
     check_timestamp,
@@ -82,16 +81,7 @@ LANE_REVISION = "lane-revision"
 RUN_EXISTS = "run-exists"
 BLOCKED = "blocked"
 RUNS_FULL = "runs-full"
-FILE_CHANGED = "file-changed"
 RUN_ENDED = "run-ended"
-
-
-class RunsFileChanged(StoreError):
-    """A card's runs file is not what the store last read or wrote.
-
-    Also when it was deleted, is no longer a regular file, or appeared for a
-    card the store holds no runs for. The store refuses to write over it.
-    """
 
 
 class RunRefusal(Exception):

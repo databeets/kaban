@@ -6,7 +6,6 @@ from typing import Any
 import pytest
 
 from kaban.board_service import (
-    ConflictError,
     ForbiddenError,
     InvalidError,
     LanesInUseError,
@@ -339,23 +338,6 @@ def test_the_rules_come_before_a_stale_revision() -> None:
     run(scenario)
 
 
-def test_the_rules_come_before_a_hand_edited_card() -> None:
-    async def scenario(s: Setup) -> None:
-        card = await docs_card(s)
-        s.store.hand_edited.add(card.id)
-        with pytest.raises(MoveNotAllowedError):
-            await s.service.move_card(
-                "docs", card.id, "decided", ActorClaim.unproven("owner")
-            )
-        with pytest.raises(ConflictError) as refused:
-            await s.service.move_card(
-                "docs", card.id, "open-for-comment", ActorClaim.unproven("owner")
-            )
-        assert not isinstance(refused.value, MoveNotAllowedError)
-
-    run(scenario)
-
-
 @pytest.mark.parametrize("actor", ["owner", "dispatcher", "agent:anything", "Owner"])
 def test_any_actor_makes_any_move_on_a_default_board(actor: str) -> None:
     async def scenario(s: Setup) -> None:
@@ -540,24 +522,6 @@ def test_a_replacement_that_changes_nothing() -> None:
             DEFAULT_WORKFLOW
         )
         assert s.store.saves == saves + 1 and drained(listener) == []
-
-    run(scenario)
-
-
-def test_a_changed_workflow_file_is_409_after_the_lane_check() -> None:
-    async def scenario(s: Setup) -> None:
-        await s.service.create_board(
-            "docs", "Docs", DOCS, actor=ActorClaim.unproven("owner")
-        )
-        s.store.hand_edited_workflows.add("docs")
-        listener = s.listen()
-        for workflow in (FACTORY, DOCS):  # also a replacement that changes nothing
-            with pytest.raises(ConflictError) as refused:
-                await replaced(s, "docs", workflow, "owner")
-            assert not isinstance(refused.value, LanesInUseError)
-        with pytest.raises(ForbiddenError):
-            await replaced(s, "docs", FACTORY, "agent")
-        assert s.service.get_workflow("docs") == DOCS and drained(listener) == []
 
     run(scenario)
 

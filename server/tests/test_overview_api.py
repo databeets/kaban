@@ -1,6 +1,7 @@
 """The overview through the service and the HTTP API (tasks 4.1, 4.3 to 4.5)."""
 
 import asyncio
+import sqlite3
 import threading
 import time
 from collections.abc import Coroutine
@@ -16,10 +17,10 @@ from fastapi.testclient import TestClient
 from kaban.board_service import BoardService
 from kaban.events import Event, EventHub, EventIdGenerator
 from kaban.identity import ActorClaim
-from kaban.markdown_store import MarkdownStore
 from kaban.models import NewCard
 from kaban.overview import GROUPS
 from kaban.requests import GroupId, StuckReason
+from kaban.sqlite_store import DB_FILE, SqliteStore
 from kaban.workflow import parse_workflow
 from tests.helpers import OWNER, build_app_and_hub, snapshot
 from tests.identity_helpers import identity_app
@@ -76,57 +77,59 @@ def test_last_id_after_the_two_events_of_a_move_that_ends_a_run(
     tmp_path: Path,
 ) -> None:
     hub = EventHub()
-    service = BoardService(MarkdownStore(tmp_path), hub, EventIdGenerator())
-    seen = hub.subscribe()
-    run(service.create_board("alpha", "Alpha", actor=OWNER_CLAIM))
-    card = run(service.create_card("alpha", NewCard(title="A"), OWNER_CLAIM))
-    run(service.move_card("alpha", card.id, "propose", OWNER_CLAIM))
-    run(service.claim_run("alpha", card.id, 2, DISPATCHER_CLAIM))
-    while not seen.queue.empty():
-        seen.queue.get_nowait()
-    run(service.move_card("alpha", card.id, "approve", OWNER_CLAIM))
-    kinds = []
-    last = None
-    while not seen.queue.empty():
-        event = seen.queue.get_nowait()
-        kinds.append(event.kind)
-        last = event.id
-    assert kinds == ["run.changed", "card.moved"]
-    assert hub.last_id == last
+    with SqliteStore(tmp_path) as store:
+        service = BoardService(store, hub, EventIdGenerator())
+        seen = hub.subscribe()
+        run(service.create_board("alpha", "Alpha", actor=OWNER_CLAIM))
+        card = run(service.create_card("alpha", NewCard(title="A"), OWNER_CLAIM))
+        run(service.move_card("alpha", card.id, "propose", OWNER_CLAIM))
+        run(service.claim_run("alpha", card.id, 2, DISPATCHER_CLAIM))
+        while not seen.queue.empty():
+            seen.queue.get_nowait()
+        run(service.move_card("alpha", card.id, "approve", OWNER_CLAIM))
+        kinds = []
+        last = None
+        while not seen.queue.empty():
+            event = seen.queue.get_nowait()
+            kinds.append(event.kind)
+            last = event.id
+        assert kinds == ["run.changed", "card.moved"]
+        assert hub.last_id == last
 
 
 # 4.3 the service
 
 
 def new_service(data_dir: Path) -> BoardService:
-    return BoardService(MarkdownStore(data_dir), EventHub(), EventIdGenerator())
+    return BoardService(SqliteStore(data_dir), EventHub(), EventIdGenerator())
 
 
 def test_last_event_follows_every_kind_of_write(tmp_path: Path) -> None:
     hub = EventHub()
-    service = BoardService(MarkdownStore(tmp_path), hub, EventIdGenerator())
-    assert service.overview()["last_event"] is None
-    # A board create emits no event.
-    run(
-        service.create_board(
-            "build", "Build", parse_workflow(factory()), actor=OWNER_CLAIM
+    with SqliteStore(tmp_path) as store:
+        service = BoardService(store, hub, EventIdGenerator())
+        assert service.overview()["last_event"] is None
+        # A board create emits no event.
+        run(
+            service.create_board(
+                "build", "Build", parse_workflow(factory()), actor=OWNER_CLAIM
+            )
         )
-    )
-    assert service.overview()["last_event"] is None
-    card = run(service.create_card("build", NewCard(title="A"), OWNER_CLAIM))
-    created = service.overview()["last_event"]
-    assert created is not None and created == hub.last_id
-    run(service.move_card("build", card.id, "propose", OWNER_CLAIM))
-    moved = service.overview()["last_event"]
-    assert moved == hub.last_id and moved > created
-    run(service.claim_run("build", card.id, 2, DISPATCHER_CLAIM))
-    claimed = service.overview()["last_event"]
-    assert claimed == hub.last_id and claimed > moved
-    data = factory()
-    data["aging"] = {"approve": {"stuck_after": "2d"}}
-    run(service.replace_workflow("build", parse_workflow(data), OWNER_CLAIM))
-    replaced = service.overview()["last_event"]
-    assert replaced == hub.last_id and replaced > claimed
+        assert service.overview()["last_event"] is None
+        card = run(service.create_card("build", NewCard(title="A"), OWNER_CLAIM))
+        created = service.overview()["last_event"]
+        assert created is not None and created == hub.last_id
+        run(service.move_card("build", card.id, "propose", OWNER_CLAIM))
+        moved = service.overview()["last_event"]
+        assert moved == hub.last_id and moved > created
+        run(service.claim_run("build", card.id, 2, DISPATCHER_CLAIM))
+        claimed = service.overview()["last_event"]
+        assert claimed == hub.last_id and claimed > moved
+        data = factory()
+        data["aging"] = {"approve": {"stuck_after": "2d"}}
+        run(service.replace_workflow("build", parse_workflow(data), OWNER_CLAIM))
+        replaced = service.overview()["last_event"]
+        assert replaced == hub.last_id and replaced > claimed
 
 
 def test_a_fresh_service_on_old_data_has_no_last_event(tmp_path: Path) -> None:
@@ -440,20 +443,23 @@ def test_two_thousand_cards_answer_within_a_second(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     data_dir = tmp_path / "data"
-    service = BoardService(MarkdownStore(data_dir), EventHub(), EventIdGenerator())
-    lanes = ["inbox", "propose", "approve", "implement", "verify", "needs-input"]
-    lanes += ["archive", "backlog"]
-    claims = 0
-    gates = 0
-    for number in range(10):
-        key = f"board{number}"
-        run(
-            service.create_board(key, key, parse_workflow(factory()), actor=OWNER_CLAIM)
-        )
-        for index in range(200):
-            card = run(service.create_card(key, NewCard(title="A"), OWNER_CLAIM))
-            lane = lanes[index % len(lanes)]
-            claims, gates = place(service, key, card.id, lane, claims, gates)
+    with SqliteStore(data_dir) as store:
+        service = BoardService(store, EventHub(), EventIdGenerator())
+        lanes = ["inbox", "propose", "approve", "implement", "verify", "needs-input"]
+        lanes += ["archive", "backlog"]
+        claims = 0
+        gates = 0
+        for number in range(10):
+            key = f"board{number}"
+            run(
+                service.create_board(
+                    key, key, parse_workflow(factory()), actor=OWNER_CLAIM
+                )
+            )
+            for index in range(200):
+                card = run(service.create_card(key, NewCard(title="A"), OWNER_CLAIM))
+                lane = lanes[index % len(lanes)]
+                claims, gates = place(service, key, card.id, lane, claims, gates)
     app, _ = build_app_and_hub(data_dir)
     with TestClient(app, base_url="http://localhost") as client:
         client.get("/api/v1/overview")  # warm up
@@ -518,28 +524,31 @@ def test_time_bounds_with_a_clock(tmp_path: Path) -> None:
     """Aging by time alone: the same held state, read at two moments."""
     moment = [datetime(2026, 11, 28, 9, 0, 0, tzinfo=UTC)]
     hub = EventHub()
-    service = BoardService(
-        MarkdownStore(tmp_path), hub, EventIdGenerator(), now=lambda: moment[0]
-    )
-    data = factory()
-    data["aging"] = {"approve": {"stuck_after": "1m"}}
-    run(service.create_board("build", "Build", parse_workflow(data), actor=OWNER_CLAIM))
-    card = run(service.create_card("build", NewCard(title="A"), OWNER_CLAIM))
-    run(service.move_card("build", card.id, "propose", OWNER_CLAIM))
-    run(service.move_card("build", card.id, "approve", DISPATCHER_CLAIM))
-    last = hub.last_id
-    moment[0] += timedelta(seconds=59)
-    assert ids(service.overview(), "stuck") == []
-    moment[0] += timedelta(seconds=1)
-    later = service.overview()
-    assert ids(later, "stuck") == [card.id]
-    assert group(later, "stuck")["entries"][0]["reasons"] == ["lane-aged"]
-    assert later["last_event"] == last == hub.last_id
+    with SqliteStore(tmp_path) as store:
+        service = BoardService(store, hub, EventIdGenerator(), now=lambda: moment[0])
+        data = factory()
+        data["aging"] = {"approve": {"stuck_after": "1m"}}
+        run(
+            service.create_board(
+                "build", "Build", parse_workflow(data), actor=OWNER_CLAIM
+            )
+        )
+        card = run(service.create_card("build", NewCard(title="A"), OWNER_CLAIM))
+        run(service.move_card("build", card.id, "propose", OWNER_CLAIM))
+        run(service.move_card("build", card.id, "approve", DISPATCHER_CLAIM))
+        last = hub.last_id
+        moment[0] += timedelta(seconds=59)
+        assert ids(service.overview(), "stuck") == []
+        moment[0] += timedelta(seconds=1)
+        later = service.overview()
+        assert ids(later, "stuck") == [card.id]
+        assert group(later, "stuck")["entries"][0]["reasons"] == ["lane-aged"]
+        assert later["last_event"] == last == hub.last_id
 
 
 def test_old_times_written_while_stopped_are_read_at_start(tmp_path: Path) -> None:
-    """A card file given an old `lane_entered` and a runs file given an old
-    `claimed` and `ended` age the cards, and nothing is rewritten."""
+    """Backdated `lane_entered`, `claimed`, and `ended` in SQLite age the cards,
+    and reading overview writes nothing."""
     data = factory()
     data["aging"] = {
         "approve": {"stuck_after": "2d"},
@@ -562,16 +571,19 @@ def test_old_times_written_while_stopped_are_read_at_start(tmp_path: Path) -> No
     def stamp(**delta: float) -> str:
         return (now - timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    path = runs.card_file(aged, "build")
-    text = path.read_text()
-    path.write_text(
-        text.replace("\n---\n", f"\nlane_entered: '{stamp(days=3)}'\n---\n", 1)
-    )
-    for card, key, delta in ((working, "claimed", 5 * 3600), (done, "ended", 120)):
-        runs_path = runs.runs_file(card, "build")
-        line = runs_path.read_text()
-        old = line.split(f'"{key}":"')[1].split('"')[0]
-        runs_path.write_text(line.replace(old, stamp(seconds=delta)))
+    with sqlite3.connect(data_dir / DB_FILE) as conn:
+        conn.execute(
+            "UPDATE cards SET lane_entered = ? WHERE board_key = 'build' AND id = ?",
+            (stamp(days=3), aged),
+        )
+        conn.execute(
+            "UPDATE runs SET claimed = ? WHERE board_key = 'build' AND card_id = ?",
+            (stamp(seconds=5 * 3600), working),
+        )
+        conn.execute(
+            "UPDATE runs SET ended = ? WHERE board_key = 'build' AND card_id = ?",
+            (stamp(seconds=120), done),
+        )
     before = snapshot(data_dir)
     app, _ = build_app_and_hub(data_dir)
     with TestClient(app, base_url="http://localhost") as again:

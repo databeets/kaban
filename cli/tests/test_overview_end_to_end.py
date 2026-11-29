@@ -1,12 +1,13 @@
 """`kaban overview` against the real server, with cards in every group on two
 boards of different workflows (task 6.5). Over HTTP only: it imports nothing
-from the server. The stuck cards are made by writing older times into a card
-file and a runs file while the server is stopped."""
+from the server. The stuck cards are made by writing older times into the
+SQLite database while the server is stopped."""
 
 import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import time
 import urllib.error
@@ -178,16 +179,17 @@ def test_overview_of_two_boards_through_the_client(
     # While stopped: the approval entered its lane 3 days ago, the report's run
     # ended 2 minutes ago.
     now = datetime.now(UTC)
-    card_file = data_dir / "boards/build/cards" / f"{aged}.md"
-    text = card_file.read_text()
     three_days = stamp(now - timedelta(days=3))
-    card_file.write_text(
-        text.replace("\n---\n", f"\nlane_entered: '{three_days}'\n---\n", 1)
-    )
-    runs_file = data_dir / "boards/build/cards" / f"{reported}.runs.jsonl"
-    line = json.loads(runs_file.read_text())
-    line["ended"] = stamp(now - timedelta(minutes=2))
-    runs_file.write_text(json.dumps(line, separators=(",", ":")) + "\n")
+    two_minutes = stamp(now - timedelta(minutes=2))
+    with sqlite3.connect(data_dir / "kaban.db") as conn:
+        conn.execute(
+            "UPDATE cards SET lane_entered = ? WHERE board_key = 'build' AND id = ?",
+            (three_days, aged),
+        )
+        conn.execute(
+            "UPDATE runs SET ended = ? WHERE board_key = 'build' AND card_id = ?",
+            (two_minutes, reported),
+        )
 
     with server(data_dir) as url:
         answer = call(url, "GET", "/overview")

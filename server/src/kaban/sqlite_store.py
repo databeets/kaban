@@ -1,0 +1,915 @@
+"""The SQLite WAL-mode storage backend: one `kaban.db` file in `data_dir`."""
+
+import contextlib
+import errno
+import json
+import os
+import sqlite3
+import stat
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Self, cast
+
+from kaban.comments import (
+    EMPTY_THREAD,
+    Comment,
+    CommentsFull,
+    CommentThread,
+    QuestionAnswered,
+    comment_number,
+)
+from kaban.models import (
+    Board,
+    Card,
+    InvalidValue,
+    StoreError,
+    card_number,
+    format_card_id,
+)
+from kaban.runs import (
+    EMPTY_HISTORY,
+    END_REASONS,
+    MAX_RUNS,
+    RUN_STATES,
+    EndReason,
+    Run,
+    RunHistory,
+    RunState,
+    run_number,
+)
+from kaban.workflow import DEFAULT_WORKFLOW, Workflow, parse_workflow, workflow_data
+
+DB_FILE = "kaban.db"
+SCHEMA_VERSION = "1"
+SQLITE_HEADER = b"SQLite format 3\x00"
+REQUIRED_TABLES = frozenset(
+    {"meta", "boards", "cards", "card_dependencies", "comments", "runs"}
+)
+
+_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID
+    """,
+    """
+    CREATE TABLE boards (
+        key TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created TEXT NOT NULL,
+        workflow_json TEXT
+    )
+    """,
+    """
+    CREATE TABLE cards (
+        board_key TEXT NOT NULL REFERENCES boards(key) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        lane TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        lane_revision INTEGER NOT NULL,
+        previous_lane TEXT,
+        created TEXT NOT NULL,
+        updated TEXT NOT NULL,
+        lane_entered TEXT NOT NULL,
+        body TEXT NOT NULL,
+        type TEXT,
+        goal TEXT,
+        impact INTEGER,
+        urgency INTEGER,
+        source TEXT,
+        repo TEXT,
+        change TEXT,
+        ai_budget_usd,
+        external_ref TEXT,
+        PRIMARY KEY (board_key, id)
+    )
+    """,
+    "CREATE INDEX idx_cards_board_seq ON cards (board_key, seq)",
+    "CREATE INDEX idx_cards_board_lane_seq ON cards (board_key, lane, seq)",
+    """
+    CREATE TABLE card_dependencies (
+        board_key TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        depends_on_id TEXT NOT NULL,
+        PRIMARY KEY (board_key, card_id, position),
+        UNIQUE (board_key, card_id, depends_on_id),
+        FOREIGN KEY (board_key, card_id)
+            REFERENCES cards(board_key, id) ON DELETE CASCADE
+    ) WITHOUT ROWID
+    """,
+    """
+    CREATE TABLE comments (
+        board_key TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        answers TEXT,
+        author TEXT NOT NULL,
+        created TEXT NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (board_key, card_id, seq),
+        UNIQUE (board_key, card_id, id),
+        FOREIGN KEY (board_key, card_id)
+            REFERENCES cards(board_key, id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE runs (
+        board_key TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        lane TEXT NOT NULL,
+        lane_revision INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        skill TEXT,
+        runner TEXT,
+        claimed_by TEXT NOT NULL,
+        reporter TEXT,
+        claimed TEXT NOT NULL,
+        started TEXT,
+        ended TEXT,
+        end_reason TEXT,
+        ended_by TEXT,
+        cost_usd,
+        question TEXT,
+        note TEXT,
+        PRIMARY KEY (board_key, card_id, seq),
+        UNIQUE (board_key, card_id, id),
+        UNIQUE (board_key, card_id, lane_revision),
+        FOREIGN KEY (board_key, card_id)
+            REFERENCES cards(board_key, id) ON DELETE CASCADE
+    )
+    """,
+)
+
+_CARD_COLUMNS = (
+    "board_key, id, seq, title, lane, revision, lane_revision, previous_lane, "
+    "created, updated, lane_entered, body, type, goal, impact, urgency, source, "
+    "repo, change, ai_budget_usd, external_ref"
+)
+
+_RUN_COLUMNS = (
+    "board_key, card_id, seq, id, lane, lane_revision, state, skill, runner, "
+    "claimed_by, reporter, claimed, started, ended, end_reason, ended_by, "
+    "cost_usd, question, note"
+)
+
+
+class _RepeatedJsonKey(ValueError):
+    pass
+
+
+def _no_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise _RepeatedJsonKey("JSON object has a repeated key")
+    return dict(pairs)
+
+
+def _refuse_constant(name: str) -> object:
+    raise ValueError(f"{name} is not a valid JSON number")
+
+
+def _parse_positive_int(value: object, label: str) -> int:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    if (
+        isinstance(value, str)
+        and value.isascii()
+        and value.isdigit()
+        and int(value) >= 1
+    ):
+        return int(value)
+    raise ValueError(f"{label} must be a positive integer")
+
+
+def _encode_workflow(workflow: Workflow | None) -> str | None:
+    if workflow is None:
+        return None
+    return json.dumps(
+        workflow_data(workflow),
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+
+
+def _decode_workflow(raw: object, board_key: str) -> Workflow:
+    if raw is None:
+        return DEFAULT_WORKFLOW
+    if not isinstance(raw, str):
+        raise ValueError(f"workflow of board {board_key} must be JSON text")
+    data = json.loads(
+        raw,
+        object_pairs_hook=_no_repeated_keys,
+        parse_constant=_refuse_constant,
+    )
+    return parse_workflow(data)
+
+
+def _check_existing_db_file(path: Path) -> bool:
+    """Return True if `path` exists as a non-empty SQLite file; False if missing.
+
+    Opens with `O_NONBLOCK` so pipes/sockets fail without blocking and verifies
+    the SQLite magic header before `sqlite3.connect` touches any sidecars.
+    """
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise StoreError(f"{path}: {error.strerror or error}") from error
+
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as error:
+        raise StoreError(f"{path}: {error.strerror or error}") from error
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
+        if info.st_size == 0:
+            raise StoreError(f"{path}: database file is empty")
+        header = os.read(descriptor, len(SQLITE_HEADER))
+    except StoreError:
+        raise
+    except OSError as error:
+        raise StoreError(f"{path}: {error.strerror or error}") from error
+    finally:
+        os.close(descriptor)
+
+    if header != SQLITE_HEADER:
+        raise StoreError(f"{path}: not a SQLite database")
+    return True
+
+
+def _row_to_board(row: sqlite3.Row) -> Board:
+    return Board(key=row["key"], name=row["name"], created=row["created"])
+
+
+def _row_to_card(row: sqlite3.Row, depends_on: tuple[str, ...]) -> Card:
+    lane_entered = row["lane_entered"]
+    if not isinstance(lane_entered, str) or lane_entered == "":
+        raise InvalidValue("lane_entered must be YYYY-MM-DDTHH:MM:SSZ")
+    card = Card(
+        id=row["id"],
+        board=row["board_key"],
+        title=row["title"],
+        lane=row["lane"],
+        revision=row["revision"],
+        lane_revision=row["lane_revision"],
+        previous_lane=row["previous_lane"],
+        created=row["created"],
+        updated=row["updated"],
+        lane_entered=lane_entered,
+        body=row["body"],
+        type=row["type"],
+        goal=row["goal"],
+        impact=row["impact"],
+        urgency=row["urgency"],
+        source=row["source"],
+        repo=row["repo"],
+        change=row["change"],
+        depends_on=depends_on,
+        ai_budget_usd=row["ai_budget_usd"],
+        external_ref=row["external_ref"],
+    )
+    if row["seq"] != card_number(card.id):
+        raise InvalidValue(f"seq of {card.id} does not match its card number")
+    return card
+
+
+def _row_to_comment(row: sqlite3.Row) -> Comment:
+    comment = Comment(
+        id=row["id"],
+        kind=row["kind"],
+        answers=row["answers"],
+        author=row["author"],
+        created=row["created"],
+        text=row["text"],
+    )
+    if row["seq"] != comment_number(comment.id):
+        raise InvalidValue(f"seq of comment {comment.id} does not match its id")
+    return comment
+
+
+def _row_to_run(row: sqlite3.Row) -> Run:
+    state = row["state"]
+    if not isinstance(state, str) or state not in RUN_STATES:
+        raise InvalidValue(f"state must be one of {', '.join(RUN_STATES)}")
+    end_reason = row["end_reason"]
+    if end_reason is not None and (
+        not isinstance(end_reason, str) or end_reason not in END_REASONS
+    ):
+        raise InvalidValue(f"end_reason must be one of {', '.join(END_REASONS)}")
+    run = Run(
+        id=row["id"],
+        board=row["board_key"],
+        card=row["card_id"],
+        lane=row["lane"],
+        lane_revision=row["lane_revision"],
+        state=cast(RunState, state),
+        skill=row["skill"],
+        runner=row["runner"],
+        claimed_by=row["claimed_by"],
+        reporter=row["reporter"],
+        claimed=row["claimed"],
+        started=row["started"],
+        ended=row["ended"],
+        end_reason=cast(EndReason | None, end_reason),
+        ended_by=row["ended_by"],
+        cost_usd=row["cost_usd"],
+        question=row["question"],
+        note=row["note"],
+    )
+    if row["seq"] != run_number(run.id):
+        raise InvalidValue(f"seq of run {run.id} does not match its id")
+    return run
+
+
+class SqliteStore:
+    """SQLite WAL-mode store holding all boards, workflows, cards, comments, runs."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self._data_dir = data_dir
+        self._db_path = data_dir / DB_FILE
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+        self._tx_depth = 0
+        try:
+            data_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise StoreError(f"{data_dir}: {error.strerror or error}") from error
+
+        existed = _check_existing_db_file(self._db_path)
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(
+                self._db_path, isolation_level=None, check_same_thread=False
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA foreign_keys = ON")
+            if not existed:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = FULL")
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    for statement in _SCHEMA_STATEMENTS:
+                        conn.execute(statement)
+                    conn.execute(
+                        "INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
+                        (SCHEMA_VERSION,),
+                    )
+                    conn.execute(
+                        "INSERT INTO meta (key, value) VALUES ('next_card_seq', '1')"
+                    )
+                    conn.execute("COMMIT")
+                except BaseException:
+                    with contextlib.suppress(sqlite3.Error):
+                        conn.execute("ROLLBACK")
+                    raise
+            else:
+                self._validate_existing_db(conn)
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = FULL")
+            self._conn = conn
+        except StoreError:
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
+            if not existed:
+                self._cleanup_new_db_files()
+            raise
+        except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
+            if not existed:
+                self._cleanup_new_db_files()
+            raise StoreError(f"{self._db_path}: {error}") from error
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Run a block inside a single `BEGIN IMMEDIATE` transaction."""
+        with self._lock:
+            conn = self._require_conn()
+            if self._tx_depth == 0:
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                except sqlite3.Error as error:
+                    raise StoreError(f"{self._db_path}: {error}") from error
+            self._tx_depth += 1
+            try:
+                yield
+            except BaseException:
+                self._tx_depth -= 1
+                if self._tx_depth == 0:
+                    with contextlib.suppress(sqlite3.Error):
+                        conn.execute("ROLLBACK")
+                raise
+            else:
+                self._tx_depth -= 1
+                if self._tx_depth == 0:
+                    try:
+                        conn.execute("COMMIT")
+                    except sqlite3.Error as error:
+                        with contextlib.suppress(sqlite3.Error):
+                            conn.execute("ROLLBACK")
+                        raise StoreError(f"{self._db_path}: {error}") from error
+
+    def list_boards(self) -> list[Board]:
+        with self._lock:
+            rows = (
+                self._require_conn()
+                .execute("SELECT key, name, created FROM boards ORDER BY rowid")
+                .fetchall()
+            )
+            return [_row_to_board(row) for row in rows]
+
+    def get_board(self, key: str) -> Board | None:
+        with self._lock:
+            row = (
+                self._require_conn()
+                .execute(
+                    "SELECT key, name, created FROM boards WHERE key = ?",
+                    (key,),
+                )
+                .fetchone()
+            )
+            return None if row is None else _row_to_board(row)
+
+    def save_board(self, board: Board, workflow: Workflow | None = None) -> None:
+        workflow_json = _encode_workflow(workflow)
+        with self.transaction():
+            try:
+                self._require_conn().execute(
+                    """
+                    INSERT INTO boards (key, name, created, workflow_json)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        name = excluded.name,
+                        created = excluded.created,
+                        workflow_json = COALESCE(
+                            excluded.workflow_json, boards.workflow_json
+                        )
+                    """,
+                    (board.key, board.name, board.created, workflow_json),
+                )
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+
+    def get_workflow(self, board: str) -> Workflow:
+        with self._lock:
+            row = (
+                self._require_conn()
+                .execute(
+                    "SELECT workflow_json FROM boards WHERE key = ?",
+                    (board,),
+                )
+                .fetchone()
+            )
+            if row is None or row["workflow_json"] is None:
+                return DEFAULT_WORKFLOW
+            try:
+                return _decode_workflow(row["workflow_json"], board)
+            except (ValueError, TypeError) as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+
+    def save_workflow(self, board: str, workflow: Workflow) -> None:
+        workflow_json = _encode_workflow(workflow)
+        with self.transaction():
+            try:
+                cursor = self._require_conn().execute(
+                    "UPDATE boards SET workflow_json = ? WHERE key = ?",
+                    (workflow_json, board),
+                )
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+            if cursor.rowcount != 1:
+                raise StoreError(f"board not found: {board}")
+
+    def list_cards(self, board: str, lane: str | None = None) -> list[Card]:
+        with self._lock:
+            conn = self._require_conn()
+            if lane is None:
+                rows = conn.execute(
+                    f"SELECT {_CARD_COLUMNS} FROM cards "
+                    "WHERE board_key = ? ORDER BY seq",
+                    (board,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"SELECT {_CARD_COLUMNS} FROM cards "
+                    "WHERE board_key = ? AND lane = ? ORDER BY seq",
+                    (board, lane),
+                ).fetchall()
+            if not rows:
+                return []
+            deps = self._board_dependencies(conn, board)
+            return [_row_to_card(row, deps.get(row["id"], ())) for row in rows]
+
+    def get_card(self, board: str, card_id: str) -> Card | None:
+        with self._lock:
+            conn = self._require_conn()
+            row = conn.execute(
+                f"SELECT {_CARD_COLUMNS} FROM cards WHERE board_key = ? AND id = ?",
+                (board, card_id),
+            ).fetchone()
+            if row is None:
+                return None
+            dep_rows = conn.execute(
+                "SELECT depends_on_id FROM card_dependencies "
+                "WHERE board_key = ? AND card_id = ? ORDER BY position",
+                (board, card_id),
+            ).fetchall()
+            deps = tuple(dep["depends_on_id"] for dep in dep_rows)
+            return _row_to_card(row, deps)
+
+    def next_card_id(self) -> str:
+        with self._lock:
+            row = (
+                self._require_conn()
+                .execute("SELECT value FROM meta WHERE key = 'next_card_seq'")
+                .fetchone()
+            )
+            if row is None:
+                raise StoreError(f"{self._db_path}: missing next_card_seq in meta")
+            return format_card_id(_parse_positive_int(row["value"], "next_card_seq"))
+
+    def save_card(self, card: Card) -> None:
+        seq = card_number(card.id)
+        with self.transaction():
+            conn = self._require_conn()
+            try:
+                conn.execute(
+                    f"""
+                    INSERT INTO cards ({_CARD_COLUMNS})
+                    VALUES (
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    )
+                    ON CONFLICT(board_key, id) DO UPDATE SET
+                        seq = excluded.seq,
+                        title = excluded.title,
+                        lane = excluded.lane,
+                        revision = excluded.revision,
+                        lane_revision = excluded.lane_revision,
+                        previous_lane = excluded.previous_lane,
+                        created = excluded.created,
+                        updated = excluded.updated,
+                        lane_entered = excluded.lane_entered,
+                        body = excluded.body,
+                        type = excluded.type,
+                        goal = excluded.goal,
+                        impact = excluded.impact,
+                        urgency = excluded.urgency,
+                        source = excluded.source,
+                        repo = excluded.repo,
+                        change = excluded.change,
+                        ai_budget_usd = excluded.ai_budget_usd,
+                        external_ref = excluded.external_ref
+                    """,
+                    (
+                        card.board,
+                        card.id,
+                        seq,
+                        card.title,
+                        card.lane,
+                        card.revision,
+                        card.lane_revision,
+                        card.previous_lane,
+                        card.created,
+                        card.updated,
+                        card.lane_entered,
+                        card.body,
+                        card.type,
+                        card.goal,
+                        card.impact,
+                        card.urgency,
+                        card.source,
+                        card.repo,
+                        card.change,
+                        card.ai_budget_usd,
+                        card.external_ref,
+                    ),
+                )
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+            try:
+                conn.execute(
+                    "DELETE FROM card_dependencies WHERE board_key = ? AND card_id = ?",
+                    (card.board, card.id),
+                )
+                if card.depends_on:
+                    conn.executemany(
+                        "INSERT INTO card_dependencies "
+                        "(board_key, card_id, position, depends_on_id) "
+                        "VALUES (?, ?, ?, ?)",
+                        [
+                            (card.board, card.id, pos, dep)
+                            for pos, dep in enumerate(card.depends_on)
+                        ],
+                    )
+                row = conn.execute(
+                    "SELECT value FROM meta WHERE key = 'next_card_seq'"
+                ).fetchone()
+                current_seq = (
+                    0
+                    if row is None
+                    else _parse_positive_int(row["value"], "next_card_seq")
+                )
+                if seq + 1 > current_seq:
+                    conn.execute(
+                        "INSERT INTO meta (key, value) VALUES ('next_card_seq', ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (str(seq + 1),),
+                    )
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+
+    def get_runs(self, board: str, card_id: str) -> RunHistory:
+        with self._lock:
+            rows = (
+                self._require_conn()
+                .execute(
+                    f"SELECT {_RUN_COLUMNS} FROM runs "
+                    "WHERE board_key = ? AND card_id = ? ORDER BY seq",
+                    (board, card_id),
+                )
+                .fetchall()
+            )
+            if not rows:
+                return EMPTY_HISTORY
+            return RunHistory.of(tuple(_row_to_run(row) for row in rows))
+
+    def save_runs(self, board: str, card_id: str, history: RunHistory) -> None:
+        for run in history.runs:
+            if (run.board, run.card) != (board, card_id):
+                raise StoreError(
+                    f"run {run.id} belongs to {run.board}/{run.card}, "
+                    f"not {board}/{card_id}"
+                )
+        with self.transaction():
+            conn = self._require_conn()
+            try:
+                if (
+                    conn.execute(
+                        "SELECT 1 FROM cards WHERE board_key = ? AND id = ?",
+                        (board, card_id),
+                    ).fetchone()
+                    is None
+                ):
+                    raise StoreError(f"card not found: {board}/{card_id}")
+                conn.execute(
+                    "DELETE FROM runs WHERE board_key = ? AND card_id = ?",
+                    (board, card_id),
+                )
+                if history.runs:
+                    conn.executemany(
+                        f"INSERT INTO runs ({_RUN_COLUMNS}) VALUES "
+                        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            (
+                                board,
+                                card_id,
+                                run_number(run.id),
+                                run.id,
+                                run.lane,
+                                run.lane_revision,
+                                run.state,
+                                run.skill,
+                                run.runner,
+                                run.claimed_by,
+                                run.reporter,
+                                run.claimed,
+                                run.started,
+                                run.ended,
+                                run.end_reason,
+                                run.ended_by,
+                                run.cost_usd,
+                                run.question,
+                                run.note,
+                            )
+                            for run in history.runs
+                        ],
+                    )
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+
+    def save_move_with_runs(self, card: Card, history: RunHistory) -> None:
+        """Persist a card move and its ended run atomically in one transaction."""
+        with self.transaction():
+            self.save_runs(card.board, card.id, history)
+            self.save_card(card)
+
+    def comment_thread(self, board: str, card_id: str) -> CommentThread:
+        with self._lock:
+            rows = (
+                self._require_conn()
+                .execute(
+                    "SELECT seq, id, kind, answers, author, created, text "
+                    "FROM comments WHERE board_key = ? AND card_id = ? ORDER BY seq",
+                    (board, card_id),
+                )
+                .fetchall()
+            )
+            thread = EMPTY_THREAD
+            for row in rows:
+                thread = thread.added(_row_to_comment(row))
+            return thread
+
+    def add_comment(self, board: str, card_id: str, comment: Comment) -> CommentThread:
+        with self.transaction():
+            thread = self.comment_thread(board, card_id).added(comment)
+            conn = self._require_conn()
+            try:
+                conn.execute(
+                    "INSERT INTO comments "
+                    "(board_key, card_id, seq, id, kind, answers, author, created, "
+                    "text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        board,
+                        card_id,
+                        comment_number(comment.id),
+                        comment.id,
+                        comment.kind,
+                        comment.answers,
+                        comment.author,
+                        comment.created,
+                        comment.text,
+                    ),
+                )
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+            return thread
+
+    def _require_conn(self) -> sqlite3.Connection:
+        if self._conn is None:
+            raise StoreError("store is closed")
+        return self._conn
+
+    def _cleanup_new_db_files(self) -> None:
+        for suffix in ("", "-wal", "-shm"):
+            with contextlib.suppress(OSError):
+                Path(f"{self._db_path}{suffix}").unlink(missing_ok=True)
+
+    @staticmethod
+    def _board_dependencies(
+        conn: sqlite3.Connection, board: str
+    ) -> dict[str, tuple[str, ...]]:
+        rows = conn.execute(
+            "SELECT card_id, depends_on_id FROM card_dependencies "
+            "WHERE board_key = ? ORDER BY card_id, position",
+            (board,),
+        ).fetchall()
+        grouped: dict[str, list[str]] = {}
+        for row in rows:
+            grouped.setdefault(row["card_id"], []).append(row["depends_on_id"])
+        return {card_id: tuple(deps) for card_id, deps in grouped.items()}
+
+    def _validate_existing_db(self, conn: sqlite3.Connection) -> None:
+        check = conn.execute("PRAGMA quick_check").fetchall()
+        if [tuple(row) for row in check] != [("ok",)]:
+            raise StoreError(f"{self._db_path}: database failed quick_check")
+        tables = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        missing = sorted(REQUIRED_TABLES - tables)
+        if missing:
+            raise StoreError(
+                f"{self._db_path}: missing required tables: {', '.join(missing)}"
+            )
+        fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_violations:
+            raise StoreError(f"{self._db_path}: foreign key integrity check failed")
+
+        meta = {
+            row["key"]: row["value"]
+            for row in conn.execute("SELECT key, value FROM meta").fetchall()
+        }
+        if meta.get("schema_version") != SCHEMA_VERSION:
+            raise StoreError(
+                f"{self._db_path}: unsupported schema_version "
+                f"{meta.get('schema_version')!r}"
+            )
+        next_seq = _parse_positive_int(meta.get("next_card_seq"), "next_card_seq")
+
+        boards = [
+            _row_to_board(row)
+            for row in conn.execute(
+                "SELECT key, name, created FROM boards ORDER BY rowid"
+            ).fetchall()
+        ]
+        workflows: dict[str, Workflow] = {}
+        for row in conn.execute("SELECT key, workflow_json FROM boards").fetchall():
+            workflows[row["key"]] = _decode_workflow(row["workflow_json"], row["key"])
+
+        max_card_seq = 0
+        for board in boards:
+            workflow = workflows[board.key]
+            deps = self._board_dependencies(conn, board.key)
+            dep_rows = conn.execute(
+                "SELECT card_id, position FROM card_dependencies "
+                "WHERE board_key = ? ORDER BY card_id, position",
+                (board.key,),
+            ).fetchall()
+            expected_pos: dict[str, int] = {}
+            for dep_row in dep_rows:
+                cid = dep_row["card_id"]
+                pos = dep_row["position"]
+                want = expected_pos.get(cid, 0)
+                if pos != want:
+                    raise InvalidValue(
+                        f"card_dependencies of {board.key}/{cid} has non-contiguous "
+                        f"position {pos}"
+                    )
+                expected_pos[cid] = want + 1
+
+            card_rows = conn.execute(
+                f"SELECT {_CARD_COLUMNS} FROM cards WHERE board_key = ? ORDER BY seq",
+                (board.key,),
+            ).fetchall()
+            for crow in card_rows:
+                card = _row_to_card(crow, deps.get(crow["id"], ()))
+                if not workflow.has_lane(card.lane):
+                    raise InvalidValue(
+                        f"card {card.id} is in lane {card.lane}, which is not a lane "
+                        f"of board {board.key}"
+                    )
+                max_card_seq = max(max_card_seq, card_number(card.id))
+                self._validate_card_comments(conn, board.key, card.id)
+                self._validate_card_runs(conn, card)
+
+        if next_seq <= max_card_seq:
+            raise StoreError(
+                f"{self._db_path}: next_card_seq ({next_seq}) must exceed highest "
+                f"card number ({max_card_seq})"
+            )
+
+    @staticmethod
+    def _validate_card_comments(
+        conn: sqlite3.Connection, board: str, card_id: str
+    ) -> None:
+        rows = conn.execute(
+            "SELECT seq, id, kind, answers, author, created, text "
+            "FROM comments WHERE board_key = ? AND card_id = ? ORDER BY seq",
+            (board, card_id),
+        ).fetchall()
+        thread = EMPTY_THREAD
+        for row in rows:
+            try:
+                thread = thread.added(_row_to_comment(row))
+            except (QuestionAnswered, CommentsFull) as error:
+                raise InvalidValue(str(error)) from None
+
+    @staticmethod
+    def _validate_card_runs(conn: sqlite3.Connection, card: Card) -> None:
+        rows = conn.execute(
+            f"SELECT {_RUN_COLUMNS} FROM runs "
+            "WHERE board_key = ? AND card_id = ? ORDER BY seq",
+            (card.board, card.id),
+        ).fetchall()
+        if len(rows) > MAX_RUNS:
+            raise InvalidValue(f"{card.id} holds more than {MAX_RUNS} runs")
+        runs: list[Run] = []
+        for row in rows:
+            run = _row_to_run(row)
+            if run.lane_revision > card.lane_revision:
+                raise InvalidValue(
+                    f"run {run.id} has lane_revision {run.lane_revision}, later than "
+                    f"{card.id}'s {card.lane_revision}"
+                )
+            if run.lane_revision == card.lane_revision and run.lane != card.lane:
+                raise InvalidValue(
+                    f"run {run.id} is in {run.lane} at {card.id}'s lane_revision "
+                    f"{card.lane_revision}, but the card is in {card.lane}"
+                )
+            runs.append(run)
+        history = RunHistory.of(tuple(runs))
+        history.check_against_card(card.lane, card.lane_revision)

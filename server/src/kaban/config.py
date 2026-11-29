@@ -7,7 +7,7 @@ from pathlib import Path
 from kaban.store import BACKENDS
 
 DEFAULT_DATA_DIR = "./data"
-DEFAULT_STORAGE = "markdown"
+DEFAULT_STORAGE = "sqlite"
 DEFAULT_PORT = 4100
 TOKENS_FILE_SETTING = "KABAN_TOKENS_FILE"
 

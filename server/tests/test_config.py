@@ -8,12 +8,12 @@ from kaban.config import ConfigError, load_settings
 def test_defaults() -> None:
     settings = load_settings({})
     assert settings.data_dir == Path("./data")
-    assert settings.storage == "markdown"
+    assert settings.storage == "sqlite"
     assert settings.port == 4100
 
 
 def test_set_values() -> None:
-    env = {"KABAN_DATA_DIR": "/x/y", "KABAN_STORAGE": "markdown", "KABAN_PORT": "4999"}
+    env = {"KABAN_DATA_DIR": "/x/y", "KABAN_STORAGE": "sqlite", "KABAN_PORT": "4999"}
     settings = load_settings(env)
     assert settings.data_dir == Path("/x/y")
     assert settings.port == 4999
@@ -34,7 +34,7 @@ def test_port_limits() -> None:
 
 def test_unknown_storage() -> None:
     with pytest.raises(ConfigError):
-        load_settings({"KABAN_STORAGE": "sqlite"})
+        load_settings({"KABAN_STORAGE": "markdown"})
 
 
 def test_web_dir_unset_is_none() -> None:

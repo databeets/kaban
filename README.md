@@ -9,10 +9,10 @@ Stack: Python managed with `uv` (for now).
 ## Version 1 scope
 
 - The backend, and a web board in `web/` (the app is described under "Web app" below).
-- Cards stored as Markdown files with YAML frontmatter.
+- Boards, workflows, cards, comments and runs stored in a single WAL-mode SQLite database (`kaban.db`) inside `KABAN_DATA_DIR`.
 - An HTTP API over those cards.
 - A stream of `card.moved` events (create and move), `card.updated` events (edits), `card.commented` events (comments), `workflow.replaced` events and `run.changed` events (agent runs; see "Runs"), available live and by polling.
-- Comments on each card, with questions and their answers, kept in a file beside the card's file.
+- Comments on each card, with questions and their answers, stored in the database without modifying the card's revision.
 - Lanes come from each board's workflow. A board without one has the default: seven lanes (Inbox, Propose, Approve, Implement, Verify, Needs input, Archive) and every move allowed to everyone.
 
 ## Planned layout
@@ -47,11 +47,24 @@ Settings, all environment variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `KABAN_DATA_DIR` | `./data` | Where boards and cards are kept as Markdown files. Created if missing. |
-| `KABAN_STORAGE` | `markdown` | Storage backend. `markdown` is the only one. |
+| `KABAN_DATA_DIR` | `./data` | Directory holding `kaban.db` (and its WAL/SHM sidecars and `.kaban.lock`). Created if missing. |
+| `KABAN_STORAGE` | `sqlite` | Storage backend. `sqlite` is the only one. |
 | `KABAN_PORT` | `4100` | TCP port, 1 to 65535. |
 | `KABAN_WEB_DIR` | unset (no app) | Folder of built web app files to serve outside the API. Must exist, hold an `index.html` and not overlap `KABAN_DATA_DIR`. A relative path is taken from the working directory. |
 | `KABAN_TOKENS_FILE` | unset (identity off) | The tokens file. Set, actor identity is on and every write needs an access token (see "Actor identity"). Must be a valid tokens file outside `KABAN_DATA_DIR` and `KABAN_WEB_DIR`. A relative path is taken from the working directory. |
+
+### Storage and migration
+
+Kaban stores all state (boards, workflows, cards, dependencies, comments, runs, and `next_card_seq`) in `<KABAN_DATA_DIR>/kaban.db` using SQLite in WAL mode (`journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`). On startup the server verifies database integrity and schema invariants and refuses to start (exit status 2) if `kaban.db` is corrupt.
+
+To migrate a legacy Markdown `KABAN_DATA_DIR` (`boards/<key>/{board.md,workflow.yaml,cards/*.md,*.comments.jsonl,*.runs.jsonl}`) to SQLite:
+
+```
+uv run --project server python server/scripts/migrate_markdown_to_sqlite.py <source_dir> <dest_dir> --dry-run
+uv run --project server python server/scripts/migrate_markdown_to_sqlite.py <source_dir> <dest_dir>
+```
+
+Pass `--force` to overwrite an existing non-empty `<dest_dir>/kaban.db`. Source and destination may be the same directory (the legacy `boards/` folder is left untouched).
 
 A bad value makes the server print one line to stderr and exit with status 2 without listening.
 

@@ -1,0 +1,283 @@
+"""Playwright browser smoke suite against the real `kaban-server` and `web/dist/`."""
+
+from __future__ import annotations
+
+import re
+
+from playwright.sync_api import Locator, Page, expect
+
+from conftest import ServerHandle
+
+DEFAULT_COLUMN_LANES = (
+    ("inbox", "Inbox"),
+    ("propose", "Propose"),
+    ("approve", "Approve"),
+    ("implement", "Implement"),
+    ("verify", "Verify"),
+    ("needs-input", "Needs input"),
+)
+
+
+def _open_board(page: Page, server: ServerHandle, board: str = "alpha") -> None:
+    page.goto(f"{server.url}/boards/{board}")
+    expect(page.locator(".live.live")).to_be_visible()
+    expect(page.locator("[data-lane='inbox']")).to_be_visible()
+
+
+def _drag_card_to_lane(page: Page, card_id: str, lane_slug: str) -> None:
+    """Drag a card tile onto a lane using mouse steps (Chromium & WebKit safe)."""
+    src = page.locator(f"[data-card-id='{card_id}'] .c-title")
+    dst = page.locator(f"[data-lane='{lane_slug}']")
+    src.scroll_into_view_if_needed()
+    dst.scroll_into_view_if_needed()
+
+    src_box = src.bounding_box()
+    dst_box = dst.bounding_box()
+    assert src_box is not None, f"card {card_id} has no bounding box"
+    assert dst_box is not None, f"lane {lane_slug} has no bounding box"
+
+    viewport = page.viewport_size
+    assert viewport is not None
+
+    sx = src_box["x"] + src_box["width"] / 2
+    sy = src_box["y"] + min(src_box["height"] / 2, 14)
+
+    left = max(dst_box["x"], 0.0)
+    right = min(dst_box["x"] + dst_box["width"], float(viewport["width"]))
+    top = max(dst_box["y"], 0.0)
+    bottom = min(dst_box["y"] + dst_box["height"], float(viewport["height"]))
+    tx = (left + right) / 2
+    ty = top + min((bottom - top) / 2, 160.0)
+
+    mouse = page.mouse
+    mouse.move(sx, sy)
+    mouse.down()
+    mouse.move(sx + 6, sy + 6, steps=3)
+    mouse.move(sx + 14, sy + 14, steps=3)
+    mouse.move(tx, ty, steps=15)
+    page.wait_for_timeout(120)
+    mouse.move(tx + 3, ty + 3, steps=3)
+    page.wait_for_timeout(80)
+    mouse.up()
+
+
+def _card_in_lane(page: Page, lane_slug: str, card_id: str) -> Locator:
+    return page.locator(f"[data-lane='{lane_slug}'] [data-card-id='{card_id}']")
+
+
+def test_board_load_and_shell(kaban_server: ServerHandle, page: Page) -> None:
+    """Opening `/` lands on the seeded board with default lanes and cards visible."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    card_id: str = kaban_server.create_card("alpha", "Seeded welcome task")["id"]
+
+    page.goto(kaban_server.url)
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha")
+    expect(page.locator(".live.live")).to_be_visible()
+
+    for slug, heading in DEFAULT_COLUMN_LANES:
+        lane = page.locator(f"[data-lane='{slug}']")
+        expect(lane).to_be_visible()
+        expect(lane.get_by_role("heading", name=heading, exact=True)).to_be_visible()
+
+    archive_lane = page.locator("[data-lane='archive']")
+    expect(archive_lane).to_be_visible()
+    open_archive = archive_lane.get_by_role("button", name=re.compile(r"^Open Archive"))
+    expect(open_archive).to_be_visible()
+
+    card_tile = _card_in_lane(page, "inbox", card_id)
+    expect(card_tile).to_be_visible()
+    expect(card_tile).to_contain_text("Seeded welcome task")
+
+
+def test_card_create_via_composer(kaban_server: ServerHandle, page: Page) -> None:
+    """Creating a card via `New card` + Enter adds it to Inbox and persists it."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    _open_board(page, kaban_server)
+
+    page.get_by_role("button", name="New card", exact=True).click()
+    composer = page.get_by_role("form", name="New card")
+    expect(composer).to_be_visible()
+
+    title_input = composer.get_by_label("Title")
+    expect(title_input).to_be_focused()
+    title_input.fill("Ship E2E smoke suite")
+    title_input.press("Enter")
+
+    inbox = page.locator("[data-lane='inbox']")
+    expect(inbox.locator(".card", has_text="Ship E2E smoke suite")).to_be_visible()
+
+    persisted = kaban_server.list_cards("alpha", lane="inbox")
+    assert any(card["title"] == "Ship E2E smoke suite" for card in persisted)
+
+
+def test_card_move_and_gate_confirmation(
+    kaban_server: ServerHandle, page: Page
+) -> None:
+    """Inbox->Propose commits immediately; moving out of Approve asks confirmation."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    c_inbox: str = kaban_server.create_card("alpha", "Draft proposal")["id"]
+    c_gate: str = kaban_server.create_card("alpha", "Ready for approval")["id"]
+    kaban_server.move_card("alpha", c_gate, "approve")
+
+    _open_board(page, kaban_server)
+
+    # Regular move: Inbox -> Propose
+    _drag_card_to_lane(page, c_inbox, "propose")
+    moved_card = _card_in_lane(page, "propose", c_inbox)
+    expect(moved_card).to_be_visible()
+    expect(moved_card).not_to_have_attribute("data-moving", "true")
+    assert kaban_server.get_card("alpha", c_inbox)["lane"] == "propose"
+
+    # Gate move: Approve -> Implement asks confirmation before sending the move
+    _drag_card_to_lane(page, c_gate, "implement")
+    confirm_dialog = page.get_by_role("dialog", name=f"Approve {c_gate}")
+    expect(confirm_dialog).to_be_visible()
+    assert kaban_server.get_card("alpha", c_gate)["lane"] == "approve"
+
+    confirm_dialog.get_by_role("button", name="Approve", exact=True).click()
+    expect(confirm_dialog).to_be_hidden()
+
+    approved_card = _card_in_lane(page, "implement", c_gate)
+    expect(approved_card).to_be_visible()
+    expect(approved_card).not_to_have_attribute("data-moving", "true")
+    assert kaban_server.get_card("alpha", c_gate)["lane"] == "implement"
+
+
+def test_card_panel_open_edit_and_save(kaban_server: ServerHandle, page: Page) -> None:
+    """Opening a card updates URL, saves edits to rev 2, and updates the board tile."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    card_id: str = kaban_server.create_card("alpha", "Original title")["id"]
+
+    _open_board(page, kaban_server)
+    page.locator(f"[data-card-id='{card_id}'] .c-title").click()
+
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha/cards/{card_id}")
+    panel = page.locator(f"[data-card-panel='{card_id}']")
+    expect(panel).to_be_visible()
+
+    title_input = panel.get_by_label("Title")
+    expect(title_input).to_have_value("Original title")
+    title_input.fill("Refined title")
+    panel.get_by_label("Goal").fill("reliability")
+
+    panel.get_by_role("button", name="Save", exact=True).click()
+    expect(panel.get_by_text("Saved.", exact=True)).to_be_visible()
+    expect(panel.locator(".pn-ro dt:has-text('Revision') + dd")).to_have_text("2")
+
+    panel.get_by_role("button", name="Close", exact=True).click()
+    expect(panel).to_be_hidden()
+
+    tile = page.locator(f"[data-card-id='{card_id}']")
+    expect(tile).to_contain_text("Refined title")
+    expect(tile).to_contain_text("reliability")
+
+    saved = kaban_server.get_card("alpha", card_id)
+    assert saved["revision"] == 2
+    assert saved["title"] == "Refined title"
+    assert saved["goal"] == "reliability"
+
+
+def test_card_panel_comments(kaban_server: ServerHandle, page: Page) -> None:
+    """Adding a comment in the card panel shows it live and survives a reload."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    card_id: str = kaban_server.create_card("alpha", "Discuss architecture")["id"]
+
+    _open_board(page, kaban_server)
+    page.locator(f"[data-card-id='{card_id}'] .c-title").click()
+
+    panel = page.locator(f"[data-card-panel='{card_id}']")
+    expect(panel).to_be_visible()
+
+    comment_box = panel.get_by_label("New comment")
+    comment_box.fill("Looks solid and well-scoped.")
+    panel.get_by_role("button", name="Add comment", exact=True).click()
+
+    comments_list = panel.get_by_role("list", name=f"Comments on {card_id}")
+    expect(comments_list).to_contain_text("Looks solid and well-scoped.")
+
+    page.reload()
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha/cards/{card_id}")
+    expect(panel.get_by_role("list", name=f"Comments on {card_id}")).to_contain_text(
+        "Looks solid and well-scoped."
+    )
+
+
+def test_modal_dialog_inert_focus_and_keyboard_isolation(
+    kaban_server: ServerHandle,
+    page: Page,
+    browser_name: str,
+) -> None:
+    """Panel focuses heading, sets `.app[inert]`, traps Tab, restores focus on Esc."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    card_id: str = kaban_server.create_card("alpha", "Focus isolation card")["id"]
+
+    _open_board(page, kaban_server)
+    page.locator(f"[data-card-id='{card_id}'] .c-title").click()
+
+    panel = page.locator(f"[data-card-panel='{card_id}']")
+    expect(panel).to_be_visible()
+    expect(panel).to_have_attribute("aria-modal", "true")
+    expect(panel.locator("[data-panel-heading]")).to_be_focused()
+    expect(page.locator(".app[inert]")).to_have_count(1)
+
+    tab_key = "Alt+Tab" if browser_name == "webkit" else "Tab"
+    in_app_js = (
+        "() => document.querySelector('.app')"
+        "?.contains(document.activeElement) ?? false"
+    )
+    for _ in range(3):
+        page.keyboard.press(tab_key)
+        assert page.evaluate(in_app_js) is False, "focus leaked into inert .app shell"
+
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(page.locator(".app[inert]")).to_have_count(0)
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha")
+    expect(page.locator(f"[data-card-id='{card_id}']")).to_be_focused()
+
+
+def test_live_sse_updates(kaban_server: ServerHandle, page: Page) -> None:
+    """External API card creates and moves appear live without reloading the page."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    _open_board(page, kaban_server)
+
+    created = kaban_server.create_card("alpha", "Live SSE card")
+    card_id: str = created["id"]
+
+    inbox_card = _card_in_lane(page, "inbox", card_id)
+    expect(inbox_card).to_be_visible()
+    expect(inbox_card).to_contain_text("Live SSE card")
+
+    kaban_server.move_card("alpha", card_id, "propose")
+    expect(_card_in_lane(page, "propose", card_id)).to_be_visible()
+    expect(inbox_card).to_have_count(0)
+
+
+def test_overview_page_and_gate_move(kaban_server: ServerHandle, page: Page) -> None:
+    """`/overview` lists gate cards under `Waiting on me` and confirms gate moves."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    card_id: str = kaban_server.create_card("alpha", "Approve from overview")["id"]
+    kaban_server.move_card("alpha", card_id, "approve")
+
+    _open_board(page, kaban_server)
+
+    overview_link = page.get_by_role("link", name="Overview", exact=True)
+    overview_link.click()
+
+    expect(page).to_have_url(f"{kaban_server.url}/overview")
+    expect(page.get_by_role("heading", name="Overview", level=1)).to_be_visible()
+    expect(overview_link).to_have_attribute("aria-current", "page")
+
+    waiting = page.get_by_role("region", name="Waiting on me")
+    entry = waiting.locator(f"[data-entry='alpha/{card_id}']")
+    expect(entry).to_be_visible()
+    expect(entry).to_contain_text("Approve from overview")
+
+    entry.get_by_role("button", name=f"Move {card_id} to Implement", exact=True).click()
+    confirm_dialog = page.get_by_role("dialog", name=f"Approve {card_id}")
+    expect(confirm_dialog).to_be_visible()
+    confirm_dialog.get_by_role("button", name="Approve", exact=True).click()
+
+    expect(confirm_dialog).to_be_hidden()
+    expect(entry).to_have_count(0)
+    assert kaban_server.get_card("alpha", card_id)["lane"] == "implement"

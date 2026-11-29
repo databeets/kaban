@@ -34,7 +34,7 @@ def test_create_and_list_board(client: TestClient, tmp_path: Path) -> None:
     assert set(board) == {"key", "name", "created"}
     assert client.get("/api/v1/boards").json() == {"boards": [board]}
     assert client.get("/api/v1/boards/alpha/cards").json() == {"cards": []}
-    assert (tmp_path / "data/boards/alpha/board.md").is_file()
+    assert (tmp_path / "data/kaban.db").is_file()
 
 
 @pytest.mark.parametrize(
@@ -97,7 +97,7 @@ def test_create_card_has_every_field(client: TestClient, tmp_path: Path) -> None
     assert (card["board"], card["lane"], card["revision"]) == ("alpha", "inbox", 1)
     assert card["depends_on"] == [] and card["body"] == ""
     assert card["created"] == card["updated"]
-    assert (tmp_path / "data/boards/alpha/cards/task-0001.md").is_file()
+    assert (tmp_path / "data/kaban.db").is_file()
 
 
 def test_create_card_with_fields(client: TestClient) -> None:
@@ -253,18 +253,16 @@ def test_card_can_visit_every_lane(client: TestClient) -> None:
         assert (response.json()["lane"], response.json()["revision"]) == (lane, number)
 
 
-def test_move_keeps_other_fields_and_updates_file(
-    client: TestClient, tmp_path: Path
-) -> None:
+def test_move_keeps_other_fields_and_updates_store(client: TestClient) -> None:
     make_board(client)
     card = make_card(client, body="keep me", impact=3)
     moved = move(client, card, "implement").json()
     for key in ("id", "board", "title", "impact", "depends_on", "created"):
         assert moved[key] == card[key]
     assert moved["updated"] >= card["updated"]
-    text = (tmp_path / "data/boards/alpha/cards/task-0001.md").read_text()
-    assert "lane: implement" in text and "revision: 2" in text
-    assert f"updated: '{moved['updated']}'" in text and "keep me" in text
+    read = client.get(f"/api/v1/boards/alpha/cards/{card['id']}").json()
+    assert read["lane"] == "implement" and read["revision"] == 2
+    assert read["updated"] == moved["updated"] and read["body"] == "keep me"
 
 
 def test_move_response_has_exactly_the_card_keys(client: TestClient) -> None:
@@ -403,10 +401,6 @@ def test_docs_page_is_served(client: TestClient) -> None:
 # characters, nulls and messages
 
 
-def card_files(tmp_path: Path) -> list[str]:
-    return sorted(p.name for p in (tmp_path / "data/boards/alpha").glob("cards/*"))
-
-
 @pytest.mark.parametrize(
     "fields",
     [
@@ -471,8 +465,8 @@ def test_body_may_hold_line_breaks_and_tabs_and_keeps_them(tmp_path: Path) -> No
     with TestClient(build_app(tmp_path / "data"), base_url=BASE) as second:
         moved = move(second, card, "propose")
         assert moved.status_code == 200
-    file_text = (tmp_path / "data/boards/alpha/cards/task-0001.md").read_bytes()
-    assert file_text.endswith(text.encode() + b"\n")
+        reloaded = second.get(f"/api/v1/boards/alpha/cards/{card['id']}").json()
+        assert reloaded["body"] == text
 
 
 def test_null_for_an_optional_field_means_unset(client: TestClient) -> None:

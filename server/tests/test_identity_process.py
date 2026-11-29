@@ -303,7 +303,9 @@ def test_tokens_are_never_shown(tmp_path: Path) -> None:
     output = server.output()
     assert "write refused: no valid access token (unknown)" in output
     recorded = [output, *answers, *events]
-    recorded += [p.read_text() for p in data.rglob("*") if p.is_file()]
+    recorded += [
+        p.read_bytes().decode("latin-1") for p in data.rglob("*") if p.is_file()
+    ]
     recorded.append(tokens.read_text())
     for token in (owner, unknown):
         for text in recorded:

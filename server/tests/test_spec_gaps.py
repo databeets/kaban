@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 from tests.helpers import (
@@ -46,17 +45,6 @@ def post(client: TestClient, path: str, body: Any) -> Any:
     return client.post(path, content=json.dumps(body), headers=JSON)
 
 
-def frontmatter(path: Path) -> dict[str, Any]:
-    loaded = yaml.safe_load(path.read_text().split("---\n")[1])
-    assert isinstance(loaded, dict)
-    return loaded
-
-
-def boards_folder(tmp_path: Path) -> list[str]:
-    folder = tmp_path / "data/boards"
-    return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
-
-
 # boards
 
 
@@ -82,10 +70,10 @@ def test_board_create_refusals_leave_boards_unchanged(
     client: TestClient, tmp_path: Path, body: Any
 ) -> None:
     make_board(client)
-    before, folder = client.get("/api/v1/boards").json(), boards_folder(tmp_path)
+    before, disk = client.get("/api/v1/boards").json(), snapshot(tmp_path)
     assert_error(post(client, "/api/v1/boards", body), 400)
     assert client.get("/api/v1/boards").json() == before
-    assert boards_folder(tmp_path) == folder
+    assert snapshot(tmp_path) == disk
 
 
 def test_duplicate_board_leaves_board_file_unchanged(
@@ -209,43 +197,29 @@ def test_refused_move_leaves_every_card_file_unchanged(
     assert snapshot(tmp_path) == before
 
 
-# files
+# optional fields and budgets
 
 
-def test_unset_fields_are_absent_and_budget_is_a_number(
-    client: TestClient, tmp_path: Path
-) -> None:
+def test_unset_fields_and_budget_is_a_number(client: TestClient) -> None:
     make_board(client)
-    make_card(client)
-    make_card(client, ai_budget_usd=2.5)
-    cards = tmp_path / "data/boards/alpha/cards"
-    assert set(frontmatter(cards / "task-0001.md")) == {
-        "id", "board", "title", "lane", "revision", "lane_revision", "created",
-        "updated",
-    }  # fmt: skip
-    budget = frontmatter(cards / "task-0002.md")["ai_budget_usd"]
-    assert budget == 2.5 and isinstance(budget, float)
+    plain = make_card(client)
+    with_budget = make_card(client, ai_budget_usd=2.5)
+    assert plain["ai_budget_usd"] is None
+    assert with_budget["ai_budget_usd"] == 2.5
+    assert isinstance(with_budget["ai_budget_usd"], float)
 
 
-def test_no_reserved_keys_with_every_field_set(
-    client: TestClient, tmp_path: Path
-) -> None:
+def test_every_field_round_trips_through_api(client: TestClient) -> None:
     make_board(client)
     first = make_card(client)
-    make_card(client, depends_on=[first["id"]], **EVERY_FIELD)
-    for path in (
-        tmp_path / "data/boards/alpha/board.md",
-        tmp_path / "data/boards/alpha/cards/task-0001.md",
-        tmp_path / "data/boards/alpha/cards/task-0002.md",
-    ):
-        assert not {"tags", "aliases", "cssclasses"} & set(frontmatter(path))
+    second = make_card(client, depends_on=[first["id"]], **EVERY_FIELD)
+    read = client.get(f"/api/v1/boards/alpha/cards/{second['id']}").json()
+    for key, value in EVERY_FIELD.items():
+        assert read[key] == value
+    assert read["depends_on"] == [first["id"]]
 
 
-def test_null_optional_fields_are_absent_from_the_file(
-    client: TestClient, tmp_path: Path
-) -> None:
+def test_null_optional_fields_mean_unset(client: TestClient) -> None:
     make_board(client)
     card = make_card(client, type=None, impact=None, depends_on=None)
     assert card["type"] is None and card["impact"] is None and card["depends_on"] == []
-    keys = set(frontmatter(tmp_path / "data/boards/alpha/cards/task-0001.md"))
-    assert not {"type", "impact", "depends_on"} & keys

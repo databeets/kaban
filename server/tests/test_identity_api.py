@@ -43,10 +43,6 @@ def assert_unauthorized(response: Any) -> None:
     assert response.json() == {"error": UNAUTHORIZED_MESSAGE}
 
 
-def card_file(ident: Identity, card: dict[str, Any], board: str = "alpha") -> Path:
-    return ident.data_dir / "boards" / board / "cards" / f"{card['id']}.md"
-
-
 # Identity off changes nothing
 
 
@@ -91,7 +87,7 @@ def test_create_without_a_token(ident: Identity) -> None:
 
 def test_move_with_an_unknown_token(ident: Identity) -> None:
     card = ident.card()
-    before = card_file(ident, card).read_bytes()
+    before = snapshot(ident.data_dir)
     subscriber = ident.subscribe()
     response = ident.client.post(
         f"{CARDS}/{card['id']}/move",
@@ -99,7 +95,7 @@ def test_move_with_an_unknown_token(ident: Identity) -> None:
         headers=bearer(unknown_token()),
     )
     assert_unauthorized(response)
-    assert card_file(ident, card).read_bytes() == before
+    assert snapshot(ident.data_dir) == before
     assert drain(subscriber) == []
 
 
@@ -126,7 +122,7 @@ def test_a_token_in_the_address_is_not_accepted(ident: Identity) -> None:
 
 def test_edits_and_workflow_replacements_need_a_token(ident: Identity) -> None:
     card = ident.card()
-    before = card_file(ident, card).read_bytes()
+    before = snapshot(ident.data_dir)
     workflow_before = ident.client.get("/api/v1/boards/alpha/workflow").json()
     subscriber = ident.subscribe()
     edit = ident.client.patch(
@@ -137,7 +133,7 @@ def test_edits_and_workflow_replacements_need_a_token(ident: Identity) -> None:
     )
     assert_unauthorized(edit)
     assert_unauthorized(replace)
-    assert card_file(ident, card).read_bytes() == before
+    assert snapshot(ident.data_dir) == before
     assert ident.client.get("/api/v1/boards/alpha/workflow").json() == workflow_before
     assert drain(subscriber) == []
 
@@ -514,8 +510,7 @@ def test_the_dispatchers_token_cannot_make_the_owners_decision(
     ident: Identity,
 ) -> None:
     card = docs_card_in(ident, "awaiting-decision")
-    path = card_file(ident, card, "docs")
-    before = path.read_bytes()
+    before = snapshot(ident.data_dir)
     subscriber = ident.subscribe()
     for body in ({"lane": "decided", "actor": "owner"}, {"lane": "decided"}):
         response = ident.client.post(
@@ -524,7 +519,7 @@ def test_the_dispatchers_token_cannot_make_the_owners_decision(
         assert response.status_code == 403
     now = ident.client.get(f"/api/v1/boards/docs/cards/{card['id']}").json()
     assert (now["lane"], now["revision"]) == ("awaiting-decision", card["revision"])
-    assert path.read_bytes() == before
+    assert snapshot(ident.data_dir) == before
     assert drain(subscriber) == []
     # The owner's token makes the decision.
     response = ident.client.post(
@@ -541,10 +536,9 @@ def test_only_an_owners_token_replaces_a_workflow(ident: Identity) -> None:
     open_workflow = document_review()
     for transition in open_workflow["transitions"]:
         transition["by"] = ["owner", "dispatcher", "agent"]
-    file = ident.data_dir / "boards" / "docs" / "workflow.yaml"
     before = (
         ident.client.get("/api/v1/boards/docs/workflow").json(),
-        file.read_bytes(),
+        snapshot(ident.data_dir),
     )
     response = ident.client.put(
         "/api/v1/boards/docs/workflow",
@@ -552,7 +546,10 @@ def test_only_an_owners_token_replaces_a_workflow(ident: Identity) -> None:
         headers=ident.d,
     )
     assert response.status_code == 403
-    after = (ident.client.get("/api/v1/boards/docs/workflow").json(), file.read_bytes())
+    after = (
+        ident.client.get("/api/v1/boards/docs/workflow").json(),
+        snapshot(ident.data_dir),
+    )
     assert after == before
 
 

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from kaban.api import create_app
 from kaban.board_service import BoardService
 from kaban.events import AnyEvent, EventHub, EventIdGenerator, Subscription
-from kaban.markdown_store import MarkdownStore
+from kaban.sqlite_store import SqliteStore
 from kaban.tokens import (
     Entry,
     new_id,
@@ -103,7 +103,7 @@ def build_identity_app(
     data_dir: Path, tokens_file: Path, web_dir: Path | None = None
 ) -> tuple[FastAPI, EventHub]:
     hub = EventHub()
-    service = BoardService(MarkdownStore(data_dir), hub, EventIdGenerator())
+    service = BoardService(SqliteStore(data_dir), hub, EventIdGenerator())
     return create_app(service, hub, web_dir=web_dir, tokens_file=tokens_file), hub
 
 

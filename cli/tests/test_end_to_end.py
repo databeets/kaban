@@ -219,7 +219,6 @@ def as_json(result: Run) -> dict[str, Any]:
 def test_show_and_edit_against_the_real_server(
     capsys: pytest.CaptureFixture[str],
     server_url: str,
-    data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def go(*argv: str) -> Run:
@@ -283,16 +282,6 @@ def test_show_and_edit_against_the_real_server(
     assert go("card", "move", card_id, "propose", "--revision", "3").code == 5
     moved = go("card", "move", card_id, "propose", "--revision", "4")
     assert moved.out == f"{card_id}\tpropose\trevision 5\n"
-
-    # a card file changed by hand: 409 with no card in the error
-    other = as_json(go("card", "add", "Hand", "--body", "x", "--json"))
-    file = data_dir / "boards" / "editing" / "cards" / f"{other['id']}.md"
-    file.write_text(file.read_text(encoding="utf-8") + "by hand\n", encoding="utf-8")
-    conflict = go(
-        "card", "edit", other["id"], "--title", "X", "--revision", "1", "--json"
-    )
-    assert (conflict.code, conflict.out) == (5, "")
-    assert set(json.loads(conflict.err)) == {"error", "status"}
 
 
 def test_watch_receives_an_edit_from_the_real_server(

@@ -13,7 +13,7 @@ from kaban.board_service import (
     InvalidError,
     NotFoundError,
 )
-from kaban.comments import Comment, CommentsFileChanged, CommentThread
+from kaban.comments import Comment, CommentThread
 from kaban.events import CommentedEvent, EventHub, EventIdGenerator, Subscription
 from kaban.identity import ActorClaim, ActorMismatchError
 from kaban.models import Card, NewCard
@@ -23,17 +23,14 @@ OWNER = ActorClaim.unproven("owner")
 
 
 class CommentStore(MemoryStore):
-    """A MemoryStore that counts comment writes and can pretend a hand edit."""
+    """A MemoryStore that counts comment writes."""
 
     def __init__(self) -> None:
         super().__init__()
         self.comment_saves = 0
-        self.hand_edited_comments: set[str] = set()
 
     def add_comment(self, board: str, card_id: str, comment: Comment) -> CommentThread:
         thread = self.comment_thread(board, card_id).added(comment)
-        if card_id in self.hand_edited_comments:
-            raise CommentsFileChanged("changed on the disk")
         self.comment_saves += 1
         self.threads[(board, card_id)] = thread
         return thread
@@ -219,16 +216,6 @@ def test_a_full_card_is_409() -> None:
         with pytest.raises(ConflictError, match="full"):
             await s.add(card)
         assert commented(listener) == []
-
-    run(scenario)
-
-
-def test_a_hand_edited_comments_file_is_409() -> None:
-    async def scenario(s: Setup) -> None:
-        card = await s.card()
-        await s.add(card)
-        s.store.hand_edited_comments.add(card.id)
-        await refused(s, card, ConflictError)
 
     run(scenario)
 

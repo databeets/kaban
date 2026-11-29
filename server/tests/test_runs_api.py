@@ -1,7 +1,9 @@
 """The `card-runs` scenarios through the API, and runs in the other specs."""
 
 import json
+import math
 import re
+import sqlite3
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,6 +12,7 @@ from typing import Any
 import pytest
 
 from kaban.events import Event, RunChanged
+from kaban.sqlite_store import DB_FILE
 from tests.helpers import snapshot
 from tests.runs_helpers import (
     RUN_KEYS,
@@ -128,7 +131,7 @@ def test_shape_of_a_refused_claim(b: Board) -> None:
     body = response.json()
     assert set(body) == {"error", "reason"} and body["error"]
     assert body["reason"] == "not-agent-lane"
-    assert not b.runs_file(card).exists() and events(listener) == []
+    assert b.runs(card) == [] and events(listener) == []
 
 
 def test_card_in_a_done_lane(b: Board) -> None:
@@ -279,12 +282,19 @@ def test_claim_for_a_card_that_does_not_exist(b: Board) -> None:
 
 def test_a_run_leaves_the_card_unchanged(b: Board) -> None:
     card = b.in_propose()
-    before = b.card_file(card).read_bytes()
+    with sqlite3.connect(b.data_dir / DB_FILE) as conn:
+        before = conn.execute(
+            "SELECT * FROM cards WHERE board_key = 'alpha' AND id = ?", (card,)
+        ).fetchone()
     read = b.read(card)
     b.claimed(card)
     b.reported(card, "r1", "done")
     after = b.read(card)
-    assert b.card_file(card).read_bytes() == before
+    with sqlite3.connect(b.data_dir / DB_FILE) as conn:
+        row_after = conn.execute(
+            "SELECT * FROM cards WHERE board_key = 'alpha' AND id = ?", (card,)
+        ).fetchone()
+    assert row_after == before
     assert (after["revision"], after["updated"]) == (2, read["updated"])
 
 
@@ -715,9 +725,17 @@ def test_the_owner_pulls_a_card_back(b: Board) -> None:
         "owner",
     )
     assert run["ended"] == moved["updated"]
-    line = json.loads(b.runs_file(card).read_text().splitlines()[-1])
-    assert (line["state"], line["end_reason"]) == ("failed", "card-moved")
-    assert "lane: inbox" in b.card_file(card).read_text()
+    with sqlite3.connect(b.data_dir / DB_FILE) as conn:
+        run_row = conn.execute(
+            "SELECT state, end_reason FROM runs "
+            "WHERE board_key = 'alpha' AND card_id = ? ORDER BY seq DESC LIMIT 1",
+            (card,),
+        ).fetchone()
+        card_row = conn.execute(
+            "SELECT lane FROM cards WHERE board_key = 'alpha' AND id = ?", (card,)
+        ).fetchone()
+    assert run_row == ("failed", "card-moved")
+    assert card_row == ("inbox",)
 
 
 def test_a_move_within_the_lane_keeps_the_run(b: Board) -> None:
@@ -869,97 +887,75 @@ def test_run_ends_then_the_card_moves(b: Board) -> None:
     assert second.lane == "inbox" and second.id > first.id
 
 
-# The runs file
+# Persistence across restarts
 
 
-def test_no_file_before_the_first_claim_and_the_first_claim_creates_it(
+def test_no_runs_before_the_first_claim_and_the_first_claim_persists_one(
     b: Board,
 ) -> None:
     card = b.in_propose()
-    assert not b.runs_file(card).exists()
+    with sqlite3.connect(b.data_dir / DB_FILE) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM runs WHERE board_key = 'alpha' AND card_id = ?",
+            (card,),
+        ).fetchone() == (0,)
     b.claimed(card)
-    assert b.runs_file(card).is_file()
+    with sqlite3.connect(b.data_dir / DB_FILE) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM runs WHERE board_key = 'alpha' AND card_id = ?",
+            (card,),
+        ).fetchone() == (1,)
 
 
-def test_file_matches_the_runs(b: Board) -> None:
-    card = b.in_propose()
-    b.claimed(card)
-    report = b.reported(card, "r1", "failed")
-    b.moved(card, "inbox")
-    b.moved(card, "propose")
-    second = b.claimed(card, 4)
-    text = b.runs_file(card).read_text()
-    lines = text.split("\n")
-    assert text.endswith("\n") and len(lines) == 3
-    assert [json.loads(line) for line in lines[:2]] == [report, second]
-    assert all(list(json.loads(line)) == RUN_KEYS for line in lines[:2])
+def test_runs_persist_and_match_the_api(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    client, hub = new_board(data_dir)
+    with client:
+        b = Board(client, hub, data_dir)
+        b.board()
+        card = b.in_propose()
+        b.claimed(card)
+        report = b.reported(card, "r1", "failed")
+        b.moved(card, "inbox")
+        b.moved(card, "propose")
+        second = b.claimed(card, 4)
+    client, hub = new_board(data_dir)
+    with client:
+        b = Board(client, hub, data_dir)
+        loaded = b.runs(card)
+        assert loaded == [second, report]
+        assert all(list(run) == RUN_KEYS for run in loaded)
 
 
-def test_line_breaks_in_a_note_in_the_file(b: Board) -> None:
-    card = b.in_propose()
-    b.claimed(card)
+def test_line_breaks_in_a_note_survive_restart(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
     note = "one\ntwo\tthree\u2028four"
-    b.reported(card, "r1", "failed", note=note)
-    text = b.runs_file(card).read_text()
-    assert text.count("\n") == 1 and "\t" not in text and "\u2028" not in text
-    assert json.loads(text)["note"] == note
+    client, hub = new_board(data_dir)
+    with client:
+        b = Board(client, hub, data_dir)
+        b.board()
+        card = b.in_propose()
+        b.claimed(card)
+        b.reported(card, "r1", "failed", note=note)
+    client, hub = new_board(data_dir)
+    with client:
+        b = Board(client, hub, data_dir)
+        assert b.run(card)["note"] == note
 
 
-def test_file_holds_the_outcome(b: Board) -> None:
-    card = b.in_propose()
-    b.claimed(card)
-    done = b.reported(card, "r1", "done")
-    assert json.loads(b.runs_file(card).read_text().splitlines()[-1]) == done
-
-
-def test_report_after_a_hand_edit(b: Board) -> None:
-    card = b.in_propose()
-    b.claimed(card)
-    path = b.runs_file(card)
-    path.write_text(path.read_text().replace('"runner":null', '"runner":"me"'))
-    edited = path.read_text()
-    listener = b.listen()
-    response = b.report(card, "r1", "done")
-    assert response.status_code == 409 and response.json()["reason"] == "file-changed"
-    assert path.read_text() == edited and events(listener) == []
-
-
-def test_runs_file_made_by_hand_for_a_card_without_runs(b: Board) -> None:
-    card = b.in_propose()
-    other = b.in_propose()
-    b.claimed(other)
-    line = b.runs_file(other).read_text().replace(other, card)
-    b.runs_file(card).write_text(line)
-    response = b.claim(card)
-    assert response.status_code == 409 and response.json()["reason"] == "file-changed"
-    assert b.runs_file(card).read_text() == line
-
-
-def test_a_move_that_would_end_a_run_after_a_hand_edit(b: Board) -> None:
-    card = b.in_propose()
-    b.claimed(card)
-    b.runs_file(card).unlink()
-    before = b.card_file(card).read_bytes()
-    listener = b.listen()
-    response = b.move(card, "inbox")
-    assert response.status_code == 409
-    assert set(response.json()) == {"error", "reason"}
-    assert response.json()["reason"] == "file-changed"
-    assert b.card_file(card).read_bytes() == before
-    assert not b.runs_file(card).exists() and events(listener) == []
-    # A move that ends no run is not held up by the runs file.
-    plain = b.in_propose()
-    b.runs_file(plain).write_text("anything\n")
-    assert b.move(plain, "inbox").status_code == 200
-
-
-def test_reads_after_a_hand_edit(b: Board) -> None:
-    card = b.in_propose()
-    b.claimed(card)
-    path = b.runs_file(card)
-    path.write_text(path.read_text().replace('"state":"claimed"', '"state":"done"'))
-    assert b.run(card)["state"] == "claimed"
-    assert b.read(card)["run"]["state"] == "claimed"
+def test_outcome_survives_restart(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    client, hub = new_board(data_dir)
+    with client:
+        b = Board(client, hub, data_dir)
+        b.board()
+        card = b.in_propose()
+        b.claimed(card)
+        done = b.reported(card, "r1", "done")
+    client, hub = new_board(data_dir)
+    with client:
+        b = Board(client, hub, data_dir)
+        assert b.run(card) == done
 
 
 def test_restart_with_an_open_run(tmp_path: Path) -> None:
@@ -993,43 +989,6 @@ def test_restart_with_an_open_run(tmp_path: Path) -> None:
         assert b.claimed(card, revision)["id"] == "r3"
 
 
-def test_a_line_written_by_hand_is_read_at_start(tmp_path: Path) -> None:
-    data_dir = tmp_path / "data"
-    client, hub = new_board(data_dir)
-    with client:
-        b = Board(client, hub, data_dir)
-        b.board()
-        card = b.in_propose()
-        other = b.in_propose()
-        b.claimed(other)
-        b.reported(other, "r1", "failed")
-        line = b.runs_file(other).read_text().replace(other, card)
-    b.runs_file(card).write_text(line)
-    client, hub = new_board(data_dir)
-    with client:
-        b = Board(client, hub, data_dir)
-        assert [run["id"] for run in b.runs(card)] == ["r1"]
-        assert (b.read(card)["run"]["id"], b.read(card)["run"]["state"]) == (
-            "r1",
-            "failed",
-        )
-        assert b.runs_file(card).read_text() == line
-
-
-def test_empty_runs_file(tmp_path: Path) -> None:
-    data_dir = tmp_path / "data"
-    client, hub = new_board(data_dir)
-    with client:
-        b = Board(client, hub, data_dir)
-        b.board()
-        card = b.in_propose()
-    b.runs_file(card).write_bytes(b"")
-    client, hub = new_board(data_dir)
-    with client:
-        b = Board(client, hub, data_dir)
-        assert b.claimed(card)["id"] == "r1"
-
-
 # A move conditional on the visit
 
 
@@ -1052,7 +1011,7 @@ def test_the_card_has_left_the_visit(b: Board) -> None:
     card = b.in_propose()
     b.moved(card, "inbox")
     b.moved(card, "propose")
-    before = b.card_file(card).read_bytes()
+    before = snapshot(b.data_dir)
     listener = b.listen()
     response = b.move(card, "approve", actor="dispatcher", lane_revision=2)
     assert response.status_code == 409
@@ -1060,10 +1019,10 @@ def test_the_card_has_left_the_visit(b: Board) -> None:
     assert set(body) == {"error", "card"}
     assert (body["card"]["lane"], body["card"]["lane_revision"]) == ("propose", 4)
     assert "body" in body["card"]
-    assert b.card_file(card).read_bytes() == before and events(listener) == []
+    assert snapshot(b.data_dir) == before and events(listener) == []
     same_lane = b.move(card, "propose", lane_revision=2)
     assert same_lane.status_code == 409
-    assert b.card_file(card).read_bytes() == before
+    assert snapshot(b.data_dir) == before
 
 
 @pytest.mark.parametrize("value", [1.5, 0, "1", None, True])
@@ -1084,16 +1043,6 @@ def test_workflow_rules_before_a_stale_lane_revision(b: Board) -> None:
         card, "open-for-comment", "docs", actor="agent:writer", lane_revision=7
     )
     assert response.status_code == 403
-
-
-def test_stale_lane_revision_before_a_hand_edited_file(b: Board) -> None:
-    card = b.in_propose()
-    path = b.card_file(card)
-    path.write_text(path.read_text().replace("title: A card", "title: Changed"))
-    changed = path.read_text()
-    response = b.move(card, "approve", lane_revision=1)
-    assert response.status_code == 409 and "card" in response.json()
-    assert path.read_text() == changed
 
 
 # Whoami with identity off
@@ -1198,8 +1147,8 @@ def test_a_cost_of_minus_zero_is_zero(b: Board) -> None:
     )
     assert response.status_code == 200
     assert b'"cost_usd":0,' in response.content
-    assert b'"cost_usd":0,' in b.runs_file(card).read_bytes()
-    assert b"-0.0" not in b.runs_file(card).read_bytes()
+    stored = b.run(card)["cost_usd"]
+    assert stored == 0 and math.copysign(1.0, stored) > 0
 
 
 def test_an_agent_lane_turned_into_another_kind_keeps_its_open_run(b: Board) -> None:

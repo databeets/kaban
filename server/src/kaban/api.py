@@ -4,7 +4,8 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -402,6 +403,14 @@ def create_app(
     tokens_file: TokensPath | None = None,
 ) -> FastAPI:
     """The app. With `tokens_file` set, identity is on for every write."""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            service.close()
+
     app = KabanApp(
         title="Kaban",
         version="0.1.0",
@@ -410,6 +419,7 @@ def create_app(
         openapi_url="/api/openapi.json",
         redoc_url=None,
         redirect_slashes=False,
+        lifespan=lifespan,
     )
     identity_on = tokens_file is not None
     app.identity_on = identity_on

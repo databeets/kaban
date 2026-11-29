@@ -19,8 +19,6 @@ from kaban.workflow import (
     workflow_json,
 )
 from tests.workflow_helpers import (
-    DOCUMENT_REVIEW_FILE,
-    FACTORY_FILE,
     document_review,
     factory,
 )
@@ -526,10 +524,8 @@ def test_default_workflow_allows_every_move_to_every_actor(actor: str) -> None:
 # The example files
 
 
-def test_example_files_load_through_the_file_loader() -> None:
-    from kaban.workflow_file import workflow_from_text
-
-    docs = workflow_from_text(DOCUMENT_REVIEW_FILE.read_text(encoding="utf-8"))
+def test_example_files_parse_cleanly() -> None:
+    docs = parse_workflow(document_review())
     assert docs.slugs == (
         "drafted",
         "open-for-comment",
@@ -537,7 +533,7 @@ def test_example_files_load_through_the_file_loader() -> None:
         "awaiting-decision",
         "decided",
     )
-    build = workflow_from_text(FACTORY_FILE.read_text(encoding="utf-8"))
+    build = parse_workflow(factory())
     assert build.slugs == (
         "backlog",
         "inbox",

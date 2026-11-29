@@ -4,10 +4,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
-from kaban.frontmatter import FileFormatError, card_from_text, card_to_text
 from kaban.models import Card, InvalidValue, card_json
 from tests.helpers import (
     OWNER,
@@ -36,11 +34,6 @@ def a_card(**fields: Any) -> Card:
     return Card(**{**plain, **fields})
 
 
-def frontmatter(path: Path) -> dict[str, Any]:
-    data: dict[str, Any] = yaml.safe_load(path.read_text().split("---\n")[1])
-    return data
-
-
 # The domain
 
 
@@ -65,31 +58,6 @@ def test_card_json_has_previous_lane_after_lane_revision() -> None:
     assert card_json(a_card(), with_body=False)["previous_lane"] is None
 
 
-# The file format
-
-
-def test_file_has_previous_lane_after_lane_revision_when_set() -> None:
-    card = a_card(lane="propose", previous_lane="inbox")
-    text = card_to_text(card)
-    lines = text.split("\n")
-    assert lines[lines.index("lane_revision: 2") + 1] == "previous_lane: inbox"
-    assert card_from_text(text) == card
-
-
-def test_file_without_previous_lane_reads_as_null() -> None:
-    text = card_to_text(a_card())
-    assert "previous_lane" not in text
-    assert card_from_text(text).previous_lane is None
-
-
-def test_previous_lane_null_in_a_file_is_refused() -> None:
-    text = card_to_text(a_card()).replace(
-        "lane_revision: 2\n", "lane_revision: 2\nprevious_lane: null\n"
-    )
-    with pytest.raises(FileFormatError):
-        card_from_text(text)
-
-
 # Over HTTP
 
 
@@ -98,7 +66,7 @@ def test_new_card_has_no_previous_lane(client: TestClient) -> None:
     assert make_card(client)["previous_lane"] is None
 
 
-def test_a_move_records_the_lane_left(client: TestClient, tmp_path: Path) -> None:
+def test_a_move_records_the_lane_left(client: TestClient) -> None:
     make_board(client)
     card = make_card(client)
     first = move(client, card, "propose").json()
@@ -128,16 +96,14 @@ def test_an_edit_keeps_the_previous_lane(client: TestClient) -> None:
     assert edited["previous_lane"] == "inbox"
 
 
-def test_previous_lane_cannot_be_set_on_create(
-    client: TestClient, tmp_path: Path
-) -> None:
+def test_previous_lane_cannot_be_set_on_create(client: TestClient) -> None:
     make_board(client)
     response = client.post(
         "/api/v1/boards/alpha/cards",
         json={"title": "A", **OWNER, "previous_lane": "verify"},
     )
     assert_error(response, 400)
-    assert not list((tmp_path / "data/boards/alpha/cards").glob("*.md"))
+    assert client.get("/api/v1/boards/alpha/cards").json()["cards"] == []
 
 
 def test_previous_lane_cannot_be_set_by_an_edit(
@@ -164,40 +130,19 @@ def test_move_cannot_set_previous_lane(client: TestClient) -> None:
     assert_error(response, 400)
 
 
-def test_file_after_a_move(client: TestClient, tmp_path: Path) -> None:
-    make_board(client)
-    card = make_card(client)
-    path = tmp_path / f"data/boards/alpha/cards/{card['id']}.md"
-    assert "previous_lane" not in frontmatter(path)
-    move(client, card, "verify")
-    data = frontmatter(path)
-    assert set(data) == {
-        "id", "board", "title", "lane", "revision", "lane_revision", "previous_lane",
-        "created", "updated",
-    }  # fmt: skip
-    assert (data["lane"], data["previous_lane"]) == ("verify", "inbox")
-
-
-def test_old_card_file_reads_as_no_previous_lane_and_is_not_rewritten(
-    tmp_path: Path,
-) -> None:
+def test_previous_lane_survives_restart(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     with TestClient(build_app(data_dir), base_url="http://localhost") as client:
         make_board(client)
         card = make_card(client)
         move(client, card, "propose")
         move(client, card, "verify")
-    # As a server from before this change wrote it: no `previous_lane` key.
-    path = data_dir / f"boards/alpha/cards/{card['id']}.md"
-    path.write_text(path.read_text().replace("previous_lane: propose\n", ""))
-    before = snapshot(data_dir)
     with TestClient(build_app(data_dir), base_url="http://localhost") as client:
         read = client.get(f"/api/v1/boards/alpha/cards/{card['id']}").json()
         listed = client.get("/api/v1/boards/alpha/cards").json()["cards"]
     assert (read["lane"], read["revision"], read["previous_lane"]) == (
         "verify",
         3,
-        None,
+        "propose",
     )
-    assert listed[0]["previous_lane"] is None
-    assert snapshot(data_dir) == before
+    assert listed[0]["previous_lane"] == "propose"

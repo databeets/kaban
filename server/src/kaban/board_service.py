@@ -1,7 +1,6 @@
 """The operations on boards and cards. Every write runs under one lock."""
 
 import asyncio
-import contextlib
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -10,7 +9,6 @@ from typing import Any
 
 from kaban.comments import (
     Comment,
-    CommentsFileChanged,
     CommentsFull,
     CommentThread,
     QuestionAnswered,
@@ -29,14 +27,10 @@ from kaban.identity import ActorClaim
 from kaban.models import (
     EDITABLE_FIELDS,
     Board,
-    BoardFolderNotEmpty,
     Card,
     CardChanges,
-    CardFileChanged,
-    CardIdTaken,
     InvalidValue,
     NewCard,
-    WorkflowFileChanged,
     card_json,
     format_timestamp,
     utc_now,
@@ -44,7 +38,6 @@ from kaban.models import (
 from kaban.overview import DEFAULT_LIMIT, HeldCard, compute_overview
 from kaban.runs import (
     BLOCKED,
-    FILE_CHANGED,
     LANE_REVISION,
     NOT_AGENT_LANE,
     RUN_ENDED,
@@ -52,7 +45,6 @@ from kaban.runs import (
     Run,
     RunHistory,
     RunRefusal,
-    RunsFileChanged,
     check_report,
     check_reporter,
     may_report,
@@ -166,6 +158,9 @@ class BoardService:
         self._now = now
         self._lock = asyncio.Lock()
 
+    def close(self) -> None:
+        self._store.close()
+
     def list_boards(self) -> list[Board]:
         return self._store.list_boards()
 
@@ -256,13 +251,8 @@ class BoardService:
             self._check_dependencies(board, new.depends_on)
             name = self._resolve(actor)
             stamp = format_timestamp(self._now())
-            while True:
-                card = self._new_card(board, new, stamp)
-                try:
-                    await self._save_card(card)
-                    break
-                except CardIdTaken:
-                    continue  # a file appeared for that id; the store skips it now
+            card = self._new_card(board, new, stamp)
+            await self._save_card(card)
             self._publish(card, from_lane=None, actor=name)
             return card
 
@@ -322,7 +312,6 @@ class BoardService:
                 self._check_dependencies(board, edited.depends_on, edited_card=card_id)
             name = self._resolve(actor)
             self._check_revision(card, revision)
-            self._check_card_file(board, card_id)
             changed = sorted(
                 name for name, value in changes.items() if getattr(card, name) != value
             )
@@ -357,11 +346,10 @@ class BoardService:
         The checks run in the order of the "Order of checks" spec: a malformed
         move (400), then the workflow's rules (409 for no transition, then 403
         for the wrong kind of actor), then the conflicts (a stale revision or
-        lane revision, a hand-edited card file, a hand-edited runs file).
+        lane revision).
 
         A move to another lane ends the card's open run, if it has one, in the
-        same step: the runs file is written first, then the card file, and
-        `run.changed` is published before `card.moved`.
+        same transaction, and `run.changed` is published before `card.moved`.
         """
         async with self._lock:
             card = self.get_card(board, card_id)
@@ -374,16 +362,10 @@ class BoardService:
                 self._check_revision(card, revision)
             if lane_revision is not None and lane_revision != card.lane_revision:
                 raise StaleLaneRevisionError(card, self.visit_run(card))
-            # Before the no-op: a hand-edited card blocks every move, even one
-            # that would change nothing.
-            self._check_card_file(board, card_id)
             if card.lane == lane:
                 return card
             stamp = format_timestamp(self._now())
             ending = self._store.get_runs(board, card_id).end_for_move(name, stamp)
-            if ending is not None:
-                # Both files are checked before either is written.
-                self._check_runs_file(board, card_id)
             moved = self._build(
                 lambda: replace(
                     card,
@@ -405,23 +387,9 @@ class BoardService:
     async def _move_ending_run(
         self, moved: Card, ending: tuple[RunHistory, Run], actor: str
     ) -> None:
-        """Write the ended run, then the moved card; publish only if both succeed.
-
-        The runs file goes first: a crash between the two writes leaves the run
-        `failed` and the card in its lane, which a restart accepts and which
-        never lets the same visit run twice. If saving the card fails in-process,
-        the runs file is rolled back before the error propagates, and no event
-        is published unless both writes succeed.
-        """
-        prior = self._store.get_runs(moved.board, moved.id)
+        """Persist the ended run and moved card atomically; publish only on success."""
         history, run = ending
-        await self._save_runs(moved.board, moved.id, history)
-        try:
-            await self._save_card(moved)
-        except BaseException:
-            with contextlib.suppress(Exception):
-                await self._save_runs(moved.board, moved.id, prior)
-            raise
+        self._store.save_move_with_runs(moved, history)
         self._publish_run(run, at=moved.updated, actor=actor)
 
     async def replace_workflow(
@@ -430,8 +398,8 @@ class BoardService:
         """Make `workflow` the board's workflow; only an owner may.
 
         In order: 403 for an actor who is not an owner under the current
-        workflow, 409 with the lanes that hold cards and would disappear, 409
-        for a workflow file changed by hand, then the no-op, then the write.
+        workflow, 409 with the lanes that hold cards and would disappear, then
+        the no-op, then the write.
         """
         async with self._lock:
             self.get_board(board)
@@ -450,19 +418,9 @@ class BoardService:
             ]
             if missing:
                 raise LanesInUseError(missing)
-            # Checked here, before the no-op, so that sending the same workflow
-            # after a hand edit is refused too; `save_workflow` checks again
-            # because the store never overwrites, whoever calls it.
-            try:
-                self._store.check_workflow_file(board)
-            except WorkflowFileChanged as error:
-                raise ConflictError(str(error)) from None
             if workflow == current:
                 return current
-            try:
-                self._store.save_workflow(board, workflow)
-            except WorkflowFileChanged as error:
-                raise ConflictError(str(error)) from None
+            self._store.save_workflow(board, workflow)
             self._hub.publish(
                 WorkflowReplaced(
                     id=self._event_ids.next_id(),
@@ -519,15 +477,8 @@ class BoardService:
             )
             try:
                 thread.added(comment)
-                # As for an edit or a move: a card file changed by hand blocks it.
-                self._store.check_card_file(board, card_id)
                 thread = self._store.add_comment(board, card_id, comment)
-            except (
-                QuestionAnswered,
-                CommentsFull,
-                CardFileChanged,
-                CommentsFileChanged,
-            ) as error:
+            except (QuestionAnswered, CommentsFull) as error:
                 raise ConflictError(str(error)) from None
             self._hub.publish(
                 CommentedEvent(
@@ -589,23 +540,10 @@ class BoardService:
     # write moved to a thread) can be used inside the writer lock, which is what
     # keeps the check, the id and the save together.
     async def _save_board(self, board: Board, workflow: Workflow | None) -> None:
-        try:
-            self._store.save_board(board, workflow)
-        except (BoardFolderNotEmpty, WorkflowFileChanged) as error:
-            raise ConflictError(str(error)) from None
+        self._store.save_board(board, workflow)
 
     async def _save_card(self, card: Card) -> None:
-        try:
-            self._store.save_card(card)
-        except CardFileChanged as error:
-            raise ConflictError(str(error)) from None
-
-    def _check_card_file(self, board: str, card_id: str) -> None:
-        """Refuse before anything is decided if a person changed the card's file."""
-        try:
-            self._store.check_card_file(board, card_id)
-        except CardFileChanged as error:
-            raise ConflictError(str(error)) from None
+        self._store.save_card(card)
 
     @staticmethod
     def _check_changes(changes: CardChanges) -> None:
@@ -771,7 +709,6 @@ class BoardService:
                 )
             if history.is_full:
                 self._claim(history, claim)  # raises the `runs-full` refusal
-            self._check_runs_file(board, card_id)
             claimed, run = self._claim(history, claim)
             await self._save_runs(board, card_id, claimed)
             self._publish_run(run, at=run.claimed, actor=name)
@@ -816,7 +753,6 @@ class BoardService:
                     RUN_ENDED,
                     f"run {run_id} has ended ({run.state}) and is never reopened",
                 )
-            self._check_runs_file(board, card_id)
             history = self._store.get_runs(board, card_id)
             stamp = format_timestamp(self._now())
             try:
@@ -857,19 +793,8 @@ class BoardService:
                 return dependency
         return None
 
-    def _check_runs_file(self, board: str, card_id: str) -> None:
-        """409 `file-changed` if a person changed the card's runs file, for a
-        claim, a report and a move that would end the card's open run."""
-        try:
-            self._store.check_runs_file(board, card_id)
-        except RunsFileChanged as error:
-            raise RunConflict(FILE_CHANGED, str(error)) from None
-
     async def _save_runs(self, board: str, card_id: str, history: RunHistory) -> None:
-        try:
-            self._store.save_runs(board, card_id, history)
-        except RunsFileChanged as error:
-            raise RunConflict(FILE_CHANGED, str(error)) from None
+        self._store.save_runs(board, card_id, history)
 
     def _publish_run(self, run: Run, at: str, actor: str) -> None:
         self._hub.publish(

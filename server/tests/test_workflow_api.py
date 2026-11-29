@@ -2,20 +2,21 @@
 
 import copy
 import json
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from kaban.events import EventHub, Subscription
 from kaban.requests import BoardCreate, WorkflowReplace
+from kaban.sqlite_store import DB_FILE
 from kaban.workflow import DEFAULT_WORKFLOW, workflow_json
 from tests.helpers import OWNER, assert_error, build_app_and_hub, make_board, snapshot
-from tests.workflow_helpers import DOCUMENT_REVIEW_FILE, document_review, factory
+from tests.workflow_helpers import document_review, factory
 
 DEFAULT_IN_FULL = workflow_json(DEFAULT_WORKFLOW)
 JSON = {"Content-Type": "application/json"}
@@ -79,8 +80,14 @@ class Api:
             json={"actor": actor, "workflow": workflow},
         )
 
-    def file(self, board: str) -> Path:
-        return self.data_dir / "boards" / board / "workflow.yaml"
+    def stored_workflow(self, board: str) -> str | None:
+        with sqlite3.connect(self.data_dir / DB_FILE) as conn:
+            row = conn.execute(
+                "SELECT workflow_json FROM boards WHERE key = ?", (board,)
+            ).fetchone()
+            assert row is not None
+            value: str | None = row[0]
+            return value
 
     def boards(self) -> list[str]:
         listed = self.client.get("/api/v1/boards").json()["boards"]
@@ -555,8 +562,7 @@ def test_document_review_from_draft_to_decision(api: Api) -> None:
         ("revising", "awaiting-decision"),
         ("awaiting-decision", "decided"),
     ]
-    path = api.data_dir / f"boards/docs/cards/{card['id']}.md"
-    assert "lane: decided\n" in path.read_text()
+    assert api.read(card)["lane"] == "decided"
 
 
 def test_sent_back_for_another_round_of_comments(api: Api) -> None:
@@ -677,17 +683,15 @@ def test_default_board_adopts_the_factory_example(api: Api) -> None:
     api.walk(api.card("alpha"), ("propose", "owner"))
     api.card("alpha")
     cards = api.client.get("/api/v1/boards/alpha/cards").json()
-    before = {
-        path: data for path, data in snapshot(api.data_dir).items() if "/cards/" in path
-    }
+    with sqlite3.connect(api.data_dir / DB_FILE) as conn:
+        before = conn.execute("SELECT * FROM cards ORDER BY seq").fetchall()
     api.events()
     response = api.replace("alpha", factory())
     assert response.status_code == 200
     assert response.json() == api.workflow("alpha").json()
     assert response.json()["lanes"][0]["slug"] == "backlog"
-    after = {
-        path: data for path, data in snapshot(api.data_dir).items() if "/cards/" in path
-    }
+    with sqlite3.connect(api.data_dir / DB_FILE) as conn:
+        after = conn.execute("SELECT * FROM cards ORDER BY seq").fetchall()
     assert after == before
     assert api.client.get("/api/v1/boards/alpha/cards").json() == cards
     [event] = api.events()
@@ -704,7 +708,7 @@ def test_new_rules_apply_at_once(api: Api) -> None:
 def test_invalid_replacement(api: Api) -> None:
     api.board("docs", document_review())
     workflow = api.workflow("docs").json()
-    file_before = api.file("docs").read_bytes()
+    stored_before = api.stored_workflow("docs")
     no_done = changed(lambda d: lane_of(d, "decided").update(kind="queue"))
     for body in (
         {**OWNER, "workflow": no_done},
@@ -716,13 +720,14 @@ def test_invalid_replacement(api: Api) -> None:
         response = api.client.put("/api/v1/boards/docs/workflow", json=body)
         assert_error(response, 400)
     assert api.workflow("docs").json() == workflow
-    assert api.file("docs").read_bytes() == file_before
+    assert api.stored_workflow("docs") == stored_before
     assert api.events() == []
 
 
 def test_replacement_on_an_unknown_board(api: Api) -> None:
+    before = snapshot(api.data_dir)
     assert_error(api.replace("nosuch", document_review()), 404)
-    assert not (api.data_dir / "boards/nosuch").exists()
+    assert snapshot(api.data_dir) == before
 
 
 def test_replacement_would_remove_lanes_with_cards(api: Api) -> None:
@@ -740,7 +745,7 @@ def test_replacement_would_remove_lanes_with_cards(api: Api) -> None:
     assert isinstance(body["error"], str) and body["error"]
     assert body["lanes"] == ["implement", "verify"]
     assert api.workflow("alpha").json() == DEFAULT_IN_FULL
-    assert not api.file("alpha").exists()
+    assert api.stored_workflow("alpha") is None
     assert api.events() == []
 
 
@@ -754,42 +759,45 @@ def test_an_empty_lane_may_go(api: Api) -> None:
 def test_agent_replaces_the_rules(api: Api) -> None:
     api.board("docs", document_review())
     workflow = api.workflow("docs").json()
-    file_before = api.file("docs").read_bytes()
+    stored_before = api.stored_workflow("docs")
     everyone = document_review()
     for row in everyone["transitions"]:
         row["by"] = ["owner", "dispatcher", "agent"]
     assert_error(api.replace("docs", everyone, "agent:writer"), 403)
     assert api.workflow("docs").json() == workflow
-    assert api.file("docs").read_bytes() == file_before
+    assert api.stored_workflow("docs") == stored_before
     assert api.events() == []
 
 
 def test_same_workflow_again(api: Api) -> None:
     api.board("docs", document_review())
-    file_before = api.file("docs").read_bytes()
+    before = snapshot(api.data_dir)
     response = api.replace("docs", document_review())
     assert response.status_code == 200
     assert response.json() == api.workflow("docs").json()
     # What GET returns can be sent back as is, and changes nothing either.
     assert api.replace("docs", api.workflow("docs").json()).status_code == 200
-    assert api.file("docs").read_bytes() == file_before
+    assert snapshot(api.data_dir) == before
     assert api.events() == []
 
 
 def test_the_default_sent_to_a_default_board_writes_nothing(api: Api) -> None:
     make_board(api.client)
+    before = snapshot(api.data_dir)
     assert api.replace("alpha", DEFAULT_IN_FULL).status_code == 200
-    assert not api.file("alpha").exists()
+    assert api.stored_workflow("alpha") is None
+    assert snapshot(api.data_dir) == before
     assert api.events() == []
 
 
-# The workflow file
+# Persistence
 
 
-def test_create_writes_the_workflow_file(api: Api) -> None:
+def test_create_persists_the_workflow(api: Api) -> None:
     api.board("docs", document_review())
-    assert (api.data_dir / "boards/docs/board.md").is_file()
-    data = yaml.safe_load(api.file("docs").read_text())
+    raw = api.stored_workflow("docs")
+    assert raw is not None
+    data = json.loads(raw)
     assert set(data) <= {"start", "lanes", "transitions", "actors"}
     assert {"start", "lanes", "transitions"} <= set(data)
     assert data["start"] == "drafted"
@@ -798,41 +806,20 @@ def test_create_writes_the_workflow_file(api: Api) -> None:
     ]
 
 
-def test_replacement_rewrites_the_file(api: Api) -> None:
+def test_replacement_updates_persisted_workflow(api: Api) -> None:
     api.board("docs", document_review())
     renamed = changed(lambda d: lane_of(d, "revising").update(name="Rewriting"))
     assert api.replace("docs", renamed).status_code == 200
-    data = yaml.safe_load(api.file("docs").read_text())
+    raw = api.stored_workflow("docs")
+    assert raw is not None
+    data = json.loads(raw)
     assert lane_of(data, "revising")["name"] == "Rewriting"
 
 
-def test_no_file_for_the_default_workflow(api: Api) -> None:
+def test_default_workflow_stored_as_null(api: Api) -> None:
     make_board(api.client)
     api.walk(api.card("alpha"), ("propose", "owner"))
-    assert sorted(p.name for p in (api.data_dir / "boards/alpha").iterdir()) == [
-        "board.md",
-        "cards",
-    ]
-
-
-def test_replacement_after_a_hand_edit(api: Api) -> None:
-    api.board("docs", document_review())
-    workflow = api.workflow("docs").json()
-    path = api.file("docs")
-    edited = path.read_text().replace("name: Revising", "name: Rewriting")
-    path.write_text(edited)
-    assert_error(api.replace("docs", document_review()), 409)
-    assert path.read_text() == edited
-    assert api.workflow("docs").json() == workflow
-    assert api.events() == []
-
-
-def test_hand_made_file_on_a_default_board(api: Api) -> None:
-    make_board(api.client)
-    path = api.file("alpha")
-    path.write_text("start: mine\n")
-    assert_error(api.replace("alpha", factory()), 409)
-    assert path.read_text() == "start: mine\n"
+    assert api.stored_workflow("alpha") is None
 
 
 def test_workflows_survive_a_restart(tmp_path: Path) -> None:
@@ -850,17 +837,13 @@ def test_workflows_survive_a_restart(tmp_path: Path) -> None:
         )
         make_board(client)
         read = client.get("/api/v1/boards/docs/workflow").json()
-    # A person copies an example over a default board with no cards.
-    (data_dir / "boards/alpha/workflow.yaml").write_bytes(
-        DOCUMENT_REVIEW_FILE.read_bytes()
-    )
     app, _ = build_app_and_hub(data_dir)
     with TestClient(app, base_url="http://localhost") as client:
         assert client.get("/api/v1/boards/docs/workflow").json() == read
-        hand = client.get("/api/v1/boards/alpha/workflow").json()
-        assert hand["start"] == "drafted"
-        assert all(set(lane) == LANE_KEYS for lane in hand["lanes"])
-        assert hand["lanes"][0]["skill"] is None
+        default = client.get("/api/v1/boards/alpha/workflow").json()
+        assert default == DEFAULT_IN_FULL
+        assert all(set(lane) == LANE_KEYS for lane in default["lanes"])
+        assert default["lanes"][0]["skill"] is None
 
 
 # 5.3 request safety and the order of checks
@@ -875,7 +858,7 @@ def test_plain_text_workflow_replacement_is_refused(api: Api) -> None:
     )
     assert_error(response, 415)
     assert api.workflow("alpha").json() == DEFAULT_IN_FULL
-    assert not api.file("alpha").exists() and api.events() == []
+    assert api.stored_workflow("alpha") is None and api.events() == []
 
 
 def test_foreign_origin_on_a_workflow_replacement(api: Api) -> None:
@@ -887,7 +870,7 @@ def test_foreign_origin_on_a_workflow_replacement(api: Api) -> None:
     )
     assert_error(response, 403)
     assert api.workflow("alpha").json() == DEFAULT_IN_FULL
-    assert not api.file("alpha").exists()
+    assert api.stored_workflow("alpha") is None
 
 
 def test_workflow_replacement_from_the_web_app_development_server(api: Api) -> None:
@@ -955,17 +938,6 @@ def test_the_workflow_rules_before_a_stale_revision(api: Api) -> None:
     assert stale.status_code == 409 and "card" in stale.json()
 
 
-def test_the_workflow_rules_before_a_hand_edited_card(api: Api) -> None:
-    card = docs_with_card(api)
-    path = api.data_dir / f"boards/docs/cards/{card['id']}.md"
-    path.write_text(path.read_text().replace("title: Review", "title: Mine"))
-    assert_error(api.move(card, "decided", "owner"), 409)
-    assert_error(api.move(card, "open-for-comment", "agent:writer"), 403)
-    response = api.move(card, "open-for-comment", "owner")
-    assert_error(response, 409)
-    assert "changed" in response.json()["error"]
-
-
 def test_non_owner_before_lanes_that_hold_cards(api: Api) -> None:
     make_board(api.client)
     api.walk(api.card("alpha"), ("implement", "owner"))
@@ -976,13 +948,6 @@ def test_non_owner_before_lanes_that_hold_cards(api: Api) -> None:
 def test_invalid_definition_before_the_owner_check(api: Api) -> None:
     api.board("docs", document_review())
     assert_error(api.replace("docs", docs_example(start="nowhere"), "agent"), 400)
-
-
-def test_lanes_that_hold_cards_before_a_hand_edited_file(api: Api) -> None:
-    make_board(api.client)
-    api.walk(api.card("alpha"), ("implement", "owner"))
-    api.file("alpha").write_text("start: mine\n")
-    assert set(api.replace("alpha", document_review()).json()) == {"error", "lanes"}
 
 
 # OpenAPI
@@ -1052,79 +1017,21 @@ def test_the_answers_match_the_described_full_form(api: Api) -> None:
         assert set(row) == set(components["TransitionOut"]["properties"])
 
 
-# 4.6 a leftover workflow file blocks a board create
-
-
-@pytest.mark.parametrize("given", ["with a workflow", "without"])
-def test_a_leftover_workflow_file_blocks_a_create(api: Api, given: str) -> None:
-    path = api.file("gamma")
-    path.parent.mkdir(parents=True)
-    path.write_text("start: mine\n")
-    workflow = document_review() if given == "with a workflow" else None
-    response = api.board("gamma", workflow)
-    assert_error(response, 409)
-    assert "gamma" not in api.boards()
-    assert not (api.data_dir / "boards/gamma/board.md").exists()
-    assert path.read_text() == "start: mine\n"
-    assert api.events() == []
-
-
 # 4.7 the order of refusals for a replacement
-
-
-def hand_edit(api: Api, board: str) -> str:
-    path = api.file(board)
-    edited = path.read_text().replace("name: Revising", "name: Rewriting")
-    path.write_text(edited)
-    return edited
 
 
 def test_non_owner_comes_before_everything_else(api: Api) -> None:
     docs_with_card(api)
+    before = snapshot(api.data_dir)
     # Changes nothing: still 403 for a non-owner.
     assert_error(api.replace("docs", document_review(), "agent:writer"), 403)
-    edited = hand_edit(api, "docs")
-    # A hand-edited file, and lanes in use: still 403.
+    # Lanes in use: still 403 for a non-owner.
     assert_error(api.replace("docs", factory(), "agent:writer"), 403)
-    assert_error(api.replace("docs", document_review(), "agent:writer"), 403)
-    assert api.file("docs").read_text() == edited
+    assert snapshot(api.data_dir) == before
     # But a malformed body is 400 before any of it.
     assert_error(
         api.replace("docs", docs_example(start="nowhere"), "agent:writer"), 400
     )
-
-
-def test_lanes_in_use_before_a_hand_edited_file(api: Api) -> None:
-    docs_with_card(api)  # a card in drafted
-    edited = hand_edit(api, "docs")
-    renamed = document_review()
-    lane_of(renamed, "drafted")["slug"] = "draft"
-    renamed["start"] = "draft"
-    renamed["transitions"][0]["from"] = "draft"
-    response = api.replace("docs", renamed)
-    assert response.status_code == 409 and response.json()["lanes"] == ["drafted"]
-    assert api.file("docs").read_text() == edited
-
-
-def test_a_hand_edited_file_refuses_even_a_replacement_that_changes_nothing(
-    api: Api,
-) -> None:
-    api.board("docs", document_review())
-    edited = hand_edit(api, "docs")
-    response = api.replace("docs", document_review())
-    assert_error(response, 409)
-    assert "lanes" not in response.json()
-    assert api.file("docs").read_text() == edited
-    assert api.events() == []
-
-
-def test_a_written_file_has_the_quoting_the_spec_requires(api: Api) -> None:
-    data = document_review()
-    lane_of(data, "drafted")["name"] = "No"
-    lane_of(data, "revising")["runner"] = "y"
-    assert api.board("docs", data).status_code == 201
-    text = api.file("docs").read_text()
-    assert 'name: "No"' in text and 'runner: "y"' in text
 
 
 # 5.6 PUT outside the API space goes through the safety checks

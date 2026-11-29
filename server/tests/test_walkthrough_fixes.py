@@ -1,6 +1,7 @@
 """Tests for the fixes that followed the guided read of the code."""
 
 import asyncio
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -16,8 +17,8 @@ from kaban.board_service import BoardService, InvalidError
 from kaban.config import ConfigError, load_settings
 from kaban.events import EventHub, EventIdGenerator
 from kaban.identity import ActorClaim
-from kaban.markdown_store import MarkdownStore
 from kaban.models import Board, Card, InvalidValue, NewCard, StoreError
+from kaban.sqlite_store import DB_FILE, SqliteStore
 from tests.helpers import (
     assert_error,
     build_app,
@@ -84,9 +85,9 @@ def plain_card(**changes: Any) -> Card:
 
 
 def populated(tmp_path: Path) -> Path:
-    store = MarkdownStore(tmp_path)
-    store.save_board(Board("alpha", "Alpha", "2026-11-27T18:02:11Z"))
-    store.save_card(plain_card(title="One"))
+    with SqliteStore(tmp_path) as store:
+        store.save_board(Board("alpha", "Alpha", "2026-11-27T18:02:11Z"))
+        store.save_card(plain_card(title="One"))
     return tmp_path
 
 
@@ -121,8 +122,9 @@ def test_hidden_entries_are_ignored_and_left_alone(tmp_path: Path, hidden: str) 
 
 def test_empty_hidden_folder_does_not_stop_the_start(tmp_path: Path) -> None:
     populated(tmp_path)
-    (tmp_path / "boards" / ".obsidian").mkdir()
-    assert [b.key for b in MarkdownStore(tmp_path).list_boards()] == ["alpha"]
+    (tmp_path / "boards" / ".obsidian").mkdir(parents=True)
+    with SqliteStore(tmp_path) as store:
+        assert [b.key for b in store.list_boards()] == ["alpha"]
 
 
 # 9.4 whitespace-only actor
@@ -191,7 +193,7 @@ def test_repeated_keys_are_refused(client: TestClient, tmp_path: Path) -> None:
 
 
 def make_service(data_dir: Path) -> BoardService:
-    return BoardService(MarkdownStore(data_dir), EventHub(), EventIdGenerator())
+    return BoardService(SqliteStore(data_dir), EventHub(), EventIdGenerator())
 
 
 BAD_NEW_CARDS: list[dict[str, Any]] = [
@@ -237,8 +239,8 @@ def test_service_refuses_bad_cards_and_nothing_is_written(
             service.create_card("alpha", NewCard(**fields), ActorClaim.unproven("me"))
         )
     assert snapshot(tmp_path) == before
-    reloaded = MarkdownStore(tmp_path)
-    assert [c.id for c in reloaded.list_cards("alpha")] == ["task-0001"]
+    with SqliteStore(tmp_path) as reloaded:
+        assert [c.id for c in reloaded.list_cards("alpha")] == ["task-0001"]
 
 
 @pytest.mark.parametrize("actor", ["", "   ", "a\nb", "a\x00", "a b"])
@@ -279,7 +281,8 @@ def test_service_refuses_bad_lanes_and_the_data_directory_still_loads(
             service.move_card("alpha", card.id, lane, ActorClaim.unproven("me"))
         )
     assert snapshot(tmp_path) == before
-    assert MarkdownStore(tmp_path).get_card("alpha", card.id) == card
+    with SqliteStore(tmp_path) as reloaded:
+        assert reloaded.get_card("alpha", card.id) == card
 
 
 @pytest.mark.parametrize("key", ["", "a", "Alpha", "1abc", "al-pha", "a" * 21])
@@ -348,9 +351,9 @@ def test_every_field_at_its_limits_survives_a_reload(tmp_path: Path) -> None:
         saved[-1] = asyncio.run(
             service.move_card(board, saved[-1].id, lane, ActorClaim.unproven("me"))
         )
-    reloaded = MarkdownStore(tmp_path)
-    assert reloaded.list_cards(board) == saved
-    assert reloaded.get_board(board) == service.get_board(board)
+    with SqliteStore(tmp_path) as reloaded:
+        assert reloaded.list_cards(board) == saved
+        assert reloaded.get_board(board) == service.get_board(board)
 
 
 # 9.8 imports without Pydantic
@@ -358,9 +361,9 @@ def test_every_field_at_its_limits_survives_a_reload(tmp_path: Path) -> None:
 
 def test_domain_and_storage_import_without_pydantic() -> None:
     code = (
-        "import sys, kaban.config, kaban.lanes, kaban.markdown_store, "
+        "import sys, kaban.config, kaban.lanes, kaban.sqlite_store, "
         "kaban.board_service, kaban.store, kaban.models, kaban.text, "
-        "kaban.events, kaban.frontmatter, kaban.runs, kaban.overview\n"
+        "kaban.events, kaban.runs, kaban.overview\n"
         "assert 'pydantic' not in sys.modules, 'pydantic was imported'\n"
         "assert 'fastapi' not in sys.modules, 'fastapi was imported'\n"
         "assert 'starlette' not in sys.modules, 'starlette was imported'\n"
@@ -378,7 +381,7 @@ def test_accepted_storage_names_are_the_backend_names() -> None:
     for name in store_module.BACKENDS:
         assert load_settings({"KABAN_STORAGE": name}).storage == name
     with pytest.raises(ConfigError):
-        load_settings({"KABAN_STORAGE": "sqlite"})
+        load_settings({"KABAN_STORAGE": "markdown"})
 
 
 def test_a_backend_that_fails_to_build_exits_with_one_line(
@@ -424,19 +427,22 @@ class YieldingService(BoardService):
 def create_twenty(data_dir: Path, *, locked: bool) -> list[str]:
     async def scenario() -> list[str]:
         hub = EventHub()
-        service = YieldingService(MarkdownStore(data_dir), hub, EventIdGenerator())
-        if not locked:
-            service._lock = NoLock()  # type: ignore[assignment]
-        await service.create_board("alpha", "Alpha", actor=ActorClaim.unproven("owner"))
-        cards = await asyncio.gather(
-            *(
-                service.create_card(
-                    "alpha", NewCard(title=f"C{n}"), ActorClaim.unproven("me")
-                )
-                for n in range(20)
+        with SqliteStore(data_dir) as store:
+            service = YieldingService(store, hub, EventIdGenerator())
+            if not locked:
+                service._lock = NoLock()  # type: ignore[assignment]
+            await service.create_board(
+                "alpha", "Alpha", actor=ActorClaim.unproven("owner")
             )
-        )
-        return [card.id for card in cards]
+            cards = await asyncio.gather(
+                *(
+                    service.create_card(
+                        "alpha", NewCard(title=f"C{n}"), ActorClaim.unproven("me")
+                    )
+                    for n in range(20)
+                )
+            )
+            return [card.id for card in cards]
 
     return asyncio.run(scenario())
 
@@ -476,15 +482,16 @@ def test_a_huge_integer_budget_is_a_domain_refusal(tmp_path: Path) -> None:
     assert snapshot(tmp_path) == before
 
 
-def test_a_card_file_with_a_huge_budget_names_the_file(tmp_path: Path) -> None:
+def test_a_db_row_with_an_invalid_budget_is_refused_on_start(tmp_path: Path) -> None:
     populated(tmp_path)
-    path = tmp_path / "boards/alpha/cards/task-0001.md"
-    text = path.read_text(encoding="utf-8")
-    path.write_text(
-        text.replace("revision: 1\n", f"ai_budget_usd: {10**400}\nrevision: 1\n")
-    )
-    with pytest.raises(StoreError, match="task-0001.md"):
-        MarkdownStore(tmp_path)
+    with sqlite3.connect(tmp_path / DB_FILE) as conn:
+        conn.execute(
+            "UPDATE cards SET ai_budget_usd = ? "
+            "WHERE board_key = 'alpha' AND id = 'task-0001'",
+            (float("inf"),),
+        )
+    with pytest.raises(StoreError, match=DB_FILE):
+        SqliteStore(tmp_path)
 
 
 def test_a_huge_budget_over_http_is_400(client: TestClient) -> None:

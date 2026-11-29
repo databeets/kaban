@@ -1,6 +1,8 @@
-"""Outcomes in a workflow: parsing, the two forms, the file, the API and examples."""
+"""Outcomes in a workflow: parsing, the two forms, storage, the API and examples."""
 
 import copy
+import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -8,16 +10,14 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from kaban.frontmatter import FileFormatError
-from kaban.markdown_store import MarkdownStore
-from kaban.models import InvalidValue
+from kaban.models import InvalidValue, StoreError
+from kaban.sqlite_store import DB_FILE, SqliteStore
 from kaban.workflow import (
     DEFAULT_WORKFLOW,
     parse_workflow,
     workflow_data,
     workflow_json,
 )
-from kaban.workflow_file import workflow_from_bytes, workflow_to_text
 from tests.helpers import OWNER, build_app
 from tests.process_helpers import base_env, start_fails
 from tests.workflow_helpers import (
@@ -124,7 +124,7 @@ def test_document_review_outcomes() -> None:
 
 def test_no_outcomes_is_an_empty_mapping() -> None:
     assert workflow_json(DEFAULT_WORKFLOW)["outcomes"] == {}
-    review = workflow_from_bytes(DOCUMENT_REVIEW_FILE.read_bytes())
+    review = parse_workflow(document_review())
     assert workflow_json(review)["outcomes"] == {}
     empties: list[Any] = [None, {}, {"propose": {}}, {"propose": {"done": None}}]
     for empty in empties:
@@ -137,13 +137,11 @@ def test_request_form_round_trip_with_outcomes() -> None:
     workflow = parse_workflow(factory_with(given))
     assert workflow_data(workflow)["outcomes"] == given
     assert parse_workflow(workflow_data(workflow)) == workflow
-    assert workflow_from_bytes(workflow_to_text(workflow).encode()) == workflow
 
 
 def test_request_form_without_outcomes_is_as_before() -> None:
     review = parse_workflow(document_review())
     assert list(workflow_data(review)) == ["start", "lanes", "transitions", "actors"]
-    assert "outcomes" not in workflow_to_text(review)
     assert list(workflow_data(DEFAULT_WORKFLOW)) == [
         "start",
         "lanes",
@@ -158,7 +156,7 @@ def test_request_form_without_outcomes_is_as_before() -> None:
 def test_example_files_carry_their_outcomes() -> None:
     raw = yaml.safe_load(FACTORY_FILE.read_text(encoding="utf-8"))
     assert raw["outcomes"] == FACTORY_OUTCOMES
-    built = workflow_from_bytes(FACTORY_FILE.read_bytes())
+    built = parse_workflow(raw)
     assert workflow_json(built)["outcomes"] == FACTORY_OUTCOMES
     without = {key: value for key, value in raw.items() if key != "outcomes"}
     assert (
@@ -252,37 +250,36 @@ def test_outcomes_survive_a_restart(tmp_path: Path) -> None:
     with TestClient(build_app(data_dir), base_url="http://localhost") as client:
         assert create(client, "build", factory()).status_code == 201
         before = client.get("/api/v1/boards/build/workflow").json()
-    on_disk = yaml.safe_load((data_dir / "boards/build/workflow.yaml").read_text())
-    assert on_disk["outcomes"] == FACTORY_OUTCOMES
     with TestClient(build_app(data_dir), base_url="http://localhost") as client:
         assert client.get("/api/v1/boards/build/workflow").json() == before
 
 
-def test_invalid_outcomes_in_a_file_stop_the_load(tmp_path: Path) -> None:
+def test_invalid_outcomes_in_the_db_stop_the_load(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     with TestClient(build_app(data_dir), base_url="http://localhost") as client:
         assert create(client, "build", factory()).status_code == 201
-    path = data_dir / "boards/build/workflow.yaml"
-    text = path.read_text()
-    path.write_text(
-        text.replace("outcomes:\n", "outcomes:\n  approve:\n    done: implement\n")
-    )
-    with pytest.raises(FileFormatError) as caught:
-        MarkdownStore(data_dir)
-    assert "workflow.yaml" in str(caught.value)
+    bad = factory_with({"approve": {"done": "implement"}})
+    with sqlite3.connect(data_dir / DB_FILE) as conn:
+        conn.execute(
+            "UPDATE boards SET workflow_json = ? WHERE key = 'build'",
+            (json.dumps(bad),),
+        )
+    with pytest.raises(StoreError) as caught:
+        SqliteStore(data_dir)
+    assert DB_FILE in str(caught.value)
     assert "outcomes.approve" in str(caught.value)
 
 
-def test_invalid_outcomes_in_a_file_stop_the_server(tmp_path: Path) -> None:
+def test_invalid_outcomes_in_the_db_stop_the_server(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     with TestClient(build_app(data_dir), base_url="http://localhost") as client:
         assert create(client, "build", factory()).status_code == 201
-    path = data_dir / "boards/build/workflow.yaml"
-    path.write_text(
-        path.read_text().replace(
-            "outcomes:\n", "outcomes:\n  approve:\n    done: implement\n"
+    bad = factory_with({"approve": {"done": "implement"}})
+    with sqlite3.connect(data_dir / DB_FILE) as conn:
+        conn.execute(
+            "UPDATE boards SET workflow_json = ? WHERE key = 'build'",
+            (json.dumps(bad),),
         )
-    )
     result = start_fails(base_env(KABAN_DATA_DIR=data_dir))
     assert result.status != 0
-    assert "workflow.yaml" in result.stderr
+    assert DB_FILE in result.stderr

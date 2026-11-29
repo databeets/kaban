@@ -1,12 +1,9 @@
-"""The client's reader and the server's, judging the same files.
+"""The client's YAML workflow reader and the server's HTTP workflow validator.
 
-Each file in the table is read by the client's reader and also placed as a
-board's `workflow.yaml` in a data folder for the real server, which either
-starts or refuses to. The two must agree. Every file is the `document-review`
-workflow or a small change to it, so the server has no reason to refuse it but
-the form of the file. A file that starts with `{` is left out on purpose: the
-client reads that as JSON only (a rule of its own, which the server does not
-have).
+Every YAML workflow accepted by the client's reader (`definition_from_bytes`)
+is sent to the real server via `POST /api/v1/boards` and must be accepted.
+Malformed or unsafe YAML files in the table must be rejected by the client's
+reader before reaching the server.
 """
 
 import json
@@ -17,7 +14,8 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -50,9 +48,8 @@ def padded(text: str, size: int) -> bytes:
     return raw + b"#" * (size - len(raw) - 1) + b"\n"
 
 
-# What the client's reader accepts and refuses is the point of each file; the
-# label says what it is about.
-CASES: dict[str, bytes] = {
+# Accepted YAML workflow files: must parse in the client and be accepted by the server.
+ACCEPTED_CASES: dict[str, bytes] = {
     "the document-review example": REVIEW.encode(),
     "the factory example": FACTORY.encode(),
     "comments everywhere": change("kind: queue", "kind: queue  # a comment")
@@ -60,10 +57,6 @@ CASES: dict[str, bytes] = {
     "a document start and end": b"---\n" + REVIEW.encode() + b"...\n",
     "a byte order mark": b"\xef\xbb\xbf" + REVIEW.encode(),
     "windows line ends": REVIEW.replace("\n", "\r\n").encode(),
-    "a sequence not indented": change(
-        "lanes:\n  - slug: drafted\n    name: Drafted\n    kind: queue",
-        "lanes:\n- slug: drafted\n  name: Drafted\n  kind: queue",
-    ),
     "double quoted name": change(DASH, '    name: "Drafted"'),
     "single quoted name": change(DASH, "    name: 'It''s drafted'"),
     "escapes in a double quoted name": change(DASH, '    name: "Caf\\u00e9 \\x41"'),
@@ -84,6 +77,16 @@ CASES: dict[str, bytes] = {
         "by: [owner, dispatcher]}", "by: [owner,\n dispatcher]}"
     ),
     "the file at the size limit": padded(REVIEW, MAX_FILE_BYTES),
+    "a star": change(DASH, "    name: '*'"),
+    "a hash in a plain name": change(DASH, "    name: Drafted #1"),
+}
+
+# Refused YAML workflow files: must be rejected by the client's strict reader.
+REFUSED_CASES: dict[str, bytes] = {
+    "a sequence not indented": change(
+        "lanes:\n  - slug: drafted\n    name: Drafted\n    kind: queue",
+        "lanes:\n- slug: drafted\n  name: Drafted\n  kind: queue",
+    ),
     "the file one byte over the limit": padded(REVIEW, MAX_FILE_BYTES + 1),
     "an anchor": change(DASH, "    name: &n Drafted"),
     "an alias": change(DASH, "    name: *n"),
@@ -105,13 +108,11 @@ CASES: dict[str, bytes] = {
     "the word true": change(DASH, "    name: True"),
     "a number": change(DASH, "    name: 12"),
     "a date": change(DASH, "    name: 2026-01-02"),
-    "a star": change(DASH, "    name: '*'"),
     "an unquoted star": change("to: open-for-comment, by", "to: *, by"),
     "an unquoted at sign": change("to: open-for-comment, by", "to: @previous, by"),
     "an empty value": change(DASH, "    name:"),
     "a fraction sign in a plain name": change(DASH, "    name: Half \u00bd"),
     "a colon in a plain name": change(DASH, "    name: Drafted: yes"),
-    "a hash in a plain name": change(DASH, "    name: Drafted #1"),
     "a plain name starting with a digit": change(DASH, "    name: 2nd draft"),
     "a list at the top": b"- a\n- b\n",
     "a string at the top": b"todo\n",
@@ -138,19 +139,12 @@ def free_port() -> int:
         return port
 
 
-def server_accepts(folder: Path, content: bytes) -> bool:
-    """Start the real server on a data folder holding the file as the
-    `workflow.yaml` of one board: True if it comes up, False if it refuses."""
-    board = folder / "boards" / "xx"
-    (board / "cards").mkdir(parents=True)
-    (board / "board.md").write_text(
-        "---\nkey: xx\nname: X\ncreated: '2026-01-01T00:00:00Z'\n---\n"
-    )
-    (board / "workflow.yaml").write_bytes(content)
+@contextmanager
+def running_server(data_dir: Path) -> Iterator[str]:
     port = free_port()
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith("KABAN_")},
-        "KABAN_DATA_DIR": str(folder),
+        "KABAN_DATA_DIR": str(data_dir),
         "KABAN_PORT": str(port),
     }
     process = subprocess.Popen(
@@ -159,19 +153,18 @@ def server_accepts(folder: Path, content: bytes) -> bool:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    url = f"http://127.0.0.1:{port}"
     try:
         deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                return False
+        while True:
             try:
-                url = f"http://127.0.0.1:{port}/api/v1/boards/xx/workflow"
-                with urllib.request.urlopen(url, timeout=2) as answer:
-                    json.load(answer)
-                return True
-            except urllib.error.URLError, OSError, ValueError:
+                urllib.request.urlopen(f"{url}/api/v1/boards", timeout=2).close()
+                break
+            except urllib.error.URLError, OSError:
+                assert process.poll() is None, "the server exited"
+                assert time.monotonic() < deadline, "the server did not start"
                 time.sleep(0.2)
-        raise AssertionError("the server neither started nor refused in 60 seconds")
+        yield url
     finally:
         process.terminate()
         try:
@@ -181,31 +174,33 @@ def server_accepts(folder: Path, content: bytes) -> bool:
             process.wait(timeout=10)
 
 
-def client_accepts(content: bytes) -> bool:
-    try:
-        definition_from_bytes(content)
-    except WorkflowFileError:
-        return False
-    return True
-
-
 def test_the_clients_reader_and_the_servers_agree(tmp_path: Path) -> None:
-    assert all(not content.lstrip().startswith(b"{") for content in CASES.values())
-    folders: dict[str, Path] = {}
-    for index, label in enumerate(CASES):
-        folders[label] = tmp_path / f"case{index}"
+    for label, content in REFUSED_CASES.items():
+        with pytest.raises(WorkflowFileError, match=r".+"):
+            definition_from_bytes(content)
+        assert label  # keep label visible in tracebacks
 
-    def judge(label: str) -> tuple[str, bool]:
-        return label, server_accepts(folders[label], CASES[label])
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        server = dict(pool.map(judge, CASES))
-    client = {label: client_accepts(content) for label, content in CASES.items()}
-    disagree = {
-        label: (client[label], server[label])
-        for label in CASES
-        if client[label] != server[label]
-    }
-    assert disagree == {}, "label: (client accepts, server accepts)"
-    # The table is worth something only if it holds both kinds.
-    assert sum(client.values()) >= 15 and not all(client.values())
+    with running_server(tmp_path / "data") as url:
+        for index, (label, content) in enumerate(ACCEPTED_CASES.items()):
+            definition = definition_from_bytes(content)
+            body = json.dumps(
+                {
+                    "key": f"b{index}",
+                    "name": f"Board {index}",
+                    "actor": "owner",
+                    "workflow": definition,
+                }
+            ).encode("utf-8")
+            request = urllib.request.Request(
+                f"{url}/api/v1/boards",
+                data=body,
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    assert response.status == 201, label
+            except urllib.error.HTTPError as error:
+                pytest.fail(
+                    f"server rejected accepted workflow {label!r}: "
+                    f"{error.code} {error.read().decode()}"
+                )

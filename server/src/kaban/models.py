@@ -21,33 +21,6 @@ class StoreError(Exception):
     """The store cannot start or cannot read what it holds."""
 
 
-class CardFileChanged(StoreError):
-    """A card's file on disk is not what the store last read or wrote.
-
-    A person edited it (or removed it) while the server was running. The store
-    refuses to write over it, so the person's change is not lost.
-    """
-
-
-class WorkflowFileChanged(StoreError):
-    """A board's `workflow.yaml` is not what the store last read or wrote.
-
-    Also when it appeared or disappeared. The store refuses to write over it.
-    """
-
-
-class BoardFolderNotEmpty(StoreError):
-    """A new board's folder already holds a workflow file the store did not write."""
-
-
-class CardIdTaken(StoreError):
-    """A file for the new card's id appeared on the disk before it was written.
-
-    The store has skipped that id for good; the caller builds the card again with
-    the next one.
-    """
-
-
 class InvalidValue(ValueError):
     """A field of a board or card has a value the domain refuses."""
 

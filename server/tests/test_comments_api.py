@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,9 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kaban.events import EventHub, Subscription
+from kaban.sqlite_store import DB_FILE
 from tests.helpers import (
     OWNER,
     assert_error,
+    build_app,
     build_app_and_hub,
     make_board,
     make_card,
@@ -58,12 +61,6 @@ class Api:
 
     def events(self) -> list[dict[str, Any]]:
         return [event.to_json() for event in drain(self.listener)]
-
-    def comments_file(self, card: dict[str, Any], board: str = "alpha") -> Path:
-        return self.data_dir / f"boards/{board}/cards/{card['id']}.comments.jsonl"
-
-    def card_file(self, card: dict[str, Any], board: str = "alpha") -> Path:
-        return self.data_dir / f"boards/{board}/cards/{card['id']}.md"
 
 
 @pytest.fixture
@@ -127,9 +124,10 @@ def test_ids_per_card_and_in_order(api: Api, card: dict[str, Any]) -> None:
 
 
 def test_a_card_without_comments(api: Api, card: dict[str, Any]) -> None:
+    before = snapshot(api.data_dir)
     response = api.client.get(api.comments_url(card))
     assert (response.status_code, response.json()) == (200, {"comments": []})
-    assert not api.comments_file(card).exists()
+    assert snapshot(api.data_dir) == before
     assert api.events() == []
 
 
@@ -217,15 +215,24 @@ def test_moves_edits_and_conflicts_carry_the_open_questions(
 # card-comments: A comment leaves the card as it is
 
 
-def test_revision_updated_and_file_unchanged(api: Api, card: dict[str, Any]) -> None:
+def test_revision_updated_and_card_row_unchanged(
+    api: Api, card: dict[str, Any]
+) -> None:
     url = f"/api/v1/boards/alpha/cards/{card['id']}"
     edited = api.client.patch(url, json={"revision": 1, "title": "B", **OWNER}).json()
-    file_bytes = api.card_file(card).read_bytes()
+    with sqlite3.connect(api.data_dir / DB_FILE) as conn:
+        row_before = conn.execute(
+            "SELECT * FROM cards WHERE board_key = 'alpha' AND id = ?", (card["id"],)
+        ).fetchone()
     api.events()
     api.comment(card, kind="question")
     read = api.card(card)
     assert (read["revision"], read["updated"]) == (2, edited["updated"])
-    assert api.card_file(card).read_bytes() == file_bytes
+    with sqlite3.connect(api.data_dir / DB_FILE) as conn:
+        row_after = conn.execute(
+            "SELECT * FROM cards WHERE board_key = 'alpha' AND id = ?", (card["id"],)
+        ).fetchone()
+    assert row_after == row_before
     assert [event["kind"] for event in api.events()] == ["card.commented"]
 
 
@@ -355,13 +362,13 @@ def test_a_second_answer_is_409(api: Api, card: dict[str, Any]) -> None:
     api.comment(card, kind="question")
     api.comment(card, kind="answer", answers="c1")
     api.events()
-    file_bytes = api.comments_file(card).read_bytes()
+    before = snapshot(api.data_dir)
     response = api.add(
         card, actor="agent:x", kind="answer", answers="c1", text="Also yes"
     )
     assert_error(response, 409)
     assert api.card(card)["comment_count"] == 2
-    assert api.comments_file(card).read_bytes() == file_bytes
+    assert snapshot(api.data_dir) == before
     assert api.events() == []
 
 
@@ -369,12 +376,12 @@ def test_the_501st_comment_is_409_full(api: Api, card: dict[str, Any]) -> None:
     for _ in range(500):
         api.comment(card)
     api.events()
-    file_bytes = api.comments_file(card).read_bytes()
+    before = snapshot(api.data_dir)
     response = api.add(card, actor="owner", text="One more")
     assert_error(response, 409)
     assert "full" in response.json()["error"]
     assert api.card(card)["comment_count"] == 500
-    assert api.comments_file(card).read_bytes() == file_bytes
+    assert snapshot(api.data_dir) == before
     assert api.events() == []
 
 
@@ -386,12 +393,12 @@ def test_text_up_to_10_mib_and_not_past(api: Api, card: dict[str, Any]) -> None:
     assert api.add(card, actor="owner", text="a" * 485_760).status_code == 201
     assert api.card(card)["comment_count"] == 11
     api.events()
-    file_bytes = api.comments_file(other).read_bytes()
+    before = snapshot(api.data_dir)
     response = api.add(other, actor="owner", text="a" * 485_761)
     assert_error(response, 409)
     assert "full" in response.json()["error"]
     assert api.card(other)["comment_count"] == 10
-    assert api.comments_file(other).read_bytes() == file_bytes
+    assert snapshot(api.data_dir) == before
     assert api.events() == []
 
 
@@ -483,70 +490,20 @@ def test_one_event_per_comment_with_its_shape(api: Api, card: dict[str, Any]) ->
     assert "Which store?" not in json.dumps(event)
 
 
-# card-files: through the API
+# persistence across restart
 
 
-def test_the_file_holds_each_comment_as_answered(
+def test_comments_survive_restart_preserving_text_and_order(
     api: Api, card: dict[str, Any]
 ) -> None:
-    assert not api.comments_file(card).exists()
     first = api.comment(card, "Which store?", kind="question")
-    assert api.comments_file(card).is_file()
     second = api.comment(card, "Café", kind="answer", answers="c1")
     third = api.comment(card, "one\ntwo\tthree" + LINE_SEPARATOR + "four")
-    raw = api.comments_file(card).read_bytes()
-    assert raw.endswith(b"\n")
-    lines = raw.decode().split("\n")[:-1]
-    assert [json.loads(line) for line in lines] == [first, second, third]
-    for line in lines:
-        assert list(json.loads(line)) == COMMENT_KEYS
-    assert "Café".encode() in raw.split(b"\n")[1]
-    assert "\t" not in lines[2] and LINE_SEPARATOR not in lines[2]
-
-
-def test_hand_edits_are_refused_and_reads_answer_what_the_server_holds(
-    api: Api, card: dict[str, Any]
-) -> None:
-    api.comment(card)
-    path = api.comments_file(card)
-    by_hand = json.dumps(
-        {"id": "c2", "kind": "question", "answers": None, "author": "owner",
-         "created": "2026-01-02T03:04:05Z", "text": "By hand"}
-    ) + "\n"  # fmt: skip
-    with path.open("a") as handle:
-        handle.write(by_hand)
-    on_disk = path.read_bytes()
-    api.events()
-    assert_error(api.add(card, actor="owner", text="Mine"), 409)
-    assert path.read_bytes() == on_disk
-    assert api.events() == []
-    assert [c["id"] for c in api.comments(card)] == ["c1"]
-    read = api.card(card)
-    assert (read["comment_count"], read["open_questions"]) == (1, [])
-
-
-def test_a_deleted_or_replaced_comments_file_is_refused(
-    api: Api, card: dict[str, Any]
-) -> None:
-    api.comment(card)
-    path = api.comments_file(card)
-    path.unlink()
-    assert api.add(card, actor="owner", text="x").status_code == 409
-    assert not path.exists()
-    path.mkdir()
-    assert api.add(card, actor="owner", text="x").status_code == 409
-    assert path.is_dir() and not any(path.iterdir())
-
-
-def test_a_comments_file_made_by_hand_for_a_card_without_comments(
-    api: Api, card: dict[str, Any]
-) -> None:
-    path = api.comments_file(card)
-    line = '{"id": "c1", "kind": "comment", "answers": null, "author": "o", '
-    line += '"created": "2026-01-02T03:04:05Z", "text": "x"}\n'
-    path.write_text(line)
-    assert api.add(card, actor="owner", text="x").status_code == 409
-    assert path.read_text() == line
+    with TestClient(build_app(api.data_dir), base_url="http://localhost") as fresh:
+        reloaded = fresh.get(api.comments_url(card)).json()["comments"]
+    assert reloaded == [first, second, third]
+    for item in reloaded:
+        assert list(item) == COMMENT_KEYS
 
 
 # The API description
@@ -586,17 +543,3 @@ def test_with_identity_on_the_author_is_the_tokens_actor(tmp_path: Path) -> None
         assert "actor" not in request.get("required", [])
         assert post["post"]["security"] == [{"bearer": []}]
         assert bearer(ident.owner)["Authorization"].startswith("Bearer ")
-
-
-# Review round 1, item 6: through the API.
-
-
-def test_a_comment_on_a_card_whose_file_was_deleted_is_409(
-    api: Api, card: dict[str, Any]
-) -> None:
-    api.card_file(card).unlink()
-    before = snapshot(api.data_dir)
-    assert_error(api.add(card, actor="owner", text="x"), 409)
-    assert snapshot(api.data_dir) == before
-    assert not api.comments_file(card).exists()
-    assert api.events() == []

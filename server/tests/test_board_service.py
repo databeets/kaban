@@ -17,16 +17,14 @@ from kaban.board_service import (
 from kaban.comments import EMPTY_THREAD, Comment, CommentThread
 from kaban.events import Event, EventHub, EventIdGenerator, Subscription
 from kaban.identity import ActorClaim
-from kaban.markdown_store import MarkdownStore
 from kaban.models import (
     Board,
     Card,
-    CardFileChanged,
     NewCard,
-    WorkflowFileChanged,
     card_number,
 )
-from kaban.runs import RunHistory, RunsFileChanged
+from kaban.runs import RunHistory
+from kaban.sqlite_store import SqliteStore
 from kaban.workflow import DEFAULT_WORKFLOW, Workflow
 
 
@@ -37,15 +35,12 @@ class MemoryStore:
         self.boards: dict[str, Board] = {}
         self.cards: dict[tuple[str, str], Card] = {}
         self.saves = 0
-        # Ids of cards whose file a person is pretended to have changed.
-        self.hand_edited: set[str] = set()
         self.workflows: dict[str, Workflow] = {}
-        # Boards whose workflow file a person is pretended to have changed.
-        self.hand_edited_workflows: set[str] = set()
         self.runs: dict[tuple[str, str], RunHistory] = {}
-        # Ids of cards whose runs file a person is pretended to have changed.
-        self.hand_edited_runs: set[str] = set()
         self.threads: dict[tuple[str, str], CommentThread] = {}
+
+    def close(self) -> None:
+        pass
 
     def list_boards(self) -> list[Board]:
         return list(self.boards.values())
@@ -62,12 +57,7 @@ class MemoryStore:
     def get_workflow(self, board: str) -> Workflow:
         return self.workflows.get(board, DEFAULT_WORKFLOW)
 
-    def check_workflow_file(self, board: str) -> None:
-        if board in self.hand_edited_workflows:
-            raise WorkflowFileChanged("changed on the disk")
-
     def save_workflow(self, board: str, workflow: Workflow) -> None:
-        self.check_workflow_file(board)
         self.saves += 1
         self.workflows[board] = workflow
 
@@ -83,31 +73,29 @@ class MemoryStore:
         highest = max((card_number(c.id) for c in self.cards.values()), default=0)
         return f"task-{highest + 1:04d}"
 
-    def check_card_file(self, board: str, card_id: str) -> None:
-        if card_id in self.hand_edited:
-            raise CardFileChanged("changed on the disk")
-
     def save_card(self, card: Card) -> None:
-        self.check_card_file(card.board, card.id)
         self.saves += 1
         self.cards[(card.board, card.id)] = card
-
-    # Runs: added with `add-runs`, which grew the Store protocol.
 
     def get_runs(self, board: str, card_id: str) -> RunHistory:
         return self.runs.get((board, card_id), RunHistory())
 
-    def check_runs_file(self, board: str, card_id: str) -> None:
-        if card_id in self.hand_edited_runs:
-            raise RunsFileChanged("changed on the disk")
-
     def save_runs(self, board: str, card_id: str, history: RunHistory) -> None:
-        self.check_runs_file(board, card_id)
         self.saves += 1
         self.runs[(board, card_id)] = history
 
-    # Comments (the add-card-comments change): kept in memory, never refused
-    # for a changed file. The comment service tests use their own store.
+    def save_move_with_runs(self, card: Card, history: RunHistory) -> None:
+        prior = self.runs.get((card.board, card.id))
+        self.save_runs(card.board, card.id, history)
+        try:
+            self.save_card(card)
+        except BaseException:
+            if prior is None:
+                self.runs.pop((card.board, card.id), None)
+            else:
+                self.runs[(card.board, card.id)] = prior
+            raise
+
     def comment_thread(self, board: str, card_id: str) -> CommentThread:
         return self.threads.get((board, card_id), EMPTY_THREAD)
 
@@ -395,18 +383,19 @@ def test_event_ids_keep_their_order_across_a_restart(tmp_path: Path) -> None:
     def first_event_id(data_dir: Path) -> str:
         async def scenario() -> str:
             hub = EventHub()
-            service = BoardService(MarkdownStore(data_dir), hub, EventIdGenerator())
-            if not service.list_boards():
-                await service.create_board(
-                    "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+            with SqliteStore(data_dir) as store:
+                service = BoardService(store, hub, EventIdGenerator())
+                if not service.list_boards():
+                    await service.create_board(
+                        "alpha", "Alpha", actor=ActorClaim.unproven("owner")
+                    )
+                listener = hub.subscribe()
+                await service.create_card(
+                    "alpha", NewCard(title="T"), ActorClaim.unproven("me")
                 )
-            listener = hub.subscribe()
-            await service.create_card(
-                "alpha", NewCard(title="T"), ActorClaim.unproven("me")
-            )
-            event = listener.queue.get_nowait()
-            assert event is not None
-            return event.id
+                event = listener.queue.get_nowait()
+                assert event is not None
+                return event.id
 
         return asyncio.run(scenario())
 

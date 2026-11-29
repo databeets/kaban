@@ -1,0 +1,36 @@
+[project]
+name = "kaban-e2e"
+version = "0.1.0"
+description = "End-to-end smoke suite for Kaban (MCP SDK over stdio and Playwright browser flows)."
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "pytest>=9.2,<10",
+    "httpx>=0.28.1,<0.29",
+    "playwright==1.65.1",
+    "mcp==2.3.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17,<0.18",
+    "mypy>=2.4,<3",
+]
+
+[tool.uv]
+package = false
+exclude-newer = "2026-11-13T00:00:00Z"
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+strict = true
+files = ["."]
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"

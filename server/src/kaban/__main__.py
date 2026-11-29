@@ -83,14 +83,17 @@ def main() -> None:
     app = create_app(
         service, hub, web_dir=settings.web_dir, tokens_file=settings.tokens_file
     )
-    uvicorn.run(
-        app,
-        host=HOST,
-        port=settings.port,
-        workers=1,
-        timeout_graceful_shutdown=2,
-        log_config=None,  # configured above, the same way, with tokens hidden
-    )
+    try:
+        uvicorn.run(
+            app,
+            host=HOST,
+            port=settings.port,
+            workers=1,
+            timeout_graceful_shutdown=2,
+            log_config=None,  # configured above, the same way, with tokens hidden
+        )
+    finally:
+        store.close()
 
 
 def _check_tokens_file(settings: Settings) -> tuple[int, list[str]] | None:

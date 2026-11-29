@@ -8,23 +8,15 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from kaban.models import InvalidValue, StoreError, check_actor, check_timestamp
+from kaban.models import InvalidValue, check_actor, check_timestamp
 from kaban.text import check_body
 
 COMMENT_ID_PATTERN = re.compile(r"^c[1-9][0-9]*$")
 COMMENT_KINDS = ("comment", "question", "answer")
-# The keys of a comment, in the order the API and the comments file write them.
+# The keys of a comment, in the order the API writes them.
 COMMENT_KEYS = ("id", "kind", "answers", "author", "created", "text")
 MAX_COMMENTS = 500
 MAX_COMMENT_TEXT_BYTES = 10_485_760  # the sum of a card's comment texts, in UTF-8
-
-
-class CommentsFileChanged(StoreError):
-    """A card's comments file on disk is not what the store last read or wrote.
-
-    Also when it was deleted, is no longer a regular file, or appeared for a card
-    the store holds no comments for. The store refuses to write over it.
-    """
 
 
 class UnknownQuestion(InvalidValue):

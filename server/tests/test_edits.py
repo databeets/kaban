@@ -295,39 +295,6 @@ def test_a_diamond_is_not_a_cycle() -> None:
     run(scenario)
 
 
-def test_a_changed_file_is_a_conflict_that_writes_and_says_nothing() -> None:
-    async def scenario(s: Setup) -> None:
-        card = await new_card(s)
-        s.store.hand_edited.add(card.id)
-        listener = s.listen()
-        saves = s.store.saves
-        with pytest.raises(ConflictError, match="changed on the disk"):
-            await edit(s, card, {"title": "x"})
-        with pytest.raises(ConflictError):  # even an edit that changes nothing
-            await edit(s, card, {"title": "T"})
-        with pytest.raises(ConflictError):
-            await s.service.move_card(
-                "alpha", card.id, "propose", ActorClaim.unproven("me")
-            )
-        with pytest.raises(ConflictError):  # the same lane: still refused
-            await s.service.move_card(
-                "alpha", card.id, "inbox", ActorClaim.unproven("me")
-            )
-        assert s.store.saves == saves and drain(listener) == []
-
-    run(scenario)
-
-
-def test_stale_revision_is_reported_before_a_changed_file() -> None:
-    async def scenario(s: Setup) -> None:
-        card = await new_card(s)
-        s.store.hand_edited.add(card.id)
-        with pytest.raises(StaleRevisionError):
-            await edit(s, card, {"title": "x"}, revision=4)
-
-    run(scenario)
-
-
 def test_move_with_a_revision() -> None:
     async def scenario(s: Setup) -> None:
         card = await new_card(s)

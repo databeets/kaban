@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import time
 import urllib.error
@@ -101,8 +102,14 @@ def api(url: str, path: str) -> Any:
         return json.load(response)
 
 
-def stored(data_dir: Path, board: str) -> bytes:
-    return (data_dir / "boards" / board / "workflow.yaml").read_bytes()
+def stored(data_dir: Path, board: str) -> str | None:
+    with sqlite3.connect(data_dir / "kaban.db") as conn:
+        row = conn.execute(
+            "SELECT workflow_json FROM boards WHERE key = ?", (board,)
+        ).fetchone()
+        assert row is not None
+        value: str | None = row[0]
+        return value
 
 
 def slugs(url: str, board: str) -> list[str]:

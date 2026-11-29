@@ -8,14 +8,14 @@ from kaban.api import PING_SECONDS, create_app
 from kaban.board_service import BoardService
 from kaban.data_lock import LOCK_FILE
 from kaban.events import EventHub, EventIdGenerator
-from kaban.markdown_store import MarkdownStore
+from kaban.sqlite_store import SqliteStore
 
 
 def build_app_and_hub(
     data_dir: Path, ping_seconds: float = PING_SECONDS, web_dir: Path | None = None
 ) -> tuple[FastAPI, EventHub]:
     hub = EventHub()
-    service = BoardService(MarkdownStore(data_dir), hub, EventIdGenerator())
+    service = BoardService(SqliteStore(data_dir), hub, EventIdGenerator())
     return create_app(service, hub, ping_seconds, web_dir), hub
 
 
@@ -29,12 +29,15 @@ def snapshot(directory: Path) -> dict[str, bytes]:
     """Every file under a directory, by relative path, with its bytes.
 
     The data directory's lock file (`.kaban.lock`, empty, made by the first
-    start and never removed) is left out: it holds no data.
+    start and never removed) and SQLite's volatile `-shm` index file are left
+    out: neither holds durable data.
     """
     return {
         str(path.relative_to(directory)): path.read_bytes()
         for path in sorted(directory.rglob("*"))
-        if path.is_file() and path.relative_to(directory) != Path(LOCK_FILE)
+        if path.is_file()
+        and path.relative_to(directory) != Path(LOCK_FILE)
+        and not path.name.endswith("-shm")
     }
 
 

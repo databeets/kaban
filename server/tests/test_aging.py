@@ -1,15 +1,15 @@
-"""Aging limits in a workflow: parsing, the two forms, the file and the API."""
+"""Aging limits in a workflow: parsing, the two forms, storage and the API."""
 
+import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
-from kaban.frontmatter import FileFormatError
-from kaban.markdown_store import MarkdownStore
-from kaban.models import InvalidValue
+from kaban.models import InvalidValue, StoreError
+from kaban.sqlite_store import DB_FILE, SqliteStore
 from kaban.workflow import (
     DEFAULT_WORKFLOW,
     LaneAging,
@@ -18,7 +18,6 @@ from kaban.workflow import (
     workflow_data,
     workflow_json,
 )
-from kaban.workflow_file import workflow_from_bytes, workflow_to_text
 from tests.helpers import OWNER, build_app, snapshot
 from tests.process_helpers import base_env, start_fails
 from tests.workflow_helpers import document_review, factory
@@ -184,29 +183,7 @@ def test_a_workflow_with_different_limits_is_a_different_workflow() -> None:
     assert one != two != parse_workflow(factory())
 
 
-# 2.2 the workflow file
-
-
-def test_a_duration_is_written_quoted_and_round_trips() -> None:
-    workflow = parse_workflow(factory_with({"approve": {"stuck_after": "2d"}}))
-    text = workflow_to_text(workflow)
-    assert "stuck_after: '2d'" in text or 'stuck_after: "2d"' in text
-    assert yaml.safe_load(text)["aging"] == {"approve": {"stuck_after": "2d"}}
-    assert workflow_from_bytes(text.encode()) == workflow
-
-
-def test_a_workflow_without_limits_writes_no_aging_key() -> None:
-    text = workflow_to_text(parse_workflow(document_review()))
-    assert "aging" not in yaml.safe_load(text)
-    assert "aging" not in text
-
-
-def test_an_unquoted_duration_in_a_file_is_refused() -> None:
-    text = workflow_to_text(parse_workflow(factory()))
-    text += "aging:\n  approve:\n    stuck_after: 2d\n"
-    with pytest.raises(FileFormatError) as caught:
-        workflow_from_bytes(text.encode())
-    assert "aging.approve.stuck_after" in str(caught.value)
+# 2.2 storage validation
 
 
 def create(client: TestClient, key: str, workflow: Any) -> Any:
@@ -216,30 +193,22 @@ def create(client: TestClient, key: str, workflow: Any) -> Any:
     )
 
 
-def test_an_unquoted_duration_stops_the_load_naming_the_file(tmp_path: Path) -> None:
+def test_an_invalid_limit_in_the_db_stops_the_server(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     with TestClient(build_app(data_dir), base_url="http://localhost") as client:
         assert create(client, "build", factory()).status_code == 201
-    path = data_dir / "boards/build/workflow.yaml"
-    path.write_text(path.read_text() + "aging:\n  approve:\n    stuck_after: 2d\n")
+    bad = factory_with({"archive": {"stuck_after": "30d"}})
+    with sqlite3.connect(data_dir / DB_FILE) as conn:
+        conn.execute(
+            "UPDATE boards SET workflow_json = ? WHERE key = 'build'",
+            (json.dumps(bad),),
+        )
     before = snapshot(data_dir)
-    with pytest.raises(FileFormatError) as caught:
-        MarkdownStore(data_dir)
-    assert "workflow.yaml" in str(caught.value)
-    assert "aging.approve.stuck_after" in str(caught.value)
-    assert snapshot(data_dir) == before
-
-
-def test_an_invalid_limit_in_a_file_stops_the_server(tmp_path: Path) -> None:
-    data_dir = tmp_path / "data"
-    with TestClient(build_app(data_dir), base_url="http://localhost") as client:
-        assert create(client, "build", factory()).status_code == 201
-    path = data_dir / "boards/build/workflow.yaml"
-    path.write_text(path.read_text() + 'aging: {archive: {stuck_after: "30d"}}\n')
-    before = snapshot(data_dir)
+    with pytest.raises(StoreError, match="aging.archive.stuck_after"):
+        SqliteStore(data_dir)
     result = start_fails(base_env(KABAN_DATA_DIR=data_dir))
     assert result.status != 0
-    assert "workflow.yaml" in result.stderr
+    assert DB_FILE in result.stderr
     assert snapshot(data_dir) == before
 
 
@@ -257,9 +226,6 @@ def test_limits_survive_a_restart(tmp_path: Path) -> None:
     assert before["aging"] == {
         "approve": {"stuck_after": "2d", "run_stuck_after": None}
     }
-    text = (data_dir / "boards/build/workflow.yaml").read_text()
-    assert "aging" in yaml.safe_load(text)
-    assert "stuck_after: 2d" not in text
 
 
 @pytest.mark.parametrize("duration", ["0d", "02d", "366d", "2D", "P2D", 2])
@@ -305,15 +271,20 @@ def test_a_replacement_with_limits_changes_no_card_or_run_file(
     )
     assert claim.status_code == 201
     data_dir = tmp_path / "data"
-    cards_dir = data_dir / "boards/build/cards"
-    before = snapshot(cards_dir)
+    with sqlite3.connect(data_dir / DB_FILE) as conn:
+        cards_before = conn.execute("SELECT * FROM cards ORDER BY seq").fetchall()
+        runs_before = conn.execute("SELECT * FROM runs ORDER BY seq").fetchall()
     response = client.put(
         "/api/v1/boards/build/workflow",
         json={**OWNER, "workflow": factory_with({"approve": {"stuck_after": "2d"}})},
     )
     assert response.status_code == 200
     assert response.json()["aging"]["approve"]["stuck_after"] == "2d"
-    assert snapshot(cards_dir) == before
+    with sqlite3.connect(data_dir / DB_FILE) as conn:
+        assert conn.execute("SELECT * FROM cards ORDER BY seq").fetchall() == (
+            cards_before
+        )
+        assert conn.execute("SELECT * FROM runs ORDER BY seq").fetchall() == runs_before
     run = client.get(f"/api/v1/boards/build/cards/{cards[1]}/runs/r1").json()
     assert run == claim.json()
 

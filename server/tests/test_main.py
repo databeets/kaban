@@ -51,22 +51,21 @@ def test_serves_on_configured_port_and_stops_on_sigterm(tmp_path: Path) -> None:
 
 
 def test_bad_config_exits_with_status_2_and_one_line(tmp_path: Path) -> None:
-    for bad in ({"KABAN_PORT": "notaport"}, {"KABAN_STORAGE": "sqlite"}):
+    for bad in ({"KABAN_PORT": "notaport"}, {"KABAN_STORAGE": "markdown"}):
         process = start({"KABAN_DATA_DIR": str(tmp_path / "d"), **bad})
         _, stderr = process.communicate(timeout=10)
         assert process.returncode == 2
         assert len(stderr.strip().splitlines()) == 1
 
 
-def test_unparsable_file_exits_with_status_2_and_leaves_it(tmp_path: Path) -> None:
-    board = tmp_path / "boards" / "alpha" / "board.md"
-    board.parent.mkdir(parents=True)
-    board.write_bytes(b"garbage")
+def test_corrupt_db_exits_with_status_2_and_leaves_it(tmp_path: Path) -> None:
+    db_file = tmp_path / "kaban.db"
+    db_file.write_bytes(b"garbage")
     process = start({"KABAN_DATA_DIR": str(tmp_path), "KABAN_PORT": str(free_port())})
     _, stderr = process.communicate(timeout=10)
     assert process.returncode == 2
-    assert "board.md" in stderr
-    assert board.read_bytes() == b"garbage"
+    assert "kaban.db" in stderr
+    assert db_file.read_bytes() == b"garbage"
 
 
 def test_data_dir_that_is_a_file_exits_with_status_2(tmp_path: Path) -> None:
@@ -105,7 +104,7 @@ def test_missing_data_dir_is_created_and_default_is_data_in_cwd(
                 assert time.monotonic() < deadline
                 time.sleep(0.1)
         assert response.status_code == 201
-        assert (work / "data/boards/alpha/board.md").is_file()
+        assert (work / "data/kaban.db").is_file()
     finally:
         process.send_signal(signal.SIGTERM)
         process.wait(timeout=10)
@@ -231,26 +230,34 @@ def test_sigterm_stops_the_server_even_with_readers_on_the_stream(
             process.stderr.close()
 
 
-def test_invalid_workflow_file_exits_with_status_2_and_names_it(
+def test_invalid_workflow_in_db_exits_with_status_2_and_names_db(
     tmp_path: Path,
 ) -> None:
-    from tests.helpers import snapshot
-    from tests.workflow_helpers import DOCUMENT_REVIEW_FILE
+    import json
+    import sqlite3
 
-    folder = tmp_path / "boards" / "docs"
-    folder.mkdir(parents=True)
-    (folder / "board.md").write_text(
-        "---\nkey: docs\nname: Docs\ncreated: '2026-11-27T18:02:11Z'\n---\n\n\n"
-    )
-    # No lane of kind done any more.
-    text = DOCUMENT_REVIEW_FILE.read_text().replace("kind: done", "kind: queue")
-    (folder / "workflow.yaml").write_text(text)
+    from kaban.models import Board
+    from kaban.sqlite_store import DB_FILE, SqliteStore
+    from tests.helpers import snapshot
+    from tests.workflow_helpers import document_review
+
+    with SqliteStore(tmp_path) as store:
+        store.save_board(Board("docs", "Docs", "2026-11-27T18:02:11Z"))
+    bad_workflow = document_review()
+    for lane in bad_workflow["lanes"]:
+        if lane["kind"] == "done":
+            lane["kind"] = "queue"
+    with sqlite3.connect(tmp_path / DB_FILE) as conn:
+        conn.execute(
+            "UPDATE boards SET workflow_json = ? WHERE key = 'docs'",
+            (json.dumps(bad_workflow),),
+        )
     before = snapshot(tmp_path)
     port = free_port()
     process = start({"KABAN_DATA_DIR": str(tmp_path), "KABAN_PORT": str(port)})
     _, stderr = process.communicate(timeout=10)
     assert process.returncode == 2
-    assert "workflow.yaml" in stderr and "done" in stderr
+    assert DB_FILE in stderr and "done" in stderr
     assert len(stderr.strip().splitlines()) == 1
     assert snapshot(tmp_path) == before
     with socket.socket() as sock:
@@ -258,36 +265,34 @@ def test_invalid_workflow_file_exits_with_status_2_and_names_it(
 
 
 @pytest.mark.parametrize(
-    ("old", "new"),
+    "bad_json",
     [
-        # An anchor on the first lane and its alias as one more lane.
-        ("  - slug: drafted", "  - &first\n    slug: drafted"),
-        ("start: drafted\n", "start: drafted\n1: one\n"),
-        ("name: Drafted", "name: off"),
-        ("start: drafted\n", "start: drafted\n" + "# padding line\n" * 20_000),
-        ("name: Drafted", "name: Half" + chr(0x00BD)),
+        "{not valid json",
+        '{"start": "drafted", "start": "drafted"}',
+        '{"start": "drafted", "lanes": [], "transitions": []}',
     ],
-    ids=["alias", "key not a string", "plain off", "too large", "one half"],
+    ids=["syntax", "repeated-key", "empty-lanes"],
 )
-def test_workflow_file_of_the_wrong_form_exits_with_status_2(
-    tmp_path: Path, old: str, new: str
+def test_corrupt_workflow_json_in_db_exits_with_status_2(
+    tmp_path: Path, bad_json: str
 ) -> None:
-    from tests.helpers import snapshot
-    from tests.workflow_helpers import DOCUMENT_REVIEW_FILE
+    import sqlite3
 
-    folder = tmp_path / "boards" / "docs"
-    folder.mkdir(parents=True)
-    (folder / "board.md").write_text(
-        "---\nkey: docs\nname: Docs\ncreated: '2026-11-27T18:02:11Z'\n---\n\n\n"
-    )
-    text = DOCUMENT_REVIEW_FILE.read_text().replace(old, new, 1)
-    if "&first" in text:
-        text = text.replace("transitions:", "  - *first\ntransitions:", 1)
-    (folder / "workflow.yaml").write_text(text)
+    from kaban.models import Board
+    from kaban.sqlite_store import DB_FILE, SqliteStore
+    from tests.helpers import snapshot
+
+    with SqliteStore(tmp_path) as store:
+        store.save_board(Board("docs", "Docs", "2026-11-27T18:02:11Z"))
+    with sqlite3.connect(tmp_path / DB_FILE) as conn:
+        conn.execute(
+            "UPDATE boards SET workflow_json = ? WHERE key = 'docs'",
+            (bad_json,),
+        )
     before = snapshot(tmp_path)
     port = free_port()
     process = start({"KABAN_DATA_DIR": str(tmp_path), "KABAN_PORT": str(port)})
     _, stderr = process.communicate(timeout=10)
     assert process.returncode == 2
-    assert "workflow.yaml" in stderr
+    assert DB_FILE in stderr
     assert snapshot(tmp_path) == before

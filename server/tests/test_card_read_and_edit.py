@@ -151,13 +151,14 @@ def test_lane_revision_follows_moves_not_edits(alpha: TestClient) -> None:
     assert (read["revision"], read["lane_revision"]) == (3, 2)
 
 
-def test_edit_file_matches_the_response(alpha: TestClient, data_dir: Path) -> None:
+def test_edit_persists_matching_the_response(alpha: TestClient, data_dir: Path) -> None:
     card = make_card(alpha)
     edited = edit(alpha, card, title="New", body="Done.").json()
-    text = (data_dir / "boards/alpha/cards" / f"{card['id']}.md").read_text()
-    assert "title: New\n" in text and "revision: 2\n" in text
-    assert f"updated: '{edited['updated']}'" in text
-    assert text.split("---\n")[2].strip() == "Done."
+    assert edited["title"] == "New" and edited["revision"] == 2
+    assert edited["body"] == "Done."
+    with TestClient(build_app(data_dir), base_url="http://localhost") as fresh:
+        reloaded = fresh.get(card_url(card)).json()
+    assert reloaded == edited
 
 
 def test_edit_that_changes_nothing_is_a_200_with_no_write(
@@ -188,8 +189,10 @@ def test_null_clears_an_optional_field(alpha: TestClient, data_dir: Path) -> Non
     cleared = edit(alpha, card, impact=None, depends_on=None, body=None).json()
     assert cleared["impact"] is None and cleared["depends_on"] == []
     assert cleared["body"] == ""
-    text = (data_dir / "boards/alpha/cards" / f"{card['id']}.md").read_text()
-    assert "impact" not in text and "depends_on" not in text
+    with TestClient(build_app(data_dir), base_url="http://localhost") as fresh:
+        reloaded = fresh.get(card_url(card)).json()
+    assert reloaded["impact"] is None and reloaded["depends_on"] == []
+    assert reloaded["body"] == ""
 
 
 @pytest.mark.parametrize("name", ["title", "revision", "actor"])
@@ -415,85 +418,6 @@ def test_a_stale_move_to_the_same_lane_is_still_409(alpha: TestClient) -> None:
     assert response.status_code == 409
 
 
-# hand edits
-
-
-def card_file(data_dir: Path, card: dict[str, Any]) -> Path:
-    return data_dir / "boards/alpha/cards" / f"{card['id']}.md"
-
-
-def test_edit_after_a_hand_edit_is_409_and_keeps_the_hand_edit(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    card = make_card(alpha, body="original")
-    path = card_file(data_dir, card)
-    path.write_text(path.read_text().replace("original", "by hand"))
-    before = snapshot(data_dir)
-    response = edit(alpha, card, title="X")
-    assert_error(response, 409)
-    assert "card" not in response.json()
-    assert snapshot(data_dir) == before
-    # Reads keep answering the server's copy.
-    assert alpha.get(card_url(card)).json()["body"] == "original"
-
-
-def test_a_no_op_edit_of_a_hand_edited_card_is_refused_too(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    card = make_card(alpha, title="Same")
-    path = card_file(data_dir, card)
-    path.write_text(path.read_text() + "\nmore\n")
-    assert_error(edit(alpha, card, title="Same"), 409)
-
-
-def test_move_after_a_hand_edit_is_409(alpha: TestClient, data_dir: Path) -> None:
-    card = make_card(alpha, title="Old title")
-    path = card_file(data_dir, card)
-    path.write_text(path.read_text().replace("Old title", "Hand title"))
-    before = snapshot(data_dir)
-    assert_error(move(alpha, card, "propose"), 409)
-    assert snapshot(data_dir) == before
-
-
-def test_same_lane_move_after_a_hand_edit_is_409(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    card = make_card(alpha, title="Old title")
-    path = card_file(data_dir, card)
-    path.write_text(path.read_text().replace("Old title", "Hand title"))
-    before = snapshot(data_dir)
-    assert_error(move(alpha, card, "inbox"), 409)
-    assert snapshot(data_dir) == before
-
-
-def test_a_deleted_card_file_refuses_writes(alpha: TestClient, data_dir: Path) -> None:
-    card = make_card(alpha)
-    card_file(data_dir, card).unlink()
-    assert_error(edit(alpha, card, title="X"), 409)
-    assert not card_file(data_dir, card).exists()
-
-
-def test_other_cards_are_not_affected_by_a_hand_edit(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    hand, other = make_card(alpha), make_card(alpha)
-    card_file(data_dir, hand).write_text("changed")
-    assert edit(alpha, other, title="X").status_code == 200
-
-
-def test_a_restart_picks_the_hand_edit_up_and_allows_writes(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    card = make_card(alpha, body="original")
-    path = card_file(data_dir, card)
-    path.write_text(path.read_text().replace("original", "by hand"))
-    assert_error(edit(alpha, card, title="X"), 409)
-    with TestClient(build_app(data_dir), base_url="http://localhost") as fresh:
-        loaded = fresh.get(card_url(card)).json()
-        assert loaded["body"] == "by hand"
-        assert edit(fresh, loaded, title="X").status_code == 200
-
-
 def test_every_server_write_keeps_the_next_one_allowed(alpha: TestClient) -> None:
     card = make_card(alpha)
     for number in range(2, 6):
@@ -630,60 +554,9 @@ def test_the_documented_409_fits_both_real_answers(
 
     stale_card = make_card(alpha)
     stale = edit(alpha, stale_card, revision=5, title="X").json()
-    hand_card = make_card(alpha, title="Old title")
-    path = card_file(data_dir, hand_card)
-    path.write_text(path.read_text().replace("Old title", "Hand title"))
-    hand = edit(alpha, hand_card, title="X").json()
 
-    assert set(stale) == {"error", "card"} and set(hand) == {"error"}
-    for answer in (stale, hand):
-        assert required <= set(answer) <= allowed
-
-
-# a create never overwrites a file that exists
-
-
-def hand_made(data_dir: Path, board: str, number: int) -> Path:
-    folder = data_dir / "boards" / board / "cards"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"task-{number:04d}.md"
-    path.write_text("made by hand, not a valid card\n")
-    return path
-
-
-def test_create_skips_a_hand_made_file(alpha: TestClient, data_dir: Path) -> None:
-    first = make_card(alpha)
-    path = hand_made(data_dir, "alpha", 2)
-    before = path.read_bytes()
-    created = make_card(alpha)
-    assert (first["id"], created["id"]) == ("task-0001", "task-0003")
-    assert path.read_bytes() == before
-    assert card_file(data_dir, created).exists()
-
-
-def test_create_skips_two_hand_made_files_in_a_row(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    paths = [hand_made(data_dir, "alpha", n) for n in (1, 2)]
-    assert make_card(alpha)["id"] == "task-0003"
-    assert all(p.read_text().startswith("made by hand") for p in paths)
-
-
-def test_create_skips_a_hand_made_file_on_another_board(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    make_board(alpha, "beta")
-    path = hand_made(data_dir, "beta", 1)
-    assert make_card(alpha)["id"] == "task-0002"
-    assert path.read_text().startswith("made by hand")
-
-
-def test_a_skipped_number_is_not_used_later(alpha: TestClient, data_dir: Path) -> None:
-    make_card(alpha)
-    path = hand_made(data_dir, "alpha", 2)
-    assert make_card(alpha)["id"] == "task-0003"
-    path.unlink()
-    assert make_card(alpha)["id"] == "task-0004"
+    assert set(stale) == {"error", "card"}
+    assert required <= set(stale) <= allowed
 
 
 def test_ordinary_creates_are_consecutive(alpha: TestClient) -> None:
@@ -695,47 +568,3 @@ def test_a_refused_create_does_not_use_up_a_number(alpha: TestClient) -> None:
     response = alpha.post("/api/v1/boards/alpha/cards", json={"title": "A\nB", **OWNER})
     assert response.status_code == 400
     assert make_card(alpha)["id"] == "task-0001"
-
-
-def test_a_file_that_appears_between_the_check_and_the_write_is_skipped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from kaban.markdown_store import MarkdownStore
-
-    data = tmp_path / "data"
-    with TestClient(build_app(data), base_url="http://localhost") as client:
-        make_board(client)
-        original = MarkdownStore.next_card_id
-
-        def late_arrival(self: MarkdownStore) -> str:
-            card_id = original(self)
-            if card_id == "task-0001":  # appears after the check, before the write
-                hand_made(data, "alpha", 1)
-            return card_id
-
-        monkeypatch.setattr(MarkdownStore, "next_card_id", late_arrival)
-        created = make_card(client)
-        assert created["id"] == "task-0002"
-        assert card_file(data, {"id": "task-0001"}).read_text().startswith("made")
-
-
-def test_the_refusal_message_is_honest_about_restarting(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    card = make_card(alpha, title="Old title")
-    path = card_file(data_dir, card)
-    path.write_text(path.read_text().replace("Old title", "Hand title"))
-    message = edit(alpha, card, title="X").json()["error"]
-    assert "will not overwrite" in message and "valid card file" in message
-
-
-def test_a_directory_in_place_of_the_card_file_is_409_and_stays(
-    alpha: TestClient, data_dir: Path
-) -> None:
-    card = make_card(alpha)
-    path = card_file(data_dir, card)
-    path.unlink()
-    path.mkdir()
-    assert_error(move(alpha, card, "propose"), 409)
-    assert_error(edit(alpha, card, title="X"), 409)
-    assert path.is_dir() and list(path.iterdir()) == []

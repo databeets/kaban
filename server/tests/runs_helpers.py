@@ -101,12 +101,6 @@ class Board:
         assert response.status_code == 200, response.text
         return response.json()
 
-    def card_file(self, card: str, board: str = "alpha") -> Path:
-        return self.data_dir / "boards" / board / "cards" / f"{card}.md"
-
-    def runs_file(self, card: str, board: str = "alpha") -> Path:
-        return self.data_dir / "boards" / board / "cards" / f"{card}.runs.jsonl"
-
     def listen(self) -> Subscription:
         return self.hub.subscribe()
 
