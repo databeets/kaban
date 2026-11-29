@@ -3,6 +3,10 @@ export type Route =
   | { kind: "board"; key: string }
   /** A board with the panel open for one card; `id` is whatever the address holds. */
   | { kind: "card"; key: string; id: string }
+  /** The overview of all boards. */
+  | { kind: "overview" }
+  /** The overview with the panel open for one card of one board. */
+  | { kind: "overviewCard"; key: string; id: string }
   | { kind: "other"; path: string };
 
 function decode(part: string): string | null {
@@ -15,10 +19,18 @@ function decode(part: string): string | null {
 
 /**
  * `/` and `/index.html` are the root; `/boards/<key>` names a board; `/boards/<key>/cards/<id>`
- * names a board with a card open; anything else is not ours.
+ * names a board with a card open; `/overview` is the overview and
+ * `/overview/boards/<key>/cards/<id>` the overview with a card open; anything else is not ours.
  */
 export function parsePath(pathname: string): Route {
   if (pathname === "/" || pathname === "/index.html") return { kind: "root" };
+  if (pathname === "/overview" || pathname === "/overview/") return { kind: "overview" };
+  if (pathname.startsWith("/overview/")) {
+    const inner = parsePath(pathname.slice("/overview".length));
+    return inner.kind === "card"
+      ? { kind: "overviewCard", key: inner.key, id: inner.id }
+      : { kind: "other", path: pathname };
+  }
   const cardMatch = /^\/boards\/([^/]+)\/cards\/([^/]+)\/?$/.exec(pathname);
   if (cardMatch?.[1] !== undefined && cardMatch[2] !== undefined) {
     const key = decode(cardMatch[1]);
@@ -34,9 +46,27 @@ export function parsePath(pathname: string): Route {
   return { kind: "other", path: pathname };
 }
 
-/** The key of the board a route shows, if it shows one. */
+/**
+ * The key of the board a route shows, if it shows one. The overview shows no board, not even with
+ * a card of one open: it neither counts as opening that board nor changes which one `/` opens.
+ */
 export function routeBoardKey(route: Route): string | null {
   return route.kind === "board" || route.kind === "card" ? route.key : null;
+}
+
+/** The route is the overview, with or without a card open. */
+export function isOverviewRoute(
+  route: Route,
+): route is Extract<Route, { kind: "overview" | "overviewCard" }> {
+  return route.kind === "overview" || route.kind === "overviewCard";
+}
+
+export function overviewPath(): string {
+  return "/overview";
+}
+
+export function overviewCardPath(key: string, id: string): string {
+  return `${overviewPath()}${cardPath(key, id)}`;
 }
 
 export function boardPath(key: string): string {

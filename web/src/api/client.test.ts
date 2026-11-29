@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createClient } from "./client";
+import { createClient, isOverview, readOverview } from "./client";
 import type { Card } from "./types";
 
 const card: Card = {
@@ -451,5 +451,111 @@ describe("the lanes of cards", () => {
       lane: "open-for-comment",
       actor: "owner",
     });
+  });
+});
+
+describe("the overview", () => {
+  const entry = (overrides: Record<string, unknown> = {}) => ({
+    card: { ...card, lane: "approve" },
+    board_name: "Alpha",
+    lane_name: "Approve",
+    lane_entered: "2026-01-01T00:00:00Z",
+    reasons: [],
+    ...overrides,
+  });
+  const answer = (groups: unknown[]) => ({
+    at: "2026-01-02T00:00:00Z",
+    last_event: "0000000042",
+    groups,
+  });
+  const five = () => [
+    { group: "waiting-on-me", count: 1, entries: [entry()] },
+    { group: "agents-working", count: 0, entries: [] },
+    { group: "waiting-outside", count: 0, entries: [] },
+    { group: "stuck", count: 0, entries: [] },
+    { group: "recently-done", count: 0, entries: [] },
+  ];
+
+  test("a well-formed answer is an overview, read with a plain GET and no query", async () => {
+    expect(isOverview(answer(five()))).toBe(true);
+    const { client, calls } = setup(() => Promise.resolve(reply(200, answer(five()))));
+    const result = await client.getOverview();
+    expect(calls[0]?.path).toBe("/api/v1/overview");
+    expect(calls[0]?.init.method).toBe("GET");
+    expect(calls[0]?.init.body).toBeUndefined();
+    expect(result.ok && result.value.groups.map((group) => group.group)).toEqual([
+      "waiting-on-me",
+      "agents-working",
+      "waiting-outside",
+      "stuck",
+      "recently-done",
+    ]);
+    expect(result.ok && result.value.groups[0]?.entries[0]?.card.id).toBe("task-0001");
+  });
+
+  test("a null last_event is allowed", () => {
+    expect(isOverview({ ...answer(five()), last_event: null })).toBe(true);
+  });
+
+  test.each([
+    ["the board list", { boards: [] }],
+    ["an unknown group id", answer([{ group: "later", count: 0, entries: [] }])],
+    ["a group named twice", answer([...five(), { group: "stuck", count: 0, entries: [] }])],
+    [
+      "an entry without card",
+      answer([{ group: "stuck", count: 1, entries: [{ ...entry(), card: undefined }] }]),
+    ],
+    [
+      "a malformed card",
+      answer([{ group: "stuck", count: 1, entries: [entry({ card: { id: "x" } })] }]),
+    ],
+    ["a count that is not whole", answer([{ group: "stuck", count: 1.5, entries: [] }])],
+    ["a last_event that is a number", { ...answer(five()), last_event: 3 }],
+  ])("%s is not an overview", (_name, value) => {
+    expect(isOverview(value)).toBe(false);
+  });
+
+  test("a success that is not an overview is an unreachable server", async () => {
+    const { client } = setup(() => Promise.resolve(reply(200, { boards: [] })));
+    expect(await client.getOverview()).toEqual({ ok: false, kind: "unreachable" });
+  });
+
+  test("a reason this page does not know is left out", () => {
+    const read = readOverview(
+      answer([{ group: "stuck", count: 1, entries: [entry({ reasons: ["later", "lane-aged"] })] }]),
+    );
+    expect(read?.groups[0]?.entries[0]?.reasons).toEqual(["lane-aged"]);
+  });
+});
+
+describe("a card's run", () => {
+  const run = {
+    id: "r1",
+    state: "running",
+    runner: "planner",
+    claimed_by: "dispatcher",
+    claimed: "2026-01-01T00:00:00Z",
+    started: "2026-01-01T00:01:00Z",
+    ended: null,
+  };
+  const listed = async (value: unknown) => {
+    const { client } = setup(() => Promise.resolve(reply(200, { cards: [value] })));
+    const result = await client.listCards("alpha");
+    return result.ok ? result.value[0] : undefined;
+  };
+
+  test("is kept with exactly its seven keys", async () => {
+    const read = await listed({ ...card, run: { ...run, extra: 1 } });
+    expect(read?.run).toEqual(run);
+  });
+
+  test("absent stays absent, and null stays null", async () => {
+    expect(await listed(card)).not.toHaveProperty("run");
+    expect((await listed({ ...card, run: null }))?.run).toBeNull();
+  });
+
+  test("a malformed run, or one in an unknown state, counts as no run", async () => {
+    expect((await listed({ ...card, run: { ...run, claimed: 3 } }))?.run).toBeNull();
+    expect((await listed({ ...card, run: { ...run, state: "paused" } }))?.run).toBeNull();
   });
 });

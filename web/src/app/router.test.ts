@@ -1,5 +1,12 @@
-import { expect, test } from "vitest";
-import { boardPath, cardPath, parsePath, routeBoardKey } from "./router";
+import { describe, expect, test } from "vitest";
+import {
+  boardPath,
+  cardPath,
+  overviewCardPath,
+  overviewPath,
+  parsePath,
+  routeBoardKey,
+} from "./router";
 
 test("the root and /index.html are the root", () => {
   expect(parsePath("/")).toEqual({ kind: "root" });
@@ -68,4 +75,40 @@ test("a board and a card route name their board; the others name none", () => {
   expect(routeBoardKey(parsePath("/boards/alpha/cards/task-0001"))).toBe("alpha");
   expect(routeBoardKey(parsePath("/"))).toBeNull();
   expect(routeBoardKey(parsePath("/other"))).toBeNull();
+});
+
+describe("the overview", () => {
+  test("/overview, with or without a trailing slash, is the overview", () => {
+    expect(parsePath("/overview")).toEqual({ kind: "overview" });
+    expect(parsePath("/overview/")).toEqual({ kind: "overview" });
+  });
+
+  test("/overview/boards/<key>/cards/<id> is the overview with that card open", () => {
+    expect(parsePath("/overview/boards/alpha/cards/task-0001")).toEqual({
+      kind: "overviewCard",
+      key: "alpha",
+      id: "task-0001",
+    });
+  });
+
+  test.each([
+    "/overview/settings",
+    "/overview/boards/alpha",
+    "/overview/boards/alpha/cards",
+    "/overviews",
+  ])("%s is not ours", (path) => {
+    expect(parsePath(path)).toEqual({ kind: "other", path });
+  });
+
+  test("its paths are built and parsed back, and name no board", () => {
+    expect(overviewPath()).toBe("/overview");
+    expect(overviewCardPath("a b", "task-0001")).toBe("/overview/boards/a%20b/cards/task-0001");
+    expect(parsePath(overviewCardPath("a b", "task-0001"))).toEqual({
+      kind: "overviewCard",
+      key: "a b",
+      id: "task-0001",
+    });
+    expect(routeBoardKey({ kind: "overview" })).toBeNull();
+    expect(routeBoardKey({ kind: "overviewCard", key: "alpha", id: "task-0001" })).toBeNull();
+  });
 });

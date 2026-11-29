@@ -55,6 +55,8 @@ export function TopBar({
   boards,
   recent,
   current,
+  overviewCurrent,
+  onOverview,
   waiting,
   connection,
   canAdd,
@@ -69,6 +71,9 @@ export function TopBar({
   boards: readonly Board[];
   recent: readonly string[];
   current: string | null;
+  /** The overview is the page shown: its link is marked as the current page. */
+  overviewCurrent: boolean;
+  onOverview: () => void;
   waiting: (key: string) => number;
   connection: ConnectionInfo | null;
   /** A board is shown, so `New card` exists. */
@@ -92,27 +97,50 @@ export function TopBar({
         <Mark />
         Kaban
       </div>
-      <nav className="boards" aria-label="Boards">
-        {boards.length > 0 ? (
-          <>
-            <BoardSwitcher
-              boards={boards}
-              shown={shown}
-              current={current}
-              waiting={waiting}
-              onSelect={onSelectBoard}
-            />
-            <MoreMenu
-              boards={boards}
-              current={current}
-              waiting={waiting}
-              onOpen={onMoreOpen}
-              onSelect={onSelectBoard}
-              onCreated={onBoardCreated}
-            />
-          </>
-        ) : null}
-      </nav>
+      <div className="top-mid">
+        <a
+          className={overviewCurrent ? "ov-link cur" : "ov-link"}
+          href="/overview"
+          aria-current={overviewCurrent ? "page" : undefined}
+          onClick={(event) => {
+            // A plain activation stays in the page; a new tab or window is the browser's to open.
+            if (
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            ) {
+              return;
+            }
+            event.preventDefault();
+            onOverview();
+          }}
+        >
+          Overview
+        </a>
+        <nav className="boards" aria-label="Boards">
+          {boards.length > 0 ? (
+            <>
+              <BoardSwitcher
+                boards={boards}
+                shown={shown}
+                current={current}
+                waiting={waiting}
+                onSelect={onSelectBoard}
+              />
+              <MoreMenu
+                boards={boards}
+                current={current}
+                waiting={waiting}
+                onOpen={onMoreOpen}
+                onSelect={onSelectBoard}
+                onCreated={onBoardCreated}
+              />
+            </>
+          ) : null}
+        </nav>
+      </div>
       <div className="tools">
         {canAdd ? (
           <button

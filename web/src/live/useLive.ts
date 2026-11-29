@@ -39,6 +39,9 @@ export function useLive(
         onEvent: (event) => {
           handlersRef.current.onEvent(event);
         },
+        onMessageId: (id) => {
+          handlersRef.current.onMessageId?.(id);
+        },
         onState: (next) => {
           setInfo(next);
           handlersRef.current.onStateChange?.(next);

@@ -31,6 +31,7 @@
   --ok: #167a3d;
   --warn: #b26a00;
   --bad: #b5312a;
+  --run: #0b6b7a;
   --g1: #13897a;
   --g2: #2f68cc;
   --g3: #8551c4;
@@ -95,6 +96,7 @@
     --ok: #3fc277;
     --warn: #e3a23c;
     --bad: #ff6b5e;
+    --run: #5cc8d6;
     --g1: #3cc1a9;
     --g2: #6d9dff;
     --g3: #b68cf2;
@@ -138,6 +140,7 @@
   --ok: #3fc277;
   --warn: #e3a23c;
   --bad: #ff6b5e;
+  --run: #5cc8d6;
   --g1: #3cc1a9;
   --g2: #6d9dff;
   --g3: #b68cf2;

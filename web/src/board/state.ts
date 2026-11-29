@@ -54,7 +54,10 @@ export type Action =
   | { type: "moveFailed"; id: string }
   | { type: "eventReceived"; event: CardMovedEvent; now: number }
   | { type: "cardCreated"; card: Card; now: number }
-  /** A card read on its own after a `card.updated` event (or learnt from a refused save). */
+  /**
+   * A card read on its own after a `card.updated` or `run.changed` event (or learnt from a refused
+   * save). At the card's own revision only its run is taken, unmarked.
+   */
   | { type: "cardRead"; card: Card; now: number }
   /** A save answered 200: the board shows the returned card at once, unmarked. */
   | { type: "cardSaved"; card: Card; now: number }
@@ -124,6 +127,33 @@ function newerCommentKeys(held: Card | undefined, incoming: CommentKeys): Commen
   return keys;
 }
 
+/** How far a visit's run has come: none, claimed, running, ended. A visit never loses its run. */
+function runRank(run: Card["run"]): number {
+  if (run === undefined || run === null) return 0;
+  if (run.state === "claimed") return 1;
+  if (run.state === "running") return 2;
+  return 3;
+}
+
+/**
+ * The run to keep of two copies of a card at the same revision. A run changes without a revision
+ * (add-runs), so the revision cannot say which copy is newer; within one visit (the same
+ * `lane_revision`) the run that is further along is, whichever copy arrived last. A copy without
+ * the key (an older server) says nothing about the run.
+ */
+export function laterRun(held: Card, incoming: Card): Card["run"] {
+  if (incoming.run === undefined) return held.run;
+  if (held.run === undefined || held.lane_revision !== incoming.lane_revision) return incoming.run;
+  return runRank(held.run) > runRank(incoming.run) ? held.run : incoming.run;
+}
+
+/** `card` with this run, or without the key when it is `undefined`. */
+function withRun(card: Card, run: Card["run"]): Card {
+  const result: Card = { ...card };
+  delete result.run;
+  return run === undefined ? result : { ...result, run };
+}
+
 /** `card` with the comment keys `newerCommentKeys` picks, and no others of its own. */
 function withCommentKeys(card: Card, keys: CommentKeys): Card {
   const result: Card = { ...card };
@@ -139,7 +169,11 @@ function withCommentKeys(card: Card, keys: CommentKeys): Card {
 function merged(existing: Card | undefined, incoming: Card): Card {
   const card =
     existing !== undefined && existing.revision > incoming.revision ? existing : incoming;
-  return withCommentKeys(card, newerCommentKeys(existing, incoming));
+  const run =
+    existing !== undefined && existing.revision === incoming.revision
+      ? laterRun(existing, incoming)
+      : card.run;
+  return withCommentKeys(withRun(card, run), newerCommentKeys(existing, incoming));
 }
 
 function touch(state: BoardState, id: string): BoardState {
@@ -221,6 +255,11 @@ function apply(state: BoardState, action: Action): BoardState {
         revision: event.revision,
         updated: event.at,
         previous_lane: event.from,
+        // A move starts a new visit to a lane, which has no run yet.
+        ...(known.run === undefined ? {} : { run: null }),
+        ...(known.lane_revision === undefined || event.lane === known.lane
+          ? {}
+          : { lane_revision: event.revision }),
       };
       const own = state.pending[event.card] !== undefined;
       // A lane the held workflow lacks: the cards are read again, and the workflow with them.
@@ -244,7 +283,17 @@ function apply(state: BoardState, action: Action): BoardState {
     case "cardRead": {
       const known = state.cards[action.card.id];
       // Only a card the page holds, and only a newer one: a read never takes the board backwards.
-      if (known === undefined || action.card.revision <= known.revision) return state;
+      if (known === undefined || action.card.revision < known.revision) return state;
+      // The same revision: only the run can have changed (read after `run.changed`). That is no
+      // change to the card, so it is not marked.
+      if (action.card.revision === known.revision) {
+        const run = laterRun(known, action.card);
+        if (run === known.run) return state;
+        return touch(
+          { ...state, cards: { ...state.cards, [known.id]: withRun(known, run) } },
+          known.id,
+        );
+      }
       return touch(
         {
           ...state,

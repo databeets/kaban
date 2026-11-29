@@ -14,9 +14,26 @@ import type {
   CardMove,
   Comment,
   CommentAdd,
+  CardRun,
   JsonType,
+  Overview,
+  OverviewEntry,
+  OverviewGroup,
+  StuckReason,
 } from "./types";
-import { boardFields, cardCreatedFields, cardFields, commentFields } from "./types";
+import {
+  OVERVIEW_GROUPS,
+  RUN_STATES,
+  STUCK_REASONS,
+  boardFields,
+  cardCreatedFields,
+  cardFields,
+  cardRunFields,
+  commentFields,
+  overviewEntryFields,
+  overviewFields,
+  overviewGroupFields,
+} from "./types";
 
 export const ACTOR = "owner";
 export const REQUEST_TIMEOUT_MS = 10_000;
@@ -114,6 +131,7 @@ function readCard(value: unknown): Card | undefined {
   };
   delete card.comment_count;
   delete card.open_questions;
+  delete card.run;
   const previous = card.previous_lane ?? null;
   if (previous !== null && !isLaneSlug(previous)) return undefined;
   if (
@@ -123,7 +141,83 @@ function readCard(value: unknown): Card | undefined {
   ) {
     return undefined;
   }
-  return { ...card, previous_lane: previous, ...commentKeys(value) };
+  const run = runOf(value);
+  return {
+    ...card,
+    previous_lane: previous,
+    ...commentKeys(value),
+    ...(run === undefined ? {} : { run }),
+  };
+}
+
+/**
+ * A card's `run` with exactly its seven keys: `undefined` when the card has none (an older
+ * server), `null` when it is `null` or malformed (a malformed run is no run the page can show).
+ */
+function runOf(value: unknown): CardRun | null | undefined {
+  if (typeof value !== "object" || value === null || !("run" in value)) return undefined;
+  const run = field(value, "run");
+  if (!matchesShape(run, cardRunFields)) return null;
+  const { id, state, runner, claimed_by, claimed, started, ended } = run as CardRun;
+  if (!RUN_STATES.includes(state)) return null;
+  return { id, state, runner, claimed_by, claimed, started, ended };
+}
+
+function isGroupId(value: unknown): value is OverviewGroup["group"] {
+  return (OVERVIEW_GROUPS as readonly unknown[]).includes(value);
+}
+
+function readEntry(value: unknown): OverviewEntry | undefined {
+  if (!matchesShape(value, overviewEntryFields)) return undefined;
+  const entry = value as Record<string, unknown>;
+  const card = readCard(entry["card"]);
+  const reasons = entry["reasons"] as unknown[];
+  if (card === undefined || !reasons.every((reason) => typeof reason === "string")) {
+    return undefined;
+  }
+  return {
+    card,
+    board_name: entry["board_name"] as string,
+    lane_name: entry["lane_name"] as string,
+    lane_entered: entry["lane_entered"] as string,
+    // A reason this page does not know (a newer server's) is left out, the known ones kept.
+    reasons: reasons.filter((reason): reason is StuckReason =>
+      (STUCK_REASONS as readonly unknown[]).includes(reason),
+    ),
+  };
+}
+
+/**
+ * The overview from an answer, or `undefined` when it is not one: every group must be one of the
+ * five, at most once, with a whole count and well-formed entries, each with its card.
+ */
+export function readOverview(value: unknown): Overview | undefined {
+  if (!matchesShape(value, overviewFields)) return undefined;
+  const record = value as Record<string, unknown>;
+  const groups: OverviewGroup[] = [];
+  for (const raw of record["groups"] as unknown[]) {
+    if (!matchesShape(raw, overviewGroupFields)) return undefined;
+    const group = raw as Record<string, unknown>;
+    const id = group["group"];
+    const count = group["count"] as number;
+    if (!isGroupId(id) || groups.some((seen) => seen.group === id) || count < 0) return undefined;
+    const entries: OverviewEntry[] = [];
+    for (const item of group["entries"] as unknown[]) {
+      const entry = readEntry(item);
+      if (entry === undefined) return undefined;
+      entries.push(entry);
+    }
+    groups.push({ group: id, count, entries });
+  }
+  return {
+    at: record["at"] as string,
+    last_event: record["last_event"] as string | null,
+    groups,
+  };
+}
+
+export function isOverview(value: unknown): value is Overview {
+  return readOverview(value) !== undefined;
 }
 
 /**
@@ -180,6 +274,8 @@ export interface Client {
     revision?: number,
   ) => Promise<ApiResult<Card>>;
   getWorkflow: (board: string) => Promise<ApiResult<Workflow>>;
+  /** The overview across all boards, as the server's default answer (no query). */
+  getOverview: () => Promise<ApiResult<Overview>>;
   getCard: (board: string, id: string) => Promise<ApiResult<CardDetail>>;
   editCard: (
     board: string,
@@ -310,14 +406,18 @@ export function createClient(
       );
     },
     moveCard: (board, id, lane, revision) => {
-      const body: CardMove = { lane, actor: ACTOR };
-      if (revision !== undefined) body.revision = revision;
+      const body: CardMove = {
+        lane,
+        actor: ACTOR,
+        ...(revision === undefined ? {} : { revision }),
+      };
       return request("POST", `/api/v1/boards/${enc(board)}/cards/${enc(id)}/move`, body, readCard);
     },
     getWorkflow: (board) =>
       request("GET", `/api/v1/boards/${enc(board)}/workflow`, undefined, (json) => {
         return parseWorkflow(json) ?? undefined;
       }),
+    getOverview: () => request("GET", "/api/v1/overview", undefined, readOverview),
     getCard: (board, id) =>
       request("GET", `/api/v1/boards/${enc(board)}/cards/${enc(id)}`, undefined, readCardCreated),
     editCard: (board, id, fields) => {

@@ -25,6 +25,13 @@ import {
   cardMoveFields,
   cardMoveRequired,
   cardMoveUnused,
+  cardRunFields,
+  OVERVIEW_GROUPS,
+  overviewEntryFields,
+  overviewFields,
+  overviewGroupFields,
+  RUN_STATES,
+  STUCK_REASONS,
   unusedRoutes,
 } from "./types";
 
@@ -369,10 +376,45 @@ test("every route of the API is one the page calls or one it knowingly leaves al
     ["/api/v1/events/stream", "get"],
     ["/api/v1/boards/{board}/cards/{card_id}/comments", "get"],
     ["/api/v1/boards/{board}/cards/{card_id}/comments", "post"],
+    ["/api/v1/overview", "get"],
   ];
   const known = [...called, ...unusedRoutes].map(([path, method]) => `${method} ${path}`).sort();
   const served = Object.entries(paths)
     .flatMap(([path, item]) => Object.keys(item).map((method) => `${method} ${path}`))
     .sort();
   expect(served).toEqual(known);
+});
+
+describe("the overview's schemas name the keys the page reads", () => {
+  const schemas = (snapshot as unknown as { components: { schemas: Record<string, Schema> } })
+    .components.schemas;
+  const keysOf = (name: string) => Object.keys(schemas[name]?.properties ?? {}).sort();
+  const typesOf = (name: string, key: string) =>
+    jsonTypes(schemas[name]?.properties?.[key] ?? {}).sort();
+
+  test("the answer of GET /api/v1/overview is OverviewOut", () => {
+    const content = operation("/api/v1/overview", "get").responses["200"]?.content;
+    expect(content?.["application/json"]?.schema.$ref).toBe("#/components/schemas/OverviewOut");
+  });
+
+  test("the answer, its groups and its entries, with their JSON types", () => {
+    for (const [name, fields] of [
+      ["OverviewOut", overviewFields],
+      ["GroupOut", overviewGroupFields],
+      ["EntryOut", overviewEntryFields],
+      ["RunSummaryOut", cardRunFields],
+    ] as const) {
+      expect(keysOf(name), name).toEqual(Object.keys(fields).sort());
+      for (const [key, types] of Object.entries(fields)) {
+        expect(typesOf(name, key), `${name}.${key}`).toEqual([...types].sort());
+      }
+    }
+  });
+
+  test("the group ids, the stuck reasons and the run states are the page's", () => {
+    expect(schemas["GroupOut"]?.properties?.["group"]?.enum).toEqual([...OVERVIEW_GROUPS]);
+    const reasons = schemas["EntryOut"]?.properties?.["reasons"] as Schema & { items?: Schema };
+    expect(reasons.items?.enum).toEqual([...STUCK_REASONS]);
+    expect(schemas["RunSummaryOut"]?.properties?.["state"]?.enum).toEqual([...RUN_STATES]);
+  });
 });

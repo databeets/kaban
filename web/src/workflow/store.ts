@@ -28,6 +28,8 @@ export interface WorkflowStore {
   read: (key: string) => Promise<void>;
   /** Settles when the read in flight for the board, if any, has ended; reads nothing. */
   settled: (key: string) => Promise<void>;
+  /** A read of the board's workflow is in flight. */
+  reading: (key: string) => boolean;
   /** Forgets the boards that are not in `keys`. */
   keep: (keys: readonly string[]) => void;
 }
@@ -126,6 +128,7 @@ export function createWorkflowStore(
       return slot.queued;
     },
     settled: (key) => slots.get(key)?.current ?? Promise.resolve(),
+    reading: (key) => (slots.get(key)?.current ?? null) !== null,
     keep: (keys) => {
       const kept = Object.fromEntries(
         Object.entries(entries).filter(([key]) => keys.includes(key)),

@@ -17,6 +17,8 @@ export function GateConfirm({
   waitsOn,
   nameOf,
   locked,
+  anchor,
+  mayWait = false,
   onConfirm,
   onCancel,
 }: {
@@ -28,6 +30,13 @@ export function GateConfirm({
   nameOf: (slug: LaneSlug) => string;
   /** The live connection is down: the move cannot be sent until it is back. */
   locked: boolean;
+  /** The element to sit beside, by selector; the target lane when not given. */
+  anchor?: string;
+  /**
+   * The card has dependencies whose lanes the page does not know: say that it may wait in
+   * Blocked, instead of naming the ones it waits on.
+   */
+  mayWait?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -39,7 +48,7 @@ export function GateConfirm({
     confirm.current?.focus();
     // Sit beside the target lane; the position goes through the CSSOM, which the policy allows.
     const element = dialog.current;
-    const lane = document.querySelector(`[data-lane="${to.slug}"]`);
+    const lane = document.querySelector(anchor ?? `[data-lane="${to.slug}"]`);
     if (element !== null && lane !== null) {
       const box = lane.getBoundingClientRect();
       let left = box.right + 12;
@@ -48,7 +57,7 @@ export function GateConfirm({
       element.style.setProperty("--cf-left", `${String(left)}px`);
       element.style.setProperty("--cf-top", `${String(Math.max(60, box.top + 46))}px`);
     }
-  }, [to.slug]);
+  }, [to.slug, anchor]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -84,6 +93,9 @@ export function GateConfirm({
           {decisionParts(from, to, waitsOn, nameOf).map((part, at) =>
             typeof part === "string" ? part : <bdi key={at}>{part.lane}</bdi>,
           )}
+          {mayWait && to.kind === "agent"
+            ? " It has dependencies, so it may wait in Blocked until they reach a done lane."
+            : null}
         </p>
         {locked ? (
           <p className="cf-lock" role="alert">

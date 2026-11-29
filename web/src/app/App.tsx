@@ -30,7 +30,19 @@ import { AccessTokenDialog } from "./AccessTokenDialog";
 import { TopBar } from "./TopBar";
 import { DepsContext, addressAdvice, defaultDeps, useDeps } from "./deps";
 import type { Deps } from "./deps";
-import { boardPath, cardPath, parsePath, pushPath, replacePath, routeBoardKey } from "./router";
+import { OverviewPage } from "../overview/OverviewPage";
+import { countWrites } from "../overview/writes";
+import {
+  boardPath,
+  cardPath,
+  isOverviewRoute,
+  overviewCardPath,
+  overviewPath,
+  parsePath,
+  pushPath,
+  replacePath,
+  routeBoardKey,
+} from "./router";
 import type { Route } from "./router";
 import { STORAGE_KEYS, readStored, writeStored } from "./storage";
 import { watchAccessToken } from "./tokenWatch";
@@ -141,6 +153,14 @@ function Shell() {
   const currentKey: string | null =
     routeKey !== null && boards.some((board) => board.key === routeKey) ? routeKey : null;
   const openCardId = route.kind === "card" ? route.id : null;
+  const onOverview = isOverviewRoute(route);
+  /** The board of the card open over the overview, when the page knows it. */
+  const overviewBoard =
+    route.kind === "overviewCard" ? boards.find((board) => board.key === route.key) : undefined;
+  /** Counts up after every successful write in the panel over the overview. */
+  const [writeSeq, setWriteSeq] = useState(0);
+  /** The board key of an overview card address that a fresh board list read did not find. */
+  const [checkedMissing, setCheckedMissing] = useState<string | null>(null);
   const currentBoard = boards.find((board) => board.key === currentKey);
   const currentKeyRef = useRef(currentKey);
 
@@ -217,15 +237,25 @@ function Shell() {
       closing.current = false;
       // Going back from a card with unsaved changes asks first: the card's address is put back.
       const sameCard =
-        was.kind === "card" && next.kind === "card" && next.key === was.key && next.id === was.id;
-      if (was.kind === "card" && dirtyRef.current && !onPurpose && !sameCard) {
-        pushPath(cardPath(was.key, was.id));
+        (was.kind === "card" || was.kind === "overviewCard") &&
+        next.kind === was.kind &&
+        next.key === was.key &&
+        next.id === was.id;
+      if (
+        (was.kind === "card" || was.kind === "overviewCard") &&
+        dirtyRef.current &&
+        !onPurpose &&
+        !sameCard
+      ) {
+        pushPath(
+          was.kind === "card" ? cardPath(was.key, was.id) : overviewCardPath(was.key, was.id),
+        );
         openedByPush.current = true;
         setAskSeq((value) => value + 1);
         return;
       }
       // An address reached by the history (forward, say) has no entry of ours to go back over.
-      if (next.kind === "card") openedByPush.current = false;
+      if (next.kind === "card" || next.kind === "overviewCard") openedByPush.current = false;
       routeRef.current = next;
       setRoute(next);
       const key = routeBoardKey(next);
@@ -247,10 +277,28 @@ function Shell() {
     setRoute(next);
   }, []);
 
+  /** Opens a card's panel over the overview, with a history entry of its own. */
+  const openOverviewCard = useCallback((key: string, id: string) => {
+    pushPath(overviewCardPath(key, id));
+    openedByPush.current = true;
+    const next: Route = { kind: "overviewCard", key, id };
+    routeRef.current = next;
+    setRoute(next);
+  }, []);
+
+  /** Shows the overview, with a history entry of its own. */
+  const showOverview = useCallback(() => {
+    if (routeRef.current.kind === "overview") return;
+    pushPath(overviewPath());
+    const next: Route = { kind: "overview" };
+    routeRef.current = next;
+    setRoute(next);
+  }, []);
+
   /** Closes the panel; the card's history entry goes with it, so going back never reopens it. */
   const closeCard = useCallback(() => {
     const where = routeRef.current;
-    if (where.kind !== "card") return;
+    if (where.kind !== "card" && where.kind !== "overviewCard") return;
     dirtyRef.current = false;
     if (openedByPush.current) {
       openedByPush.current = false;
@@ -258,8 +306,9 @@ function Shell() {
       window.history.back();
       return;
     }
-    replacePath(boardPath(where.key));
-    const next: Route = { kind: "board", key: where.key };
+    const next: Route =
+      where.kind === "card" ? { kind: "board", key: where.key } : { kind: "overview" };
+    replacePath(where.kind === "card" ? boardPath(where.key) : overviewPath());
     routeRef.current = next;
     setRoute(next);
   }, []);
@@ -353,14 +402,18 @@ function Shell() {
       setOpenSeq((value) => value + 1);
       void refreshAll();
     },
+    onMessageId: (id) => {
+      bus.emitId(id);
+    },
     onEvent: (event) => {
       if (event.kind === "workflow.replaced") {
         void workflows.read(event.board);
         bus.emit(event);
         return;
       }
-      // A comment changes no lane or revision: only the shown board and its panel follow it.
-      if (event.kind === "card.commented") {
+      // A comment or a run changes no lane or revision: only the shown board, its panel and the
+      // overview follow it.
+      if (event.kind === "card.commented" || event.kind === "run.changed") {
         bus.emit(event);
         return;
       }
@@ -409,7 +462,7 @@ function Shell() {
       if (isTextField(event.target) || currentKeyRef.current === null || locked) return;
       // Not while a card panel is open, nor while a confirmation, the token dialog or a move menu
       // is: Escape would then close both.
-      if (routeRef.current.kind === "card") return;
+      if (routeRef.current.kind === "card" || routeRef.current.kind === "overviewCard") return;
       if (document.querySelector("dialog.confirm, dialog.token-dialog, .move-menu") !== null) {
         return;
       }
@@ -430,6 +483,36 @@ function Shell() {
   );
 
   const waiting = (key: string) => waitingCount(index, key, gateLanes[key]);
+
+  // An overview card address naming a board the list does not hold: the list may be older than
+  // the board, so it is read once more before the page says the board is not found.
+  const missingKey =
+    load === "ready" && route.kind === "overviewCard" && overviewBoard === undefined
+      ? route.key
+      : null;
+  useEffect(() => {
+    if (missingKey === null) return;
+    let cancelled = false;
+    void client.listBoards().then((result) => {
+      if (cancelled) return;
+      applyBoards(result);
+      setCheckedMissing(missingKey);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [missingKey, client, applyBoards]);
+
+  // What the panel over the overview writes through: its successes make the overview read again.
+  const panelDeps = useMemo(
+    () => ({
+      ...watchedDeps,
+      client: countWrites(watchedDeps.client, () => {
+        setWriteSeq((value) => value + 1);
+      }),
+    }),
+    [watchedDeps],
+  );
 
   let content: ReactNode;
   if (load === "loading") {
@@ -454,6 +537,56 @@ function Shell() {
       <Message>
         <p>The Kaban server refused this address. {addressAdvice()}</p>
       </Message>
+    );
+  } else if (onOverview) {
+    const entry = overviewBoard === undefined ? null : workflows.get(overviewBoard.key);
+    content = (
+      <>
+        <OverviewPage
+          live={live.info}
+          openSeq={openSeq}
+          bus={bus}
+          workflows={workflows}
+          workflowEntries={workflowEntries}
+          locked={locked}
+          writeSeq={writeSeq}
+          cardLanes={index}
+          missingBoard={missingKey !== null && checkedMissing === missingKey ? missingKey : null}
+          panelFor={
+            route.kind === "overviewCard" && overviewBoard !== undefined
+              ? { board: route.key, id: route.id }
+              : null
+          }
+          onOpenCard={openOverviewCard}
+        />
+        {route.kind === "overviewCard" && overviewBoard !== undefined && entry !== null ? (
+          <DepsContext.Provider value={panelDeps}>
+            <Board
+              key={`overview:${overviewBoard.key}`}
+              board={overviewBoard}
+              workflow={entry.workflow}
+              workflowFailure={entry.failure}
+              onWorkflowRead={() => {
+                void workflows.read(overviewBoard.key);
+              }}
+              locked={locked}
+              openSeq={openSeq}
+              bus={bus}
+              composerOpen={false}
+              composerSeq={0}
+              onComposerClose={() => undefined}
+              onCards={onCards}
+              stamp={() => stampRef.current}
+              openCardId={route.id}
+              askSeq={askSeq}
+              onOpenCard={() => undefined}
+              onCloseCard={closeCard}
+              onDirtyChange={onDirtyChange}
+              panelOnly
+            />
+          </DepsContext.Provider>
+        ) : null}
+      </>
     );
   } else if (boards.length === 0) {
     content = (
@@ -514,16 +647,18 @@ function Shell() {
   }
 
   const showingBoard = load === "ready" && currentBoard !== undefined;
+  const panelShown =
+    (openCardId !== null && currentBoard !== undefined) ||
+    (route.kind === "overviewCard" && overviewBoard !== undefined);
   return (
     <DepsContext.Provider value={watchedDeps}>
-      <div
-        className="app"
-        inert={(openCardId !== null && currentBoard !== undefined) || tokenDialog}
-      >
+      <div className="app" inert={panelShown || tokenDialog}>
         <TopBar
           boards={load === "ready" ? boards : []}
           recent={recent}
           current={currentKey}
+          overviewCurrent={onOverview}
+          onOverview={showOverview}
           waiting={waiting}
           connection={load === "ready" && streamEnabled ? live.info : null}
           canAdd={showingBoard}
@@ -549,7 +684,9 @@ function Shell() {
             setTokenDialog(true);
           }}
         />
-        {showingBoard ? <OfflineBanner info={live.info} onRetry={live.retryNow} /> : null}
+        {showingBoard || (load === "ready" && onOverview) ? (
+          <OfflineBanner info={live.info} onRetry={live.retryNow} />
+        ) : null}
         {content}
       </div>
       {/* Outside the part of the page made inert while a card panel is open: the dialog may

@@ -1,4 +1,4 @@
-import type { CardCommentedEvent, StreamEvent } from "../api/types";
+import type { CardCommentedEvent, RunChangedEvent, StreamEvent } from "../api/types";
 import { isLaneSlug } from "../workflow/types";
 
 export const STREAM_URL = "/api/v1/events/stream";
@@ -32,10 +32,7 @@ export function connectionLabel(info: ConnectionInfo, now: number): ConnectionLa
 export interface EventSourceLike {
   onopen: ((event: Event) => void) | null;
   onerror: ((event: Event) => void) | null;
-  addEventListener(
-    type: StreamEvent["kind"] | "stream.ping" | "run.changed",
-    listener: (event: MessageEvent<string>) => void,
-  ): void;
+  addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void;
   close: () => void;
 }
 
@@ -43,6 +40,12 @@ export interface StreamHandlers {
   /** Every open, including the first: re-read the board list and every board's cards. */
   onOpen: () => void;
   onEvent: (event: StreamEvent) => void;
+  /**
+   * The id of every message of the kinds in `STREAM_KINDS` that carries one, parsed or not, before
+   * `onEvent`. A `stream.ping` carries no id and is not one of those kinds: its own listener only
+   * notes that the stream is alive, and it never reaches this hook.
+   */
+  onMessageId?: (id: string) => void;
   onState: (info: ConnectionInfo) => void;
   /** After an error: does the shown board still exist? */
   checkBoard: () => Promise<"present" | "gone" | "unknown">;
@@ -57,6 +60,8 @@ export interface StreamDeps {
   /** Receives `visibilitychange`. */
   documentTarget?: EventTarget;
   isVisible?: () => boolean;
+  /** The kinds listened for; `STREAM_KINDS` unless a test says otherwise. */
+  kinds?: readonly string[];
 }
 
 export interface Stream {
@@ -67,12 +72,25 @@ export interface Stream {
   info: () => ConnectionInfo;
 }
 
-/** The kinds of event the stream carries that the page reads. */
-const EVENT_KINDS = ["card.moved", "card.updated", "workflow.replaced", "card.commented"] as const;
+/**
+ * Every kind of event message the page listens for, in one place; each of them counts as activity
+ * for the silence rule and hands its id to `onMessageId`. (`stream.ping` has its own listener and
+ * is never listed here.) A platform event source hands a named
+ * event only to a listener for that name, so a kind the server adds (`board.deleted`, say) is added
+ * here; the overview then reads again for it even before the page parses it.
+ */
+export const STREAM_KINDS = [
+  "card.moved",
+  "card.updated",
+  "workflow.replaced",
+  "card.commented",
+  "run.changed",
+] as const;
 
 /**
  * Parses an event defensively; anything that is not a well-formed `card.moved`, `card.updated`,
- * `workflow.replaced` or `card.commented` is null.
+ * `workflow.replaced`, `card.commented` or `run.changed` is null. A `stream.ping` (add-stream-ping)
+ * is no event: its data parses as null, and its own listener never passes it here.
  */
 export function parseEvent(data: string): StreamEvent | null {
   let value: unknown;
@@ -85,6 +103,7 @@ export function parseEvent(data: string): StreamEvent | null {
   const record = value as Record<string, unknown>;
   const { kind, board, card, lane, from, revision, at, fields } = record;
   if (kind === "card.commented") return parseCommented(record);
+  if (kind === "run.changed") return parseRunChanged(record);
   if (kind !== "card.moved" && kind !== "card.updated" && kind !== "workflow.replaced") {
     return null;
   }
@@ -132,6 +151,40 @@ export function parseEvent(data: string): StreamEvent | null {
     revision,
     key: typeof record["key"] === "string" ? record["key"] : "",
     actor: typeof record["actor"] === "string" ? record["actor"] : "",
+  };
+}
+
+/** A message's id: its SSE id, or else the `id` its data carries; empty when it has none. */
+function messageId(message: MessageEvent<string>): string {
+  if (typeof message.lastEventId === "string" && message.lastEventId !== "") {
+    return message.lastEventId;
+  }
+  try {
+    const value: unknown = JSON.parse(message.data);
+    const id = typeof value === "object" && value !== null ? (value as { id?: unknown }).id : null;
+    return typeof id === "string" ? id : "";
+  } catch {
+    return "";
+  }
+}
+
+/** A `run.changed` event: the page reads which card of which board it is about. */
+function parseRunChanged(record: Record<string, unknown>): RunChangedEvent | null {
+  const text = (key: string) => (typeof record[key] === "string" ? record[key] : "");
+  const { board, card } = record;
+  if (typeof board !== "string" || typeof card !== "string") return null;
+  if (!/^[a-z]{4}-[0-9]{4,}$/.test(card)) return null;
+  return {
+    id: text("id"),
+    at: text("at"),
+    source: text("source"),
+    kind: "run.changed",
+    board,
+    card,
+    run: text("run"),
+    state: text("state"),
+    key: text("key"),
+    actor: text("actor"),
   };
 }
 
@@ -230,20 +283,18 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
       setConnection({ state: "live", lostAt: null });
       handlers.onOpen();
     };
-    for (const type of EVENT_KINDS) {
+    for (const type of deps.kinds ?? STREAM_KINDS) {
       current.addEventListener(type, (message) => {
         if (source !== current) return;
+        // Any message of a kind listened for shows the stream is alive, parsed or not, and its id
+        // goes to whoever follows every change (the overview).
         noteMessage();
+        const id = messageId(message);
+        if (id !== "") handlers.onMessageId?.(id);
         const event = parseEvent(message.data);
         if (event !== null) handlers.onEvent(event);
       });
     }
-    // The page does not show runs, but a run event is a message like any other: the
-    // stream is alive.
-    current.addEventListener("run.changed", () => {
-      if (source !== current) return;
-      noteMessage();
-    });
     // A ping says nothing the page needs to read: that it arrived is the whole message.
     current.addEventListener("stream.ping", () => {
       if (source !== current) return;
