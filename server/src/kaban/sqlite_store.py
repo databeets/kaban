@@ -20,6 +20,7 @@ from kaban.comments import (
     QuestionAnswered,
     comment_number,
 )
+from kaban.events import AnyEvent, StoredEvent
 from kaban.models import (
     Board,
     Card,
@@ -42,11 +43,24 @@ from kaban.runs import (
 from kaban.workflow import DEFAULT_WORKFLOW, Workflow, parse_workflow, workflow_data
 
 DB_FILE = "kaban.db"
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
+_V1_SCHEMA_VERSION = "1"
+MAX_RETAINED_EVENTS = 10_000
 SQLITE_HEADER = b"SQLite format 3\x00"
-REQUIRED_TABLES = frozenset(
+_V1_REQUIRED_TABLES = frozenset(
     {"meta", "boards", "cards", "card_dependencies", "comments", "runs"}
 )
+REQUIRED_TABLES = _V1_REQUIRED_TABLES | {"events"}
+
+_EVENTS_TABLE_SQL = """
+    CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """
 
 _SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
@@ -148,6 +162,7 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
             REFERENCES cards(board_key, id) ON DELETE CASCADE
     )
     """,
+    _EVENTS_TABLE_SQL,
 )
 
 _CARD_COLUMNS = (
@@ -337,12 +352,18 @@ def _row_to_run(row: sqlite3.Row) -> Run:
 class SqliteStore:
     """SQLite WAL-mode store holding all boards, workflows, cards, comments, runs."""
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(
+        self, data_dir: Path, max_retained_events: int = MAX_RETAINED_EVENTS
+    ) -> None:
+        if max_retained_events < 1:
+            raise ValueError("max_retained_events must be at least 1")
         self._data_dir = data_dir
         self._db_path = data_dir / DB_FILE
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
         self._tx_depth = 0
+        self._max_retained_events = max_retained_events
+        self._event_count: int | None = None
         try:
             data_dir.mkdir(parents=True, exist_ok=True)
         except OSError as error:
@@ -377,9 +398,11 @@ class SqliteStore:
                         conn.execute("ROLLBACK")
                     raise
             else:
-                self._validate_existing_db(conn)
+                version = self._validate_existing_db(conn)
                 conn.execute("PRAGMA journal_mode = WAL")
                 conn.execute("PRAGMA synchronous = FULL")
+                if version == _V1_SCHEMA_VERSION:
+                    self._migrate_v1_to_v2(conn)
             self._conn = conn
         except StoreError:
             if conn is not None:
@@ -428,6 +451,7 @@ class SqliteStore:
             except BaseException:
                 self._tx_depth -= 1
                 if self._tx_depth == 0:
+                    self._event_count = None
                     with contextlib.suppress(sqlite3.Error):
                         conn.execute("ROLLBACK")
                 raise
@@ -437,6 +461,7 @@ class SqliteStore:
                     try:
                         conn.execute("COMMIT")
                     except sqlite3.Error as error:
+                        self._event_count = None
                         with contextlib.suppress(sqlite3.Error):
                             conn.execute("ROLLBACK")
                         raise StoreError(f"{self._db_path}: {error}") from error
@@ -766,6 +791,80 @@ class SqliteStore:
                 raise StoreError(f"{self._db_path}: {error}") from error
             return thread
 
+    def record_event(self, event: AnyEvent) -> None:
+        payload_json = json.dumps(
+            event.to_json(), allow_nan=False, separators=(",", ":")
+        )
+        with self.transaction():
+            conn = self._require_conn()
+            try:
+                conn.execute(
+                    "INSERT INTO events (event_id, kind, payload_json, created_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (event.id, event.kind, payload_json, event.at),
+                )
+                if self._event_count is None:
+                    row = conn.execute("SELECT COUNT(*) FROM events").fetchone()
+                    self._event_count = int(row[0]) if row is not None else 0
+                else:
+                    self._event_count += 1
+                if self._event_count > self._max_retained_events:
+                    excess = self._event_count - self._max_retained_events
+                    cursor = conn.execute(
+                        "DELETE FROM events WHERE seq IN ("
+                        "SELECT seq FROM events ORDER BY seq ASC LIMIT ?"
+                        ")",
+                        (excess,),
+                    )
+                    self._event_count -= cursor.rowcount
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+
+    def list_events_after(
+        self, last_event_id: str, board: str | None = None
+    ) -> list[StoredEvent]:
+        with self._lock:
+            conn = self._require_conn()
+            anchor = conn.execute(
+                "SELECT seq FROM events WHERE event_id = ?",
+                (last_event_id,),
+            ).fetchone()
+            if anchor is None:
+                return []
+            rows = conn.execute(
+                "SELECT event_id, kind, payload_json, created_at "
+                "FROM events WHERE seq > ? ORDER BY seq ASC",
+                (anchor["seq"],),
+            ).fetchall()
+            events: list[StoredEvent] = []
+            for row in rows:
+                payload_json: str = row["payload_json"]
+                if board is not None:
+                    try:
+                        payload = json.loads(payload_json)
+                    except ValueError:
+                        continue
+                    if not isinstance(payload, dict) or payload.get("board") != board:
+                        continue
+                events.append(
+                    StoredEvent(
+                        event_id=row["event_id"],
+                        kind=row["kind"],
+                        payload_json=payload_json,
+                        created_at=row["created_at"],
+                    )
+                )
+            return events
+
+    def latest_event_id(self) -> str | None:
+        with self._lock:
+            row = (
+                self._require_conn()
+                .execute("SELECT event_id FROM events ORDER BY seq DESC LIMIT 1")
+                .fetchone()
+            )
+            return None if row is None else str(row["event_id"])
+
     def _require_conn(self) -> sqlite3.Connection:
         if self._conn is None:
             raise StoreError("store is closed")
@@ -790,7 +889,22 @@ class SqliteStore:
             grouped.setdefault(row["card_id"], []).append(row["depends_on_id"])
         return {card_id: tuple(deps) for card_id, deps in grouped.items()}
 
-    def _validate_existing_db(self, conn: sqlite3.Connection) -> None:
+    @staticmethod
+    def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(_EVENTS_TABLE_SQL)
+            conn.execute(
+                "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+                (SCHEMA_VERSION,),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                conn.execute("ROLLBACK")
+            raise
+
+    def _validate_existing_db(self, conn: sqlite3.Connection) -> str:
         check = conn.execute("PRAGMA quick_check").fetchall()
         if [tuple(row) for row in check] != [("ok",)]:
             raise StoreError(f"{self._db_path}: database failed quick_check")
@@ -800,24 +914,28 @@ class SqliteStore:
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             ).fetchall()
         }
-        missing = sorted(REQUIRED_TABLES - tables)
-        if missing:
+        missing_v1 = sorted(_V1_REQUIRED_TABLES - tables)
+        if missing_v1:
             raise StoreError(
-                f"{self._db_path}: missing required tables: {', '.join(missing)}"
+                f"{self._db_path}: missing required tables: {', '.join(missing_v1)}"
             )
-        fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
-        if fk_violations:
-            raise StoreError(f"{self._db_path}: foreign key integrity check failed")
-
         meta = {
             row["key"]: row["value"]
             for row in conn.execute("SELECT key, value FROM meta").fetchall()
         }
-        if meta.get("schema_version") != SCHEMA_VERSION:
-            raise StoreError(
-                f"{self._db_path}: unsupported schema_version "
-                f"{meta.get('schema_version')!r}"
-            )
+        version = meta.get("schema_version")
+        if version not in (_V1_SCHEMA_VERSION, SCHEMA_VERSION):
+            raise StoreError(f"{self._db_path}: unsupported schema_version {version!r}")
+        assert isinstance(version, str)
+        if version == SCHEMA_VERSION:
+            missing_v2 = sorted(REQUIRED_TABLES - tables)
+            if missing_v2:
+                raise StoreError(
+                    f"{self._db_path}: missing required tables: {', '.join(missing_v2)}"
+                )
+        fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_violations:
+            raise StoreError(f"{self._db_path}: foreign key integrity check failed")
         next_seq = _parse_positive_int(meta.get("next_card_seq"), "next_card_seq")
 
         boards = [
@@ -871,6 +989,7 @@ class SqliteStore:
                 f"{self._db_path}: next_card_seq ({next_seq}) must exceed highest "
                 f"card number ({max_card_seq})"
             )
+        return version
 
     @staticmethod
     def _validate_card_comments(

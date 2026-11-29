@@ -4,7 +4,8 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -34,7 +35,7 @@ from kaban.board_service import (
     StaleRevisionError,
 )
 from kaban.comments import comment_json
-from kaban.events import AnyEvent, EventHub, Subscription
+from kaban.events import AnyEvent, EventHub, StoredEvent, Subscription
 from kaban.identity import ActorClaim, ActorMismatchError
 from kaban.models import (
     Card,
@@ -77,6 +78,7 @@ from kaban.safety import (
     BAD_HOST_STATUS,
     BAD_ORIGIN_STATUS,
     BODY_TOO_LARGE_STATUS,
+    REQUEST_TIMEOUT_STATUS,
     UNSUPPORTED_BODY_STATUS,
     RequestGuard,
 )
@@ -256,6 +258,10 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     BODY_TOO_LARGE_STATUS: {
         "model": ErrorBody,
         "description": "The request body is over the size limit.",
+    },
+    REQUEST_TIMEOUT_STATUS: {
+        "model": ErrorBody,
+        "description": "The request body timed out.",
     },
     BAD_HOST_STATUS: {"model": ErrorBody, "description": "The Host is not loopback."},
     BAD_ORIGIN_STATUS: {
@@ -722,10 +728,26 @@ def create_app(
         return service.overview(group, limit)
 
     @api.get("/events/stream")
-    async def stream(board: str | None = None) -> Response:
+    async def stream(
+        request: Request,
+        board: str | None = None,
+        last_event_id: str | None = None,
+    ) -> Response:
         if board is not None:
             service.get_board(board)
-        return EventStream(hub, hub.subscribe(board), ping_seconds)
+        raw_last_id = request.headers.get("last-event-id")
+        if raw_last_id is None or raw_last_id.strip() == "":
+            raw_last_id = last_event_id
+        cursor = raw_last_id.strip() if raw_last_id is not None else ""
+        # Subscribe before reading missed events from storage so no event can
+        # slip between the replay snapshot and the live stream.
+        subscription = hub.subscribe(board)
+        try:
+            replay = service.list_events_after(cursor, board) if cursor else []
+        except BaseException:
+            hub.unsubscribe(subscription)
+            raise
+        return EventStream(hub, subscription, ping_seconds, replay=replay)
 
     app.include_router(api)
     if web_dir is not None:
@@ -846,12 +868,18 @@ class EventStream(Response):
     media_type = "text/event-stream"
 
     def __init__(
-        self, hub: EventHub, subscription: Subscription, ping_seconds: float
+        self,
+        hub: EventHub,
+        subscription: Subscription,
+        ping_seconds: float,
+        replay: Sequence[StoredEvent] = (),
     ) -> None:
         super().__init__()
         self._hub = hub
         self._subscription = subscription
         self._ping_seconds = ping_seconds
+        self._replay: deque[StoredEvent] = deque(replay)
+        self._replayed_ids: set[str] = {event.event_id for event in replay}
         self._next_ping = 0.0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -889,25 +917,36 @@ class EventStream(Response):
                 watcher.cancel()
 
     async def _next_chunk(self, watchers: list[asyncio.Task[Any]]) -> str | None:
-        """The next message to write (a due ping, else an event); None to stop.
+        """The next message to write (a due ping, else a replayed or live event).
 
         The ping is checked first, so a steady flow of events cannot starve it.
+        Live events already sent during replay are skipped so reconnects never
+        duplicate an event.
         """
         loop = asyncio.get_running_loop()
         if loop.time() >= self._next_ping:
             return self._ping()
-        waiting = asyncio.create_task(self._subscription.queue.get())
-        done, _ = await asyncio.wait(
-            {waiting, *watchers},
-            timeout=self._next_ping - loop.time(),
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if waiting in done:
-            return _sse_message(waiting.result())
-        waiting.cancel()
-        if any(watcher in done for watcher in watchers):
-            return None
-        return self._ping()
+        if self._replay:
+            return _sse_stored_message(self._replay.popleft())
+        while True:
+            if loop.time() >= self._next_ping:
+                return self._ping()
+            waiting = asyncio.create_task(self._subscription.queue.get())
+            done, _ = await asyncio.wait(
+                {waiting, *watchers},
+                timeout=max(0.0, self._next_ping - loop.time()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if waiting in done:
+                event = waiting.result()
+                if event.id in self._replayed_ids:
+                    self._replayed_ids.discard(event.id)
+                    continue
+                return _sse_message(event)
+            waiting.cancel()
+            if any(watcher in done for watcher in watchers):
+                return None
+            return self._ping()
 
     def _ping(self) -> str:
         """The ping message, moving the next deadline on by whole intervals."""
@@ -959,6 +998,10 @@ async def _wait_for_disconnect(receive: Receive) -> None:
 def _sse_message(event: AnyEvent) -> str:
     data = json.dumps(event.to_json(), separators=(",", ":"))
     return f"event: {event.kind}\nid: {event.id}\ndata: {data}\n\n"
+
+
+def _sse_stored_message(event: StoredEvent) -> str:
+    return f"event: {event.kind}\nid: {event.event_id}\ndata: {event.payload_json}\n\n"
 
 
 def _ping_message(now: datetime) -> str:

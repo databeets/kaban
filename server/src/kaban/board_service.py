@@ -15,11 +15,13 @@ from kaban.comments import (
     thread_json,
 )
 from kaban.events import (
+    AnyEvent,
     CommentedEvent,
     Event,
     EventHub,
     EventIdGenerator,
     RunChanged,
+    StoredEvent,
     UpdatedEvent,
     WorkflowReplaced,
 )
@@ -51,7 +53,7 @@ from kaban.runs import (
     run_summary,
 )
 from kaban.store import Store
-from kaban.workflow import MoveCheck, Workflow
+from kaban.workflow import DEFAULT_WORKFLOW, MoveCheck, Workflow
 
 
 class ServiceError(Exception):
@@ -157,9 +159,18 @@ class BoardService:
         self._event_ids = event_ids
         self._now = now
         self._lock = asyncio.Lock()
+        latest = self._store.latest_event_id()
+        if latest is not None:
+            self._event_ids.advance_past(latest)
 
     def close(self) -> None:
         self._store.close()
+
+    def list_events_after(
+        self, last_event_id: str, board: str | None = None
+    ) -> list[StoredEvent]:
+        """Persisted domain events after `last_event_id`, optionally for one board."""
+        return self._store.list_events_after(last_event_id, board)
 
     def list_boards(self) -> list[Board]:
         return self._store.list_boards()
@@ -234,9 +245,22 @@ class BoardService:
         *,
         actor: ActorClaim,
     ) -> Board:
-        """Create a board, with its own workflow or (without one) the default."""
+        """Create a board, with its own workflow or (without one) the default.
+
+        When identity is on (`actor.proven is not None`), only an owner under
+        the default workflow may create a board; agents and dispatchers are
+        refused with 403 so a non-owner token cannot mint a board naming itself
+        as owner.
+        """
         async with self._lock:
-            self._resolve(actor)
+            resolved = self._resolve(actor)
+            if actor.proven is not None:
+                kind = DEFAULT_WORKFLOW.actor_kind(resolved)
+                if kind != "owner":
+                    raise ForbiddenError(
+                        f"only an owner may create a board, and {resolved} counts as "
+                        f"{kind}"
+                    )
             if self._store.get_board(key) is not None:
                 raise ConflictError("a board with that key already exists")
             board = self._build(
@@ -318,7 +342,7 @@ class BoardService:
             if not changed:
                 return card
             await self._save_card(edited)
-            self._hub.publish(
+            self._emit(
                 UpdatedEvent(
                     id=self._event_ids.next_id(),
                     at=edited.updated,
@@ -421,7 +445,7 @@ class BoardService:
             if workflow == current:
                 return current
             self._store.save_workflow(board, workflow)
-            self._hub.publish(
+            self._emit(
                 WorkflowReplaced(
                     id=self._event_ids.next_id(),
                     at=format_timestamp(self._now()),
@@ -480,7 +504,7 @@ class BoardService:
                 thread = self._store.add_comment(board, card_id, comment)
             except (QuestionAnswered, CommentsFull) as error:
                 raise ConflictError(str(error)) from None
-            self._hub.publish(
+            self._emit(
                 CommentedEvent(
                     id=self._event_ids.next_id(),
                     at=comment.created,
@@ -598,6 +622,10 @@ class BoardService:
                 pending.extend(card.depends_on)
         return False
 
+    def _emit(self, event: AnyEvent) -> None:
+        self._store.record_event(event)
+        self._hub.publish(event)
+
     def _publish(self, card: Card, from_lane: str | None, actor: str) -> None:
         event = Event(
             id=self._event_ids.next_id(),
@@ -609,7 +637,7 @@ class BoardService:
             revision=card.revision,
             actor=actor,
         )
-        self._hub.publish(event)
+        self._emit(event)
 
     # Runs (the `card-runs` spec). Reads answer from memory; every write runs
     # under the writer lock, which is what makes two claims for one visit
@@ -797,7 +825,7 @@ class BoardService:
         self._store.save_runs(board, card_id, history)
 
     def _publish_run(self, run: Run, at: str, actor: str) -> None:
-        self._hub.publish(
+        self._emit(
             RunChanged(
                 id=self._event_ids.next_id(),
                 at=at,

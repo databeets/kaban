@@ -701,3 +701,59 @@ def test_claim_identity_on_with_the_same_name() -> None:
 def test_claim_identity_on_with_another_name() -> None:
     with pytest.raises(ActorMismatchError, match='belongs to "dispatcher"'):
         ActorClaim(proven="dispatcher", declared="owner").resolve()
+
+
+# Board creation privilege boundary when identity is on
+
+
+def test_agent_and_dispatcher_tokens_cannot_create_boards(ident: Identity) -> None:
+    agent_token, _ = add_token(ident.tokens_file, "agent:planner")
+    bot_token, _ = add_token(ident.tokens_file, "bot")
+    before = snapshot(ident.data_dir)
+    # Even if an agent supplies a custom workflow naming itself as owner,
+    # board creation is refused with 403.
+    escalated_workflow = document_review()
+    escalated_workflow["actors"]["owner"] = ["agent:planner"]
+
+    attempts = [
+        (
+            {"key": "hijack", "name": "Hijack"},
+            bearer(agent_token),
+        ),
+        (
+            {
+                "key": "hijack",
+                "name": "Hijack",
+                "actor": "agent:planner",
+                "workflow": escalated_workflow,
+            },
+            bearer(agent_token),
+        ),
+        (
+            {"key": "botboard", "name": "Bot"},
+            bearer(bot_token),
+        ),
+        (
+            {"key": "dispboard", "name": "Disp"},
+            ident.d,
+        ),
+    ]
+    for body, headers in attempts:
+        response = ident.client.post("/api/v1/boards", json=body, headers=headers)
+        assert response.status_code == 403, response.text
+        assert set(response.json()) == {"error"}
+        assert "owner" in response.json()["error"]
+
+    assert snapshot(ident.data_dir) == before
+    keys = [b["key"] for b in ident.client.get("/api/v1/boards").json()["boards"]]
+    assert keys == ["alpha"]
+
+
+def test_identity_off_still_allows_agent_to_create_board(tmp_path: Path) -> None:
+    app, _ = build_app_and_hub(tmp_path / "data")
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post(
+            "/api/v1/boards",
+            json={"key": "alpha", "name": "Alpha", "actor": "agent:planner"},
+        )
+        assert response.status_code == 201

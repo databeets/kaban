@@ -68,6 +68,16 @@ def test_ids_with_clock_moving_backward() -> None:
     assert ids == sorted(ids)
 
 
+def test_advance_past_keeps_ids_strictly_increasing_across_restarts() -> None:
+    gen = EventIdGenerator(lambda: 1000)
+    gen.advance_past("0000000001000-000004")
+    assert gen.next_id() == "0000000001000-000005"
+    # Even if clock moved backward relative to persisted id.
+    earlier = EventIdGenerator(lambda: 900)
+    earlier.advance_past("0000000001000-000002")
+    assert earlier.next_id() == "0000000001000-000003"
+
+
 def test_two_subscribers_each_get_every_event_in_order() -> None:
     async def scenario() -> None:
         hub = EventHub()

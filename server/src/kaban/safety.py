@@ -31,18 +31,24 @@ MAX_BODY_BYTES = 1_048_576
 # the answer with `Connection: close` and the connection is closed.
 DRAIN_MAX_BYTES = 4 * 1024 * 1024
 DRAIN_SECONDS = 2.0
+READ_BODY_SECONDS = 10.0
 # Scope key under which a callable that aborts the connection is offered to the app.
 ABORT_CONNECTION_KEY = "kaban.abort_connection"
 BAD_HOST_STATUS = 421
 BAD_ORIGIN_STATUS = 403
+REQUEST_TIMEOUT_STATUS = 408
 UNSUPPORTED_BODY_STATUS = 415
 BODY_TOO_LARGE_STATUS = 413
 
-_LOOPBACK = r"(127\.0\.0\.1|localhost)(:[0-9]{1,5})?"
+_PORT = (
+    r"(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}"
+    r"|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])"
+)
+_LOOPBACK = rf"(127\.0\.0\.1|localhost)(:{_PORT})?"
 # The methods that change something; the JSON-only and Origin rules cover all of them.
 WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
 HOST_PATTERN = re.compile(_LOOPBACK, re.IGNORECASE)
-ORIGIN_PATTERN = re.compile(rf"http://{_LOOPBACK}", re.IGNORECASE)
+ORIGIN_PATTERN = re.compile(rf"https?://{_LOOPBACK}", re.IGNORECASE)
 API_PATH = "/api"
 # The one read that needs a token when identity is on: it says whose it is.
 WHOAMI_PATH = "/api/v1/whoami"
@@ -69,10 +75,12 @@ class RequestGuard:
         app: ASGIApp,
         max_body_bytes: int = MAX_BODY_BYTES,
         tokens_file: TokensPath | None = None,
+        read_body_seconds: float = READ_BODY_SECONDS,
     ) -> None:
         self._app = app
         self._max_body_bytes = max_body_bytes
         self._tokens_file = tokens_file
+        self._read_body_seconds = read_body_seconds
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -84,7 +92,13 @@ class RequestGuard:
             await _answer(refusal, scope, receive, send)
             return
         _offer_abort(scope, receive)
-        messages = await self._read_body(receive)
+        try:
+            messages = await self._read_body(receive)
+        except TimeoutError:
+            refusal = _refuse(REQUEST_TIMEOUT_STATUS, "request body timed out")
+            refusal.headers["connection"] = "close"
+            await refusal(scope, receive, send)
+            return
         if messages is None:
             refusal = _refuse(BODY_TOO_LARGE_STATUS, "request body is too large")
             await _answer(refusal, scope, receive, send)
@@ -146,11 +160,16 @@ class RequestGuard:
         return None
 
     async def _read_body(self, receive: Receive) -> list[Message] | None:
-        """Read the body, stopping as soon as it is over the limit (then `None`)."""
+        """Read the body; raise `TimeoutError` on timeout, return `None` over limit."""
         messages: list[Message] = []
         total = 0
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._read_body_seconds
         while True:
-            message = await receive()
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise TimeoutError
+            message = await asyncio.wait_for(receive(), timeout=remaining)
             messages.append(message)
             if message["type"] != "http.request":
                 return messages

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
@@ -15,7 +16,14 @@ from kaban.board_service import (
     NotFoundError,
 )
 from kaban.comments import EMPTY_THREAD, Comment, CommentThread
-from kaban.events import Event, EventHub, EventIdGenerator, Subscription
+from kaban.events import (
+    AnyEvent,
+    Event,
+    EventHub,
+    EventIdGenerator,
+    StoredEvent,
+    Subscription,
+)
 from kaban.identity import ActorClaim
 from kaban.models import (
     Board,
@@ -38,6 +46,7 @@ class MemoryStore:
         self.workflows: dict[str, Workflow] = {}
         self.runs: dict[tuple[str, str], RunHistory] = {}
         self.threads: dict[tuple[str, str], CommentThread] = {}
+        self.events: list[StoredEvent] = []
 
     def close(self) -> None:
         pass
@@ -103,6 +112,34 @@ class MemoryStore:
         thread = self.comment_thread(board, card_id).added(comment)
         self.threads[(board, card_id)] = thread
         return thread
+
+    def record_event(self, event: AnyEvent) -> None:
+        self.events.append(
+            StoredEvent(
+                event_id=event.id,
+                kind=event.kind,
+                payload_json=json.dumps(event.to_json(), separators=(",", ":")),
+                created_at=event.at,
+            )
+        )
+
+    def list_events_after(
+        self, last_event_id: str, board: str | None = None
+    ) -> list[StoredEvent]:
+        for index, stored in enumerate(self.events):
+            if stored.event_id == last_event_id:
+                after = self.events[index + 1 :]
+                if board is None:
+                    return list(after)
+                return [
+                    item
+                    for item in after
+                    if json.loads(item.payload_json).get("board") == board
+                ]
+        return []
+
+    def latest_event_id(self) -> str | None:
+        return self.events[-1].event_id if self.events else None
 
 
 class FakeClock:

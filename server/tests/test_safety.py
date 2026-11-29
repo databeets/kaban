@@ -30,7 +30,17 @@ def api(client: TestClient) -> TestClient:
 
 
 @pytest.mark.parametrize(
-    "host", ["evil.example", "localhost.evil.example", "127.0.0.2", "[::1]", "x:1:2"]
+    "host",
+    [
+        "evil.example",
+        "localhost.evil.example",
+        "127.0.0.2",
+        "[::1]",
+        "x:1:2",
+        "localhost:0",
+        "localhost:99999",
+        "127.0.0.1:65536",
+    ],
 )
 def test_other_hosts_are_421_on_every_method_and_path(
     client: TestClient, host: str
@@ -54,9 +64,25 @@ def test_loopback_hosts_are_accepted(client: TestClient, host: str) -> None:
 
 @pytest.mark.parametrize(
     "origin",
-    ["http://evil.example", "null", "https://localhost", "http://localhost.evil.com",
-     "http://127.0.0.1.evil.com:3000", "http://localhost:3000/x"],
-)  # fmt: skip
+    [
+        "http://evil.example",
+        "https://evil.example",
+        "null",
+        "http://localhost.evil.com",
+        "http://127.0.0.1.evil.com:3000",
+        "http://localhost:3000/x",
+        "https://localhost/path",
+        "http://[::1]",
+        "https://[::1]:5173",
+        "http://localhost:99999",
+        "https://localhost:65536",
+        "http://localhost:0",
+        "http://localhost:080",
+        "http://user@localhost:3000",
+        "https://user:pass@127.0.0.1",
+        "ftp://localhost:3000",
+    ],
+)
 def test_foreign_origin_on_post_is_403_and_changes_nothing(
     client: TestClient, tmp_path: Path, origin: str
 ) -> None:
@@ -67,7 +93,16 @@ def test_foreign_origin_on_post_is_403_and_changes_nothing(
 
 
 @pytest.mark.parametrize(
-    "origin", ["http://localhost:3000", "http://127.0.0.1", "http://127.0.0.1:4100"]
+    "origin",
+    [
+        "http://localhost:3000",
+        "http://127.0.0.1",
+        "http://127.0.0.1:4100",
+        "https://localhost",
+        "https://localhost:5173",
+        "https://127.0.0.1",
+        "https://127.0.0.1:65535",
+    ],
 )
 def test_loopback_origin_and_no_origin_are_fine(
     client: TestClient, origin: str
@@ -213,17 +248,21 @@ def test_media_type_is_case_insensitive(client: TestClient, media: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "origin", ["https://localhost:5173", "https://127.0.0.1", "HTTP://EVIL.example"]
+    "origin",
+    ["HTTP://EVIL.example", "HTTPS://EVIL.example", "https://localhost:99999"],
 )
-def test_https_and_other_origins_are_403(client: TestClient, origin: str) -> None:
+def test_non_loopback_and_invalid_port_origins_are_403(
+    client: TestClient, origin: str
+) -> None:
     response = client.post("/api/v1/boards", json=ALPHA, headers={"Origin": origin})
     error_of(response, 403)
 
 
-def test_origin_case_is_ignored_for_loopback(client: TestClient) -> None:
-    response = client.post(
-        "/api/v1/boards", json=ALPHA, headers={"Origin": "HTTP://LOCALHOST:5173"}
-    )
+@pytest.mark.parametrize(
+    "origin", ["HTTP://LOCALHOST:5173", "HTTPS://LOCALHOST:5173", "HTTPS://127.0.0.1"]
+)
+def test_origin_case_is_ignored_for_loopback(client: TestClient, origin: str) -> None:
+    response = client.post("/api/v1/boards", json=ALPHA, headers={"Origin": origin})
     assert response.status_code == 201
 
 
@@ -320,3 +359,54 @@ def test_refusals_read_the_rest_of_the_body_before_answering(kind: str) -> None:
     asyncio.run(RequestGuard(app, max_body_bytes=1000)(scope, receive, send))
     assert sent[0]["status"] == status
     assert (b"connection", b"close") not in sent[0]["headers"]
+
+
+def test_guard_returns_408_when_body_read_stalls() -> None:
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        await asyncio.sleep(5)
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        raise AssertionError("the app must not run")
+
+    scope: Scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/boards",
+        "headers": [(b"host", b"localhost"), (b"content-type", b"application/json")],
+    }
+    asyncio.run(RequestGuard(app, read_body_seconds=0.05)(scope, receive, send))
+    assert sent[0]["status"] == 408
+    assert (b"connection", b"close") in sent[0]["headers"]
+    body = json.loads(sent[1]["body"])
+    assert set(body) == {"error"} and body["error"]
+
+
+def test_guard_returns_408_on_slow_drip_body() -> None:
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        await asyncio.sleep(0.03)
+        return {"type": "http.request", "body": b" ", "more_body": True}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        raise AssertionError("the app must not run")
+
+    scope: Scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/boards",
+        "headers": [(b"host", b"localhost"), (b"content-type", b"application/json")],
+    }
+    asyncio.run(RequestGuard(app, read_body_seconds=0.08)(scope, receive, send))
+    assert sent[0]["status"] == 408
+    assert (b"connection", b"close") in sent[0]["headers"]
+    assert set(json.loads(sent[1]["body"])) == {"error"}

@@ -730,9 +730,10 @@ def test_a_dozen_concurrent_adds_all_store_their_token(tmp_path: Path) -> None:
         assert hashlib.sha256(token.encode()).hexdigest() in stored
     leftovers = [p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")]
     assert leftovers == []
+    owner = add_token(path, "owner")
     env = base_env(KABAN_DATA_DIR=tmp_path / "data", KABAN_TOKENS_FILE=path)
     with running_server(tmp_path, env) as server:
-        make_alpha(server.url, printed[0])
+        make_alpha(server.url, owner)
         assert all(create(server.url, "A", t).status_code == 201 for t in printed)
 
 

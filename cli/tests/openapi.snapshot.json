@@ -42,6 +42,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -439,6 +449,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -532,6 +552,16 @@
           },
           "413": {
             "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -798,6 +828,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -908,6 +948,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -1008,6 +1058,16 @@
           },
           "413": {
             "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1283,6 +1343,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -1372,6 +1442,16 @@
           },
           "413": {
             "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1789,6 +1869,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -1947,6 +2037,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -2045,6 +2145,16 @@
           },
           "413": {
             "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2214,6 +2324,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -2358,6 +2478,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -2475,6 +2605,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -2584,6 +2724,16 @@
           },
           "413": {
             "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2756,6 +2906,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -2845,6 +3005,16 @@
               }
             }
           },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
@@ -2926,6 +3096,16 @@
           },
           "413": {
             "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3037,6 +3217,22 @@
               ],
               "title": "Board"
             }
+          },
+          {
+            "name": "last_event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last Event Id"
+            }
           }
         ],
         "responses": {
@@ -3060,6 +3256,16 @@
           },
           "413": {
             "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {

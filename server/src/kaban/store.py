@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from kaban.comments import Comment, CommentThread
+from kaban.events import AnyEvent, StoredEvent
 from kaban.models import Board, Card
 from kaban.runs import RunHistory
 from kaban.sqlite_store import SqliteStore
@@ -76,6 +77,25 @@ class Store(Protocol):
         Applies the thread's rules (`UnknownQuestion`, `QuestionAnswered`,
         `CommentsFull`).
         """
+        ...
+
+    # Events: persisted domain events for SSE Last-Event-ID replay.
+
+    def record_event(self, event: AnyEvent) -> None:
+        """Persist a domain event and prune oldest rows beyond retention."""
+        ...
+
+    def list_events_after(
+        self, last_event_id: str, board: str | None = None
+    ) -> list[StoredEvent]:
+        """Events persisted strictly after `last_event_id`, oldest first.
+
+        Returns an empty list if `last_event_id` is unknown or pruned.
+        """
+        ...
+
+    def latest_event_id(self) -> str | None:
+        """The id of the most recently persisted event, or None."""
         ...
 
 

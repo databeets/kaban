@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
@@ -15,6 +16,7 @@ import httpx
 import uvicorn
 
 from kaban.events import EventHub
+from kaban.sqlite_store import DB_FILE
 from tests.helpers import build_app_and_hub
 
 OWNER = {"actor": "owner"}
@@ -501,3 +503,241 @@ def test_a_filtered_stream_gets_only_its_boards_comment_events(tmp_path: Path) -
             assert first.fields["event"] == "card.commented"
             assert first.data["board"] == "alpha"
             assert first.data["card"] == cards["alpha"]["id"]
+
+
+def test_last_event_id_replays_missed_events_across_reconnect_without_duplicates(
+    tmp_path: Path,
+) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        for key in ("alpha", "beta"):
+            api.post("/api/v1/boards", json={"key": key, "name": key, **OWNER})
+
+        with api.stream("GET", "/api/v1/events/stream", timeout=5) as first_stream:
+            lines = first_stream.iter_lines()
+            c1 = api.post(
+                "/api/v1/boards/alpha/cards", json={"title": "First", **OWNER}
+            ).json()
+            first_ev = read_message(lines)
+            last_seen = first_ev.fields["id"]
+
+        # While disconnected, emit multiple domain events across boards.
+        api.post(
+            f"/api/v1/boards/alpha/cards/{c1['id']}/move",
+            json={"lane": "propose", **OWNER},
+        )
+        api.post("/api/v1/boards/beta/cards", json={"title": "Beta", **OWNER})
+        api.patch(
+            f"/api/v1/boards/alpha/cards/{c1['id']}",
+            json={"revision": 2, "title": "First edited", **OWNER},
+        )
+        api.post(
+            f"/api/v1/boards/alpha/cards/{c1['id']}/comments",
+            json={"text": "Note", **OWNER},
+        )
+
+        # Reconnect with Last-Event-ID header: get all 4 missed events, then a live one.
+        with api.stream(
+            "GET",
+            "/api/v1/events/stream",
+            headers={"Last-Event-ID": last_seen},
+            timeout=5,
+        ) as resumed:
+            lines = resumed.iter_lines()
+            replayed = [read_message(lines) for _ in range(4)]
+            api.post(
+                f"/api/v1/boards/alpha/cards/{c1['id']}/move",
+                json={"lane": "approve", **OWNER},
+            )
+            live = read_message(lines)
+
+        all_events = [*replayed, live]
+        assert [m.fields["event"] for m in all_events] == [
+            "card.moved",
+            "card.moved",
+            "card.updated",
+            "card.commented",
+            "card.moved",
+        ]
+        assert [m.data["board"] for m in all_events] == [
+            "alpha",
+            "beta",
+            "alpha",
+            "alpha",
+            "alpha",
+        ]
+        ids = [m.fields["id"] for m in all_events]
+        assert ids == sorted(set(ids))
+        assert ids[0] > last_seen
+
+        # Board-filtered reconnect with query param fallback skips beta's event.
+        with api.stream(
+            "GET",
+            f"/api/v1/events/stream?board=alpha&last_event_id={last_seen}",
+            timeout=5,
+        ) as filtered:
+            lines = filtered.iter_lines()
+            alpha_replayed = [read_message(lines) for _ in range(4)]
+        assert all(m.data["board"] == "alpha" for m in alpha_replayed)
+        assert [m.fields["id"] for m in alpha_replayed] == [
+            ids[0],
+            ids[2],
+            ids[3],
+            ids[4],
+        ]
+
+
+def test_last_event_id_replays_across_server_restart_and_ignores_pings(
+    tmp_path: Path,
+) -> None:
+    with (
+        running_server(tmp_path, ping_seconds=0.1) as server_one,
+        httpx.Client(base_url=server_one.url) as api,
+    ):
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        with api.stream("GET", "/api/v1/events/stream", timeout=5) as stream:
+            lines = stream.iter_lines()
+            c1 = api.post(
+                "/api/v1/boards/alpha/cards", json={"title": "Before", **OWNER}
+            ).json()
+            first = read_message(lines)
+            last_seen = first.fields["id"]
+            # Wait for at least one ping to confirm pings are not persisted.
+            while read_any_message(lines).fields["event"] != "stream.ping":
+                pass
+
+        # Emit two more events before server shutdown.
+        api.post(
+            f"/api/v1/boards/alpha/cards/{c1['id']}/move",
+            json={"lane": "propose", **OWNER},
+        )
+        api.patch(
+            f"/api/v1/boards/alpha/cards/{c1['id']}",
+            json={"revision": 2, "goal": "ship", **OWNER},
+        )
+
+    # Confirm no stream.ping row exists in SQLite.
+    with sqlite3.connect(tmp_path / DB_FILE) as conn:
+        kinds = [
+            row[0]
+            for row in conn.execute(
+                "SELECT kind FROM events ORDER BY seq ASC"
+            ).fetchall()
+        ]
+        assert kinds == ["card.moved", "card.moved", "card.updated"]
+
+    # Restart a brand-new server against the same SQLite directory.
+    with (
+        running_server(tmp_path) as server_two,
+        httpx.Client(base_url=server_two.url) as api,
+        api.stream(
+            "GET",
+            "/api/v1/events/stream",
+            headers={"Last-Event-ID": last_seen},
+            timeout=5,
+        ) as stream,
+    ):
+        lines = stream.iter_lines()
+        missed = [read_message(lines) for _ in range(2)]
+        api.post(
+            f"/api/v1/boards/alpha/cards/{c1['id']}/move",
+            json={"lane": "approve", **OWNER},
+        )
+        after_restart = read_message(lines)
+
+    events = [*missed, after_restart]
+    assert [m.fields["event"] for m in events] == [
+        "card.moved",
+        "card.updated",
+        "card.moved",
+    ]
+    ids = [m.fields["id"] for m in events]
+    assert ids == sorted(set(ids))
+    assert ids[0] > last_seen
+
+
+def test_unknown_last_event_id_streams_live_cleanly(tmp_path: Path) -> None:
+    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        api.post("/api/v1/boards/alpha/cards", json={"title": "Old", **OWNER})
+
+        with api.stream(
+            "GET",
+            "/api/v1/events/stream",
+            headers={"Last-Event-ID": "0000000000000-999999"},
+            timeout=5,
+        ) as stream:
+            assert stream.status_code == 200
+            lines = stream.iter_lines()
+            assert next(lines) == ": connected"
+            card = api.post(
+                "/api/v1/boards/alpha/cards", json={"title": "Live", **OWNER}
+            ).json()
+            live = read_message(lines)
+            assert live.data["card"] == card["id"]
+
+
+def test_event_stream_deduplicates_replay_and_live_queue() -> None:
+    import asyncio
+    from collections.abc import MutableMapping
+
+    from kaban.api import EventStream
+    from kaban.events import Event, StoredEvent
+
+    async def scenario() -> list[str]:
+        hub = EventHub()
+        sub = hub.subscribe()
+        ev1 = Event(
+            id="0000000001000-000001",
+            at="2026-11-27T18:00:00Z",
+            board="alpha",
+            card="task-0001",
+            lane="inbox",
+            from_lane=None,
+            revision=1,
+            actor="owner",
+        )
+        ev2 = Event(
+            id="0000000001000-000002",
+            at="2026-11-27T18:00:01Z",
+            board="alpha",
+            card="task-0001",
+            lane="propose",
+            from_lane="inbox",
+            revision=2,
+            actor="owner",
+        )
+        # Simulate ev1 already being in both replay and the live subscription queue,
+        # followed by ev2 only in the live queue.
+        replay = [
+            StoredEvent(
+                event_id=ev1.id,
+                kind=ev1.kind,
+                payload_json=json.dumps(ev1.to_json(), separators=(",", ":")),
+                created_at=ev1.at,
+            )
+        ]
+        hub.publish(ev1)
+        hub.publish(ev2)
+
+        stream = EventStream(hub, sub, ping_seconds=60.0, replay=replay)
+        chunks: list[str] = []
+        disconnect = asyncio.Event()
+
+        async def receive() -> MutableMapping[str, Any]:
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: MutableMapping[str, Any]) -> None:
+            if message["type"] == "http.response.body":
+                text = message["body"].decode()
+                chunks.append(text)
+                if ev2.id in text:
+                    disconnect.set()
+
+        await stream({"type": "http"}, receive, send)
+        return chunks
+
+    chunks = asyncio.run(scenario())
+    joined = "".join(chunks)
+    assert joined.count("id: 0000000001000-000001") == 1
+    assert joined.count("id: 0000000001000-000002") == 1

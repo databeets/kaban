@@ -260,7 +260,10 @@ def test_the_list_and_stream_parameters_are_the_ones_the_client_sends() -> None:
     cards = paths["/api/v1/boards/{board}/cards"]["get"]["parameters"]
     stream = paths["/api/v1/events/stream"]["get"]["parameters"]
     assert "lane" in [p["name"] for p in cards if p["in"] == "query"]
-    assert [p["name"] for p in stream if p["in"] == "query"] == ["board"]
+    assert [p["name"] for p in stream if p["in"] == "query"] == [
+        "board",
+        "last_event_id",
+    ]
 
 
 def test_an_extra_create_card_property_is_caught() -> None:

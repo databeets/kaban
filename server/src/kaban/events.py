@@ -215,6 +215,16 @@ AnyEvent = Event | UpdatedEvent | WorkflowReplaced | CommentedEvent | RunChanged
 """Every kind of event the hub carries; all share one id sequence."""
 
 
+@dataclass(frozen=True)
+class StoredEvent:
+    """One persisted domain event ready for SSE replay."""
+
+    event_id: str
+    kind: str
+    payload_json: str
+    created_at: str
+
+
 def _clock_ms() -> int:
     return time.time_ns() // 1_000_000
 
@@ -226,6 +236,18 @@ class EventIdGenerator:
         self._clock_ms = clock_ms
         self._last_ms = -1
         self._sequence = 0
+
+    def advance_past(self, event_id: str) -> None:
+        """Advance state so future ids sort strictly after `event_id`."""
+        ms_text, sep, seq_text = event_id.partition("-")
+        if not sep or not (ms_text.isascii() and ms_text.isdigit()):
+            return
+        if not (seq_text.isascii() and seq_text.isdigit()):
+            return
+        ms, seq = int(ms_text), int(seq_text)
+        if ms > self._last_ms or (ms == self._last_ms and seq > self._sequence):
+            self._last_ms = ms
+            self._sequence = seq
 
     def next_id(self) -> str:
         now = self._clock_ms()

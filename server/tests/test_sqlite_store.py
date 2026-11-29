@@ -18,6 +18,7 @@ from kaban.comments import (
     QuestionAnswered,
     UnknownQuestion,
 )
+from kaban.events import Event, UpdatedEvent
 from kaban.models import Board, Card, StoreError
 from kaban.runs import Claim, RunHistory, run_json
 from kaban.sqlite_store import DB_FILE, SCHEMA_VERSION, SqliteStore
@@ -624,3 +625,131 @@ def test_migration_dry_run_real_run_and_overwrite_guards(
     # Missing source directory fails cleanly.
     with pytest.raises(MigrationError, match="does not exist"):
         migrate(tmp_path / "missing", tmp_path / "out")
+
+
+# Schema v1 -> v2 auto-upgrade and durable events table
+
+
+def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> None:
+    db_dir = tmp_path / "v1_live"
+    with SqliteStore(db_dir) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+        store.save_card(make_card("task-0001", "alpha", "inbox"))
+        store.add_comment("alpha", "task-0001", make_comment("c1", text="persisted"))
+
+    # Simulate an existing v1 kaban.db (no events table, schema_version = '1').
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("DROP TABLE events")
+        conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+
+    with SqliteStore(db_dir) as upgraded:
+        conn = upgraded._require_conn()
+        version = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        assert version == SCHEMA_VERSION == "2"
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert "events" in tables
+        # Existing data is preserved intact.
+        assert upgraded.get_board("alpha") == Board("alpha", "Alpha", T0)
+        card = upgraded.get_card("alpha", "task-0001")
+        assert card is not None and card.title == "A card"
+        assert upgraded.comment_thread("alpha", "task-0001").count == 1
+        assert upgraded.latest_event_id() is None
+
+        # New events can be recorded and replayed immediately.
+        ev1 = Event(
+            "0000000001000-000000", T0, "alpha", "task-0001", "inbox", None, 1, "owner"
+        )
+        ev2 = UpdatedEvent(
+            "0000000001000-000001",
+            T1,
+            "alpha",
+            "task-0001",
+            "inbox",
+            2,
+            ("title",),
+            "owner",
+        )
+        upgraded.record_event(ev1)
+        upgraded.record_event(ev2)
+        assert upgraded.latest_event_id() == ev2.id
+        replayed = upgraded.list_events_after(ev1.id)
+        assert [item.event_id for item in replayed] == [ev2.id]
+        assert replayed[0].kind == "card.updated"
+
+
+def test_corrupt_v1_database_is_refused_without_migrating(tmp_path: Path) -> None:
+    db_dir = tmp_path / "bad_v1"
+    with SqliteStore(db_dir) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+        store.save_card(make_card("task-0001", "alpha", "inbox"))
+
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("DROP TABLE events")
+        conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+        conn.execute("UPDATE meta SET value = '1' WHERE key = 'next_card_seq'")
+
+    with pytest.raises(StoreError, match="next_card_seq"):
+        SqliteStore(db_dir)
+
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        version = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        assert version == "1"
+        has_events = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'"
+        ).fetchone()
+        assert has_events is None
+
+
+def test_events_table_prunes_oldest_rows_past_retention_and_filters_by_board(
+    tmp_path: Path,
+) -> None:
+    with SqliteStore(tmp_path, max_retained_events=5) as store:
+        for index in range(1, 9):
+            board = "alpha" if index % 2 else "beta"
+            store.record_event(
+                Event(
+                    id=f"{index:013d}-000000",
+                    at=T0,
+                    board=board,
+                    card=f"task-{index:04d}",
+                    lane="inbox",
+                    from_lane=None,
+                    revision=1,
+                    actor="owner",
+                )
+            )
+
+        conn = store._require_conn()
+        stored_ids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT event_id FROM events ORDER BY seq ASC"
+            ).fetchall()
+        ]
+        # Only the 5 newest events (4..8) remain.
+        assert stored_ids == [f"{n:013d}-000000" for n in range(4, 9)]
+        assert store.latest_event_id() == "0000000000008-000000"
+
+        # Pruned and unknown ids return empty cleanly.
+        assert store.list_events_after("0000000000001-000000") == []
+        assert store.list_events_after("nonexistent") == []
+
+        # Retained anchor replays strictly later events, optionally board-filtered.
+        all_after_4 = store.list_events_after("0000000000004-000000")
+        assert [e.event_id for e in all_after_4] == [
+            f"{n:013d}-000000" for n in range(5, 9)
+        ]
+        alpha_after_4 = store.list_events_after("0000000000004-000000", board="alpha")
+        assert [e.event_id for e in alpha_after_4] == [
+            "0000000000005-000000",
+            "0000000000007-000000",
+        ]
