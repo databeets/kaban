@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { ApiResult } from "../api/client";
 import type { Overview } from "../api/types";
 import { AGING_READ_MS, READ_SPACING_MS, accepts, createOverviewReader } from "./reader";
+import { AGING_CHECK_MS } from "./useOverview";
 import type { ReaderSnapshot } from "./reader";
 
 const answer = (last: string | null, mark = ""): Overview => ({
@@ -261,6 +262,43 @@ describe("reconnecting", () => {
 });
 
 describe("aging", () => {
+  test.each([0, 1, 250, 500, 999])(
+    "looking every second, the read comes 60 to 62 seconds after the last, timer phase %i ms",
+    async (phase) => {
+      const { reader, reads, last, ok, advance, now } = setup();
+      await advance(phase);
+      reader.connected();
+      const startedAt = now();
+      await last().answer(ok(answer("0001")));
+      // The page's looks fall on whole seconds; the read started `phase` ms after one.
+      await advance(AGING_CHECK_MS - phase);
+      for (let look = 0; look < 70 && reads.length === 1; look += 1) {
+        reader.tick(true, true);
+        if (reads.length === 1) await advance(AGING_CHECK_MS);
+      }
+      const gap = (reads[1]?.startedAt ?? Number.POSITIVE_INFINITY) - startedAt;
+      expect(gap).toBeGreaterThanOrEqual(60_000);
+      expect(gap).toBeLessThan(62_000);
+    },
+  );
+
+  test("no look before 60 seconds reads, and looks while hidden or not live read nothing", async () => {
+    const { reader, reads, last, ok, advance } = setup();
+    reader.connected();
+    await last().answer(ok(answer("0001")));
+    for (let t = 0; t < 59; t += 1) {
+      await advance(AGING_CHECK_MS);
+      reader.tick(true, true);
+    }
+    expect(reads).toHaveLength(1);
+    for (let t = 0; t < 120; t += 1) {
+      await advance(AGING_CHECK_MS);
+      reader.tick(false, true);
+      reader.tick(true, false);
+    }
+    expect(reads).toHaveLength(1);
+  });
+
   test("visible and live, it reads again 60 seconds after the last read", async () => {
     const { reader, reads, last, ok, advance } = setup();
     reader.connected();

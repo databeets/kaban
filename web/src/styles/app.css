@@ -2258,6 +2258,9 @@ dialog.token-dialog {
   scrollbar-width: none;
   padding-bottom: 9px;
   margin-bottom: -9px;
+  /* A tab given the focus is scrolled fully into view, with a little room beside it. */
+  scroll-padding-inline: 4px;
+  padding-inline-end: 2px;
 }
 .boards .more,
 .boards > :not(.btabs) {

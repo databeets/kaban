@@ -7,11 +7,12 @@ import { createOverviewReader } from "./reader";
 import type { OverviewReader, ReaderSnapshot } from "./reader";
 
 /**
- * How often the page looks whether an aging read is due. It is its own timer, apart from the
- * stream's once-a-second look at the clock (silence and wake checks): the aging read is due only
- * every 60 seconds, and a hidden page does nothing on it.
+ * How often the page looks whether an aging read is due: once a second, as the stream's own look
+ * at the clock does, so the read comes 60 to 61 seconds after the last one whatever the phase of
+ * the timer. A look reads nothing unless the read is due, the page is visible and the stream is
+ * `Live`.
  */
-export const AGING_CHECK_MS = 5_000;
+export const AGING_CHECK_MS = 1_000;
 
 const INITIAL: ReaderSnapshot = {
   answer: null,

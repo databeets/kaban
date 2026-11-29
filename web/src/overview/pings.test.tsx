@@ -27,7 +27,10 @@ async function advance(ms: number) {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  // The page's forward-only clock (`performance.now`) runs with the fake timers too.
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"],
+  });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -50,6 +53,64 @@ describe("pings on the overview", () => {
     expect(indicator()).toBe("Live");
     expect(page.sources).toHaveLength(1);
     expect(server.count("getOverview")).toBe(1);
+  });
+
+  test("with pings, the aging read comes 60 to 62 seconds after the first, then every minute", async () => {
+    const server = setup();
+    const page = await renderApp(server, { path: "/overview" });
+    await settle(8);
+    expect(server.count("getOverview")).toBe(1);
+    for (let second = 1; second <= 59; second += 1) {
+      await advance(1_000);
+      if (second % 5 === 0) {
+        act(() => {
+          page.source().ping();
+        });
+      }
+    }
+    expect(server.count("getOverview")).toBe(1);
+    await advance(2_000);
+    await settle(4);
+    expect(server.count("getOverview")).toBe(2);
+    expect(indicator()).toBe("Live");
+  });
+
+  test("stuck by time alone shows within the scenario's 140 seconds", async () => {
+    const server = setup();
+    const page = await renderApp(server, { path: "/overview" });
+    await settle(8);
+    // The server's answer turns stuck a minute after the page opened (aging has no event).
+    const computed = server.overview.bind(server);
+    const opened = Date.now();
+    server.overview = () => {
+      const answer = computed();
+      if (Date.now() - opened >= 60_000) {
+        const entry = answer.groups[0]?.entries[0];
+        if (entry !== undefined) {
+          entry.reasons = ["lane-aged"];
+          const stuck = answer.groups.find((group) => group.group === "stuck");
+          if (stuck !== undefined) {
+            stuck.entries = [{ ...entry }];
+            stuck.count = 1;
+          }
+        }
+      }
+      return answer;
+    };
+    let seconds = 0;
+    while (seconds < 140) {
+      await advance(1_000);
+      seconds += 1;
+      if (seconds % 5 === 0) {
+        act(() => {
+          page.source().ping();
+        });
+      }
+      const found = within(region("Stuck")).queryByRole("listitem", { name: new RegExp(`^${A} `) });
+      if (found !== null) break;
+    }
+    expect(seconds).toBeLessThan(125);
+    expect(region("Stuck").querySelector(".ov-reason")?.textContent).toBe("In Approve too long");
   });
 
   test("a listened kind the page does not parse counts as activity, and without an id reads nothing", async () => {
