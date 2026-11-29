@@ -28,6 +28,10 @@ class Store(Protocol):
         """Write a board, with its own workflow if given (else the default)."""
         ...
 
+    def delete_board(self, key: str, deleted_at: str) -> None:
+        """Soft-delete an active board at `deleted_at` without erasing its rows."""
+        ...
+
     def get_workflow(self, board: str) -> Workflow:
         """The board's workflow: its own, or the default if it was given none."""
         ...

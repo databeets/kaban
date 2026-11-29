@@ -1,5 +1,5 @@
 """The events (`card.moved`, `card.updated`, `workflow.replaced`, `card.commented`,
-`run.changed`), their ids, and the fan-out."""
+`run.changed`, `board.deleted`), their ids, and the fan-out."""
 
 import asyncio
 import time
@@ -211,7 +211,35 @@ class RunChanged:
         }
 
 
-AnyEvent = Event | UpdatedEvent | WorkflowReplaced | CommentedEvent | RunChanged
+@dataclass(frozen=True)
+class BoardDeleted:
+    """A board was soft-deleted.
+
+    It carries neither the card count nor storage details: a listener only needs
+    to know that the board is gone. No event is published for its cards.
+    """
+
+    id: str
+    at: str
+    board: str
+    actor: str
+
+    kind: ClassVar[str] = "board.deleted"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "at": self.at,
+            "source": "board",
+            "kind": self.kind,
+            "board": self.board,
+            "actor": self.actor,
+        }
+
+
+AnyEvent = (
+    Event | UpdatedEvent | WorkflowReplaced | CommentedEvent | RunChanged | BoardDeleted
+)
 """Every kind of event the hub carries; all share one id sequence."""
 
 
@@ -267,11 +295,14 @@ class Subscription:
     """A subscriber's queue of events not yet written to its connection.
 
     `dropped` is set when the hub removes the subscriber for falling behind.
+    `ending` is set when a board-filtered subscriber has received its board's
+    `board.deleted` event and should close cleanly once its queue drains.
     """
 
     queue: asyncio.Queue[AnyEvent]
     board: str | None
     dropped: asyncio.Event = field(default_factory=asyncio.Event)
+    ending: bool = False
 
 
 class EventHub:
@@ -311,6 +342,10 @@ class EventHub:
         A subscriber whose queue is full (events not yet written to its
         connection) is dropped: it is removed and its `dropped` signal is set, and
         its stream closes the connection. Publishing never waits.
+
+        A `board.deleted` is the last event a subscriber filtered to that board
+        gets: it is removed from the hub at once and marked `ending`, so no later
+        event reaches it, not even one of a new board with the same key.
         """
         self._last_id = event.id
         for subscription in list(self._subscriptions):
@@ -321,3 +356,7 @@ class EventHub:
             except asyncio.QueueFull:
                 self.unsubscribe(subscription)
                 subscription.dropped.set()
+                continue
+            if isinstance(event, BoardDeleted) and subscription.board is not None:
+                self.unsubscribe(subscription)
+                subscription.ending = True

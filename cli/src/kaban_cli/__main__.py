@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 
 from kaban_cli import output
 from kaban_cli.errors import (
+    BoardGone,
     NoCommand,
     TimedOut,
     TokenRefused,
@@ -33,6 +34,8 @@ INTERRUPTED = 130  # the shell's convention for a command ended by Ctrl-C
 
 
 def _exit_code(error: ClientError) -> int:
+    if isinstance(error, BoardGone):
+        return NOT_FOUND
     if isinstance(error, ApiRefused):
         if error.status == 404:
             return NOT_FOUND

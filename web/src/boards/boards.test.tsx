@@ -69,6 +69,8 @@ describe("More", () => {
       expect.stringContaining("delta"),
       expect.stringContaining("gamma"),
       expect.stringContaining("New board"),
+      // While a board is shown, `Delete this board` ends the menu (add-board-delete).
+      "Delete this board",
     ]);
     expect(items[0]?.textContent).toContain("alpha");
     expect(items[1]?.textContent).toContain("beta");

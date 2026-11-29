@@ -1,4 +1,9 @@
-import type { CardCommentedEvent, RunChangedEvent, StreamEvent } from "../api/types";
+import type {
+  BoardDeletedEvent,
+  CardCommentedEvent,
+  RunChangedEvent,
+  StreamEvent,
+} from "../api/types";
 import { isLaneSlug } from "../workflow/types";
 
 export const STREAM_URL = "/api/v1/events/stream";
@@ -40,6 +45,8 @@ export interface StreamHandlers {
   /** Every open, including the first: re-read the board list and every board's cards. */
   onOpen: () => void;
   onEvent: (event: StreamEvent) => void;
+  /** A board was deleted, this page's own delete included. */
+  onBoardDeleted: (event: BoardDeletedEvent) => void;
   /**
    * The id of every message of the kinds in `STREAM_KINDS` that carries one, parsed or not, before
    * `onEvent`. A `stream.ping` carries no id and is not one of those kinds: its own listener only
@@ -85,6 +92,7 @@ export const STREAM_KINDS = [
   "workflow.replaced",
   "card.commented",
   "run.changed",
+  "board.deleted",
 ] as const;
 
 /**
@@ -151,6 +159,29 @@ export function parseEvent(data: string): StreamEvent | null {
     revision,
     key: typeof record["key"] === "string" ? record["key"] : "",
     actor: typeof record["actor"] === "string" ? record["actor"] : "",
+  };
+}
+
+/** A `board.deleted` event, parsed defensively: null unless it names a board. */
+export function parseBoardDeleted(data: string): BoardDeletedEvent | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const text = (key: string) => (typeof record[key] === "string" ? record[key] : "");
+  if (record["kind"] !== "board.deleted" || typeof record["board"] !== "string") return null;
+  if (record["board"] === "") return null;
+  return {
+    id: text("id"),
+    at: text("at"),
+    source: text("source"),
+    kind: "board.deleted",
+    board: record["board"],
+    actor: text("actor"),
   };
 }
 
@@ -291,6 +322,12 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
         noteMessage();
         const id = messageId(message);
         if (id !== "") handlers.onMessageId?.(id);
+        // A board delete has its own handler: it is no card event.
+        if (type === "board.deleted") {
+          const deleted = parseBoardDeleted(message.data);
+          if (deleted !== null) handlers.onBoardDeleted(deleted);
+          return;
+        }
         const event = parseEvent(message.data);
         if (event !== null) handlers.onEvent(event);
       });

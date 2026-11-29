@@ -16,6 +16,7 @@ from kaban.comments import (
 )
 from kaban.events import (
     AnyEvent,
+    BoardDeleted,
     CommentedEvent,
     Event,
     EventHub,
@@ -33,6 +34,7 @@ from kaban.models import (
     CardChanges,
     InvalidValue,
     NewCard,
+    StoreError,
     card_json,
     format_timestamp,
     utc_now,
@@ -127,6 +129,25 @@ class LanesInUseError(ConflictError):
             "cards; move the cards out first"
         )
         self.lanes = lanes
+
+
+class BoardBusyError(ConflictError):
+    """A board delete refused because agents are working on its cards.
+
+    It carries those cards' ids in ascending card number.
+    """
+
+    def __init__(self, board: str, cards: list[str]) -> None:
+        noun = "card" if len(cards) == 1 else "cards"
+        super().__init__(
+            f"board {board} cannot be deleted while an agent is working on "
+            f"{noun} {', '.join(cards)}; end those runs first"
+        )
+        self.cards = cards
+
+
+class DeleteFailedError(ServiceError):
+    """The board could not be deleted in storage; nothing changed. A 500."""
 
 
 class ForbiddenError(ServiceError):
@@ -268,6 +289,44 @@ class BoardService:
             )
             await self._save_board(board, workflow)
             return board
+
+    async def delete_board(self, key: str, actor: ActorClaim) -> tuple[Board, int, str]:
+        """Soft-delete a board in storage, keeping all its rows intact.
+
+        In order: 404 for an unknown board, 400/403 for the actor, 403 unless
+        the actor counts as `owner` under the board's workflow, 409 naming the
+        cards with open runs, 500 if storage fails, then one `board.deleted`
+        event with the same `at` written to `boards.deleted_at`.
+        """
+        async with self._lock:
+            board = self.get_board(key)
+            name = self._resolve(actor)
+            workflow = self._store.get_workflow(key)
+            if workflow.actor_kind(name) != "owner":
+                raise ForbiddenError(
+                    f"only an owner of board {key} may delete it, and {name} "
+                    "does not count as one"
+                )
+            busy = [run.card for run in self.open_runs(key)]
+            if busy:
+                raise BoardBusyError(key, busy)
+            cards = len(self._store.list_cards(key))
+            at = format_timestamp(self._now())
+            try:
+                self._store.delete_board(key, at)
+            except StoreError as error:
+                raise DeleteFailedError(
+                    f"could not delete board {key}: {error}"
+                ) from None
+            self._emit(
+                BoardDeleted(
+                    id=self._event_ids.next_id(),
+                    at=at,
+                    board=key,
+                    actor=name,
+                )
+            )
+            return board, cards, at
 
     async def create_card(self, board: str, new: NewCard, actor: ActorClaim) -> Card:
         async with self._lock:

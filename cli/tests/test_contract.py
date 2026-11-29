@@ -45,7 +45,10 @@ CALLS = [
     ("get", "/api/v1/whoami"),
     # add-overview
     ("get", "/api/v1/overview"),
+    # Board deletes (`add-board-delete`).
+    ("post", "/api/v1/boards/{board}/delete"),
 ]
+DELETE_BOARD = ("post", "/api/v1/boards/{board}/delete")
 OVERVIEW = ("get", "/api/v1/overview")
 OVERVIEW_GROUPS = [
     "waiting-on-me", "agents-working", "waiting-outside", "stuck", "recently-done",
@@ -80,6 +83,7 @@ ALWAYS_SENT = {
     ADD_COMMENT: {"text"},
     CLAIM_RUN: {"lane_revision"},
     REPORT_RUN: {"state"},
+    DELETE_BOARD: {"confirm"},
 }
 
 
@@ -136,6 +140,7 @@ def problems(document: dict[str, Any]) -> list[str]:
     if set(move) != {"lane", "actor", "revision", "lane_revision"}:
         found.append(f"move properties are {sorted(move)}")
     found += run_problems(document)
+    found += delete_problems(document)
     for lane in move.get("lane", {}).get("enum", []):
         if normalise_lane(lane) != lane:
             found.append(f"normalising the lane {lane!r} changes it")
@@ -237,6 +242,19 @@ def test_a_changed_overview_entry_is_caught() -> None:
     document = copy.deepcopy(snapshot())
     document["components"]["schemas"]["EntryOut"]["required"].remove("reasons")
     assert problems(document) == ["EntryOut keys differ: ['reasons']"]
+
+
+def delete_problems(document: dict[str, Any]) -> list[str]:
+    """`board delete`: exactly `actor` and `confirm` sent, and the keys of the
+    answer the client reads."""
+    found: list[str] = []
+    sent = set(request_properties(document, DELETE_BOARD))
+    if sent != {"actor", "confirm"}:
+        found.append(f"delete-board properties are {sorted(sent)}")
+    answer = response_schema(document, DELETE_BOARD, "200")
+    if set(answer.get("required", [])) != {"board", "cards", "deleted_at"}:
+        found.append(f"a board delete answers {sorted(answer.get('required', []))}")
+    return found
 
 
 def snapshot() -> dict[str, Any]:
@@ -422,3 +440,22 @@ def test_the_run_answers_and_whoami_are_described() -> None:
     identity = identity_snapshot()["paths"]["/api/v1/whoami"]["get"]
     assert identity["security"] == [{"bearer": []}]
     assert {"401", "503"} <= set(identity["responses"])
+
+
+def test_a_missing_delete_path_is_caught() -> None:
+    document = snapshot()
+    del document["paths"]["/api/v1/boards/{board}/delete"]
+    assert problems(document) == ["missing: POST /api/v1/boards/{board}/delete"]
+
+
+def test_an_extra_delete_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    request_properties(document, DELETE_BOARD)["force"] = {"type": "boolean"}
+    assert any("delete-board properties" in p for p in problems(document))
+
+
+def test_a_delete_answer_without_deleted_at_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    schema = response_schema(document, DELETE_BOARD, "200")
+    schema["required"].remove("deleted_at")
+    assert any("a board delete answers" in p for p in problems(document))

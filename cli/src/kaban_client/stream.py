@@ -14,6 +14,7 @@ from typing import Self
 
 from kaban_client.errors import UnexpectedAnswer, Unreachable
 from kaban_client.shapes import (
+    BOARD_DELETED,
     COMMENTED,
     MOVED,
     RUN_CHANGED,
@@ -26,7 +27,7 @@ from kaban_client.watchdog import Watchdog
 
 # The message types this client knows. Any other type is skipped, so a later
 # server that adds a kind does not break `watch`.
-EVENT_TYPES = (MOVED, UPDATED, COMMENTED, RUN_CHANGED)
+EVENT_TYPES = (MOVED, UPDATED, COMMENTED, RUN_CHANGED, BOARD_DELETED)
 
 
 def _field(line: str) -> tuple[str, str]:

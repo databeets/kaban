@@ -2,6 +2,8 @@ import { act, render } from "@testing-library/react";
 import type { ApiResult, Client, Failure } from "../api/client";
 import type {
   Board,
+  BoardDeleted,
+  BoardDeletedEvent,
   Card,
   CardCreated,
   CardDetail,
@@ -59,7 +61,7 @@ export class FakeSource implements EventSourceLike {
       if (entry.type === "stream.ping") entry.listener(new MessageEvent(entry.type, { data }));
     }
   }
-  send(event: StreamEvent) {
+  send(event: StreamEvent | BoardDeletedEvent) {
     for (const entry of this.listeners) {
       if (entry.type === event.kind) {
         entry.listener(new MessageEvent(event.kind, { data: JSON.stringify(event) }));
@@ -71,6 +73,7 @@ export class FakeSource implements EventSourceLike {
 type Kind =
   | "listBoards"
   | "createBoard"
+  | "deleteBoard"
   | "listCards"
   | "createCard"
   | "moveCard"
@@ -169,6 +172,22 @@ export class FakeServer {
       source: "board",
       kind: "workflow.replaced",
       board,
+    };
+  }
+
+  /** Deletes a board as another client would, returning the `board.deleted` event. */
+  deleteElsewhere(key: string): BoardDeletedEvent {
+    this.boards = this.boards.filter((item) => item.key !== key);
+    this.cards = this.cards.filter((card) => card.board !== key);
+    // A board created again with the same key has the default workflow.
+    delete this.workflows[key];
+    return {
+      id: `evt-deleted-${key}-${String(this.calls.length)}`,
+      at: iso(0),
+      source: "board",
+      kind: "board.deleted",
+      board: key,
+      actor: "owner",
     };
   }
 
@@ -362,6 +381,21 @@ export class FakeServer {
         const board: Board = { key, name, created: "2026-01-01T00:00:00Z" };
         this.boards.push(board);
         return { ok: true, value: board };
+      });
+    },
+    deleteBoard: (key) => {
+      this.calls.push({ kind: "deleteBoard", key, body: { actor: "owner", confirm: key } });
+      return this.answer<BoardDeleted>("deleteBoard", () => {
+        const found = this.boards.find((item) => item.key === key);
+        if (found === undefined) {
+          return { ok: false, kind: "refused", status: 404, error: "board not found" };
+        }
+        const cards = this.cardsOf(key).length;
+        this.deleteElsewhere(key);
+        return {
+          ok: true,
+          value: { board: { ...found }, cards, deleted_at: iso(0) },
+        };
       });
     },
     listCards: (board) => {
@@ -622,7 +656,7 @@ export interface Rendered {
   /** Makes the stream connect, as the server answering would. */
   connect(): Promise<void>;
   /** Delivers events as the server's stream would. */
-  deliver(...events: StreamEvent[]): Promise<void>;
+  deliver(...events: (StreamEvent | BoardDeletedEvent)[]): Promise<void>;
 }
 
 /** Lets pending promises and effects run. */

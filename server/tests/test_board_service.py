@@ -41,7 +41,9 @@ class MemoryStore:
 
     def __init__(self) -> None:
         self.boards: dict[str, Board] = {}
+        self.deleted_boards: list[tuple[Board, str]] = []
         self.cards: dict[tuple[str, str], Card] = {}
+        self._highest_card = 0
         self.saves = 0
         self.workflows: dict[str, Workflow] = {}
         self.runs: dict[tuple[str, str], RunHistory] = {}
@@ -63,6 +65,17 @@ class MemoryStore:
             self.workflows[board.key] = workflow
         self.boards[board.key] = board
 
+    def delete_board(self, key: str, deleted_at: str) -> None:
+        board = self.boards.pop(key)
+        self.deleted_boards.append((board, deleted_at))
+        self.workflows.pop(key, None)
+        for pair in [pair for pair in self.cards if pair[0] == key]:
+            self.cards.pop(pair, None)
+        for pair in [pair for pair in self.runs if pair[0] == key]:
+            self.runs.pop(pair, None)
+        for pair in [pair for pair in self.threads if pair[0] == key]:
+            self.threads.pop(pair, None)
+
     def get_workflow(self, board: str) -> Workflow:
         return self.workflows.get(board, DEFAULT_WORKFLOW)
 
@@ -79,11 +92,15 @@ class MemoryStore:
         return self.cards.get((board, card_id))
 
     def next_card_id(self) -> str:
-        highest = max((card_number(c.id) for c in self.cards.values()), default=0)
-        return f"task-{highest + 1:04d}"
+        highest = max(
+            (card_number(c.id) for c in self.cards.values()),
+            default=0,
+        )
+        return f"task-{max(highest, self._highest_card) + 1:04d}"
 
     def save_card(self, card: Card) -> None:
         self.saves += 1
+        self._highest_card = max(self._highest_card, card_number(card.id))
         self.cards[(card.board, card.id)] = card
 
     def get_runs(self, board: str, card_id: str) -> RunHistory:

@@ -5,7 +5,10 @@ import { Icon } from "../ui/Icon";
 import { WaitingBadge, boardLabel } from "./BoardSwitcher";
 import { CreateBoardForm } from "./CreateBoardForm";
 
-/** Every board in key order, then `New board`. Opening it re-reads the board list. */
+/**
+ * Every board in key order, then `New board`, and while a board is shown, set apart at the end,
+ * `Delete this board`. Opening it re-reads the board list.
+ */
 export function MoreMenu({
   boards,
   current,
@@ -13,6 +16,7 @@ export function MoreMenu({
   onOpen,
   onSelect,
   onCreated,
+  onDelete,
 }: {
   boards: readonly Board[];
   current: string | null;
@@ -21,6 +25,8 @@ export function MoreMenu({
   onOpen: () => void;
   onSelect: (key: string) => void;
   onCreated: (board: Board) => void;
+  /** Opens the delete dialog for the shown board; left out when no board is shown. */
+  onDelete?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -152,6 +158,25 @@ export function MoreMenu({
                 <Icon name="plus" />
                 New board
               </button>
+              {onDelete !== undefined && current !== null ? (
+                <>
+                  <div className="sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="delb"
+                    onClick={() => {
+                      // The focus goes into the dialog, which gives it back to `More`.
+                      setOpen(false);
+                      setCreating(false);
+                      onDelete();
+                    }}
+                  >
+                    Delete this board
+                  </button>
+                </>
+              ) : null}
             </>
           )}
         </div>

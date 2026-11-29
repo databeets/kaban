@@ -512,6 +512,151 @@
         }
       }
     },
+    "/api/v1/boards/{board}/delete": {
+      "post": {
+        "summary": "Delete Board",
+        "operationId": "delete_board_api_v1_boards__board__delete_post",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The board as it was, the number of cards its card list held, and the `deleted_at` timestamp written in storage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardDeletedOut"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The actor does not count as `owner` under the board's workflow (or the Origin is not loopback).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid, or `confirm` is not exactly the board's key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Agents are working on cards of the board: runs in state `claimed` or `running`. `cards` lists those cards in ascending card number.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardBusyBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The board could not be deleted in storage; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "actor": {
+                    "title": "Actor",
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "title": "Confirm",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "actor",
+                  "confirm"
+                ],
+                "title": "BoardDelete",
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/boards/{board}/cards": {
       "post": {
         "summary": "Create Card",
@@ -3353,6 +3498,75 @@
           "dispatcher"
         ],
         "title": "ActorsOut"
+      },
+      "BoardBusyBody": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error"
+          },
+          "cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error",
+          "cards"
+        ],
+        "title": "BoardBusyBody",
+        "description": "The 409 answer of a board delete refused while agents are working."
+      },
+      "BoardDeletedOut": {
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/BoardOut"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "deleted_at": {
+            "type": "string",
+            "title": "Deleted At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "board",
+          "cards",
+          "deleted_at"
+        ],
+        "title": "BoardDeletedOut",
+        "description": "The 200 answer of a board delete."
+      },
+      "BoardOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "created"
+        ],
+        "title": "BoardOut",
+        "description": "A board object as the API returns it."
       },
       "CommentOut": {
         "properties": {

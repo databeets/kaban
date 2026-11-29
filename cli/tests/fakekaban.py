@@ -21,6 +21,7 @@ class FakeKaban:
         self._closing = False
         self._counter = 0
         self.opens = 0  # how many streams have been opened in all
+        self.gone = False  # the board was deleted
         self.server = StandIn(self._handle)
         self.url = self.server.url
 
@@ -73,6 +74,26 @@ class FakeKaban:
         data = json.dumps(event)
         self._send(f"event: card.updated\nid: {event['id']}\ndata: {data}\n\n".encode())
 
+    def delete_board(self, announce: bool = True) -> None:
+        """Delete the board: send its `board.deleted` and end every stream, as
+        the real server ends a filtered one; afterwards the board is 404."""
+        self.gone = True
+        if announce:
+            self._counter += 1
+            event = {
+                "id": f"e{self._counter}",
+                "at": "2026-01-01T00:00:00Z",
+                "source": "board",
+                "kind": "board.deleted",
+                "board": self.board,
+                "actor": "owner",
+            }
+            data = json.dumps(event)
+            self._send(
+                f"event: board.deleted\nid: {event['id']}\ndata: {data}\n\n".encode()
+            )
+        self._send(None)
+
     def drop_streams(self) -> None:
         """End every open stream, as a stopped server does."""
         self._send(None)
@@ -104,6 +125,8 @@ class FakeKaban:
     def _handle(self, seen: Seen) -> Reply:
         parts = urlsplit(seen.target)
         query = parse_qs(parts.query)
+        if self.gone:
+            return Reply(404, {"error": "board not found"})
         if parts.path == "/api/v1/events/stream":
             if query.get("board", [self.board]) != [self.board]:
                 return Reply(404, {"error": "no such board"})

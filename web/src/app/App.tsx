@@ -10,11 +10,13 @@ import {
 import type { ReactNode } from "react";
 import type { AccessTokenRefused, ApiResult } from "../api/client";
 import { forgetToken, getToken, saveToken } from "../api/token";
-import type { Board as BoardInfo, Card } from "../api/types";
+import type { BoardDeletedEvent, Board as BoardInfo, Card } from "../api/types";
 import { Board } from "../board/Board";
 import { cardSelector } from "../board/format";
 import { createCoalescer } from "../board/reread";
 import { CreateBoardForm } from "../boards/CreateBoardForm";
+import { DeleteBoardDialog, focusAfterDelete, focusMore } from "../boards/DeleteBoardDialog";
+import { NOTHING_FORGOTTEN, forget, isStale, liveBoards } from "../boards/forgotten";
 import { defaultBoard, parseRecent, pushRecent } from "../boards/recent";
 import { applyEvent, keepBoards, readAll, replaceBoard, waitingCount } from "../boards/waiting";
 import type { WaitingIndex } from "../boards/waiting";
@@ -78,18 +80,36 @@ function Shell() {
   const [askedForToken, setAskedForToken] = useState(false);
   const [tokenDialog, setTokenDialog] = useState(false);
   const [workflowDialog, setWorkflowDialog] = useState(false);
+  /** The delete dialog is open for the shown board. */
+  const [deleteDialog, setDeleteDialog] = useState(false);
+  /** The key of the board this page's own delete request is for, while it waits. */
+  const ownDelete = useRef<string | null>(null);
+  /** The board's `board.deleted` arrived while this page's own delete of it waited. */
+  const deletedMeanwhile = useRef(false);
+  /** The boards this page learned were deleted: older answers do not bring them back. */
+  const forgotten = useRef(NOTHING_FORGOTTEN);
+  /** The keys of every board this page learned was deleted, for the overview. */
+  const [deletedKeys, setDeletedKeys] = useState<readonly string[]>([]);
+  /** Counts up when the delete dialog closed without a delete: the focus goes back to `More`. */
+  const [returnToMore, setReturnToMore] = useState(0);
+  // Once the dialog is gone and the page behind it is no longer inert.
+  useEffect(() => {
+    if (returnToMore > 0) focusMore();
+  }, [returnToMore]);
+  /** Counts up when the focus is to go to `More` once the page has redrawn. */
+  const [focusMoreSeq, setFocusMoreSeq] = useState(0);
   // While a shell modal is open, everything behind it is inert: the board (through `.app`)
   // and the card panel, which is drawn into its own root outside `.app`. A layout effect, so the
   // panel is usable again before the dialog's own clean-up gives the focus back to it.
   useLayoutEffect(() => {
     const panelRoot = document.getElementById("panel-root");
     if (panelRoot === null) return;
-    if (!tokenDialog && !workflowDialog) return;
+    if (!tokenDialog && !workflowDialog && !deleteDialog) return;
     panelRoot.setAttribute("inert", "");
     return () => {
       panelRoot.removeAttribute("inert");
     };
-  }, [tokenDialog, workflowDialog]);
+  }, [tokenDialog, workflowDialog, deleteDialog]);
   const onTokenRefused = useCallback(
     (refusal: AccessTokenRefused) => {
       notify(refusal.hadToken ? TOKEN_REFUSED : TOKEN_NEEDED);
@@ -180,6 +200,31 @@ function Shell() {
     writeStored(STORAGE_KEYS.recentBoards, JSON.stringify(next));
   }, []);
 
+  /**
+   * Keeps nothing of a deleted board: it leaves the board list, the waiting index (and with it its
+   * badge), the held workflows and the recency list. A board listed later under the same key is
+   * read afresh.
+   */
+  const forgetBoard = useCallback(
+    (key: string) => {
+      forgotten.current = forget(forgotten.current, key);
+      setDeletedKeys((keys) => (keys.includes(key) ? keys : [...keys, key]));
+      const list = boardsRef.current.filter((board) => board.key !== key);
+      boardsRef.current = list;
+      setBoards(list);
+      const keys = list.map((board) => board.key);
+      updateIndex((current) => keepBoards(current, keys));
+      workflows.keep(keys);
+      if (recentRef.current.includes(key)) {
+        const next = recentRef.current.filter((item) => item !== key);
+        recentRef.current = next;
+        setRecent(next);
+        writeStored(STORAGE_KEYS.recentBoards, JSON.stringify(next));
+      }
+    },
+    [updateIndex, workflows],
+  );
+
   /** Shows a board: updates the address and the recency list. */
   const show = useCallback(
     (key: string, how: "push" | "replace") => {
@@ -195,11 +240,13 @@ function Shell() {
 
   /** Takes a board list answer; the first success also settles which board `/` opens. */
   const applyBoards = useCallback(
-    (result: ApiResult<BoardInfo[]>): BoardInfo[] | null => {
-      if (!result.ok) {
-        if (!started.current) setLoad(result.kind === "address" ? "address" : "unreachable");
+    (answer: ApiResult<BoardInfo[]>, readFrom: number): BoardInfo[] | null => {
+      if (!answer.ok) {
+        if (!started.current) setLoad(answer.kind === "address" ? "address" : "unreachable");
         return null;
       }
+      // A board deleted after this read started stays away, whatever the late answer says.
+      const result = { ...answer, value: liveBoards(forgotten.current, answer.value, readFrom) };
       boardsRef.current = result.value;
       setBoards(result.value);
       if (!started.current) {
@@ -222,14 +269,23 @@ function Shell() {
     [remember, show, updateIndex, workflows],
   );
 
-  const loadBoards = useCallback(
-    async (): Promise<BoardInfo[] | null> => applyBoards(await client.listBoards()),
-    [client, applyBoards],
-  );
+  const loadBoards = useCallback(async (): Promise<BoardInfo[] | null> => {
+    const readFrom = forgotten.current.step;
+    return applyBoards(await client.listBoards(), readFrom);
+  }, [client, applyBoards]);
 
   useEffect(() => {
-    void client.listBoards().then(applyBoards);
+    const readFrom = forgotten.current.step;
+    void client.listBoards().then((answer) => applyBoards(answer, readFrom));
   }, [client, applyBoards]);
+
+  /** Whether a card list of `key`, read from step `readFrom`, may still be taken in. */
+  const cardsWanted = useCallback(
+    (key: string, readFrom: number) =>
+      !isStale(forgotten.current, key, readFrom) &&
+      boardsRef.current.some((board) => board.key === key),
+    [],
+  );
 
   useEffect(() => {
     const onPop = () => {
@@ -347,14 +403,17 @@ function Shell() {
         .map((board) => board.key)
         .filter((key) => indexRef.current[key] === undefined);
       const since = stampRef.current;
+      const readFrom = forgotten.current.step;
       await readAll(keys, async (key) => {
         const workflow = workflows.read(key);
         const cards = await client.listCards(key);
-        if (cards.ok) updateIndex((current) => replaceBoard(current, key, cards.value, since));
+        if (cards.ok && cardsWanted(key, readFrom)) {
+          updateIndex((current) => replaceBoard(current, key, cards.value, since));
+        }
         await workflow;
       });
     },
-    [client, updateIndex, workflows],
+    [client, cardsWanted, updateIndex, workflows],
   );
 
   const refreshBoards = useCallback(async () => {
@@ -376,17 +435,20 @@ function Shell() {
     if (list === null) return;
     const keys = list.map((board) => board.key);
     const since = stampRef.current;
+    const readFrom = forgotten.current.step;
     await readAll(keys, async (key) => {
       const workflow =
         firstOpen && key === currentKeyRef.current ? workflows.settled(key) : workflows.read(key);
       if (key !== currentKeyRef.current) {
         // Each board's cards count as soon as they arrive, whatever the other reads are doing.
         const cards = await client.listCards(key);
-        if (cards.ok) updateIndex((current) => replaceBoard(current, key, cards.value, since));
+        if (cards.ok && cardsWanted(key, readFrom)) {
+          updateIndex((current) => replaceBoard(current, key, cards.value, since));
+        }
       }
       await workflow;
     });
-  }, [client, loadBoards, updateIndex, workflows]);
+  }, [client, cardsWanted, loadBoards, updateIndex, workflows]);
 
   // Events for a board the page does not know yet come in bursts: one board-list read and one
   // read of its cards at a time, with at most one more waiting.
@@ -396,6 +458,78 @@ function Shell() {
     refreshRef.current = refreshBoards;
     coalescedRefresh.current ??= createCoalescer(() => refreshRef.current());
   }, [refreshBoards]);
+
+  /** A board was deleted elsewhere (or by this page, whose own answer then decides). */
+  const boardDeleted = (event: BoardDeletedEvent) => {
+    const key = event.board;
+    if (ownDelete.current === key) {
+      deletedMeanwhile.current = true;
+      return;
+    }
+    // A board this page has already forgotten (its own delete, say): nothing to do.
+    if (!boardsRef.current.some((board) => board.key === key)) return;
+    const shown = currentKeyRef.current === key;
+    forgetBoard(key);
+    const where = routeRef.current;
+    if (where.kind === "overviewCard" && where.key === key) {
+      // The panel over the overview shows a card of that board: it closes without sending, its
+      // unsaved text is dropped, and the address goes back to the overview.
+      dirtyRef.current = false;
+      openedByPush.current = false;
+      replacePath(overviewPath());
+      const next: Route = { kind: "overview" };
+      routeRef.current = next;
+      setRoute(next);
+      announce(`Board ${key} was deleted.`);
+      return;
+    }
+    if (!shown) return;
+    // The panel, the gate confirmation, the workflow modal and the composer go with the board.
+    setDeleteDialog(false);
+    setWorkflowDialog(false);
+    setComposer((value) => ({ ...value, board: null }));
+    dirtyRef.current = false;
+    if (routeRef.current.kind === "card") {
+      openedByPush.current = false;
+      replacePath(boardPath(key));
+      const next: Route = { kind: "board", key };
+      routeRef.current = next;
+      setRoute(next);
+    }
+    announce(`Board ${key} was deleted.`);
+    // The panel or a dialog that held the focus is gone: it goes to `More`.
+    setFocusMoreSeq((value) => value + 1);
+  };
+
+  /** This page deleted the board: show what `/` would show, in place of its history entry. */
+  const afterOwnDelete = (key: string) => {
+    ownDelete.current = null;
+    deletedMeanwhile.current = false;
+    setDeleteDialog(false);
+    setWorkflowDialog(false);
+    forgetBoard(key);
+    const keys = boardsRef.current.map((board) => board.key);
+    const next = defaultBoard(keys, recentRef.current);
+    if (next !== null) {
+      show(next, "replace");
+    } else {
+      replacePath("/");
+      const root: Route = { kind: "root" };
+      routeRef.current = root;
+      setRoute(root);
+    }
+    announce(`Board ${key} deleted.`);
+    setFocusMoreSeq((value) => value + 1);
+  };
+
+  // After the page's own delete, or the shown board deleted elsewhere: once the page has redrawn,
+  // the focus goes to `More` (or to `Key` of the create-board form when no board is left) when it
+  // was left nowhere (a closed panel or dialog held it).
+  useEffect(() => {
+    if (focusMoreSeq === 0) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || !active.isConnected) focusAfterDelete();
+  }, [focusMoreSeq]);
 
   const streamEnabled =
     load === "ready" && !(routeKey !== null && currentKey === null) && route.kind !== "other";
@@ -436,6 +570,9 @@ function Shell() {
       if (result.unknownBoard) coalescedRefresh.current?.();
       bus.emit(event);
     },
+    onBoardDeleted: (event) => {
+      boardDeleted(event);
+    },
     checkBoard: async () => {
       const list = await loadBoards();
       if (list === null) return "unknown";
@@ -467,7 +604,7 @@ function Shell() {
       if (routeRef.current.kind === "card" || routeRef.current.kind === "overviewCard") return;
       if (
         document.querySelector(
-          "dialog.confirm, dialog.token-dialog, dialog.workflow-dialog, .move-menu",
+          "dialog.confirm, dialog.token-dialog, dialog.workflow-dialog, dialog.delete-dialog, .move-menu",
         ) !== null
       ) {
         return;
@@ -483,12 +620,20 @@ function Shell() {
 
   const onCards = useCallback(
     (key: string, cards: readonly Card[], since: number) => {
+      // The shown board's own read: not for a board this page has forgotten meanwhile.
+      if (!boardsRef.current.some((board) => board.key === key)) return;
       updateIndex((current) => replaceBoard(current, key, cards, since));
     },
     [updateIndex],
   );
 
   const waiting = (key: string) => waitingCount(index, key, gateLanes[key]);
+
+  // Boards deleted and not listed again: the overview shows none of their entries.
+  const goneBoards = useMemo(
+    () => new Set(deletedKeys.filter((key) => !boards.some((board) => board.key === key))),
+    [deletedKeys, boards],
+  );
 
   // An overview card address naming a board the list does not hold: the list may be older than
   // the board, so it is read once more before the page says the board is not found.
@@ -499,9 +644,10 @@ function Shell() {
   useEffect(() => {
     if (missingKey === null) return;
     let cancelled = false;
+    const readFrom = forgotten.current.step;
     void client.listBoards().then((result) => {
       if (cancelled) return;
-      applyBoards(result);
+      applyBoards(result, readFrom);
       setCheckedMissing(missingKey);
     });
     return () => {
@@ -564,6 +710,7 @@ function Shell() {
               : null
           }
           onOpenCard={openOverviewCard}
+          goneBoards={goneBoards}
         />
         {route.kind === "overviewCard" && overviewBoard !== undefined && entry !== null ? (
           <DepsContext.Provider value={panelDeps}>
@@ -661,7 +808,7 @@ function Shell() {
     (route.kind === "overviewCard" && overviewBoard !== undefined);
   return (
     <DepsContext.Provider value={watchedDeps}>
-      <div className="app" inert={panelShown || tokenDialog || workflowShown}>
+      <div className="app" inert={panelShown || tokenDialog || workflowShown || deleteDialog}>
         <TopBar
           boards={load === "ready" ? boards : []}
           recent={recent}
@@ -696,6 +843,14 @@ function Shell() {
             show(board.key, "push");
             void refreshBoards();
           }}
+          {...(showingBoard
+            ? {
+                onDeleteBoard: () => {
+                  setWorkflowDialog(false);
+                  setDeleteDialog(true);
+                },
+              }
+            : {})}
           showTokenControl={hasToken || askedForToken}
           onTokenControl={() => {
             setTokenDialog(true);
@@ -706,6 +861,28 @@ function Shell() {
         ) : null}
         {content}
       </div>
+      {deleteDialog && showingBoard && !tokenDialog ? (
+        <DeleteBoardDialog
+          key={currentBoard.key}
+          board={currentBoard}
+          cards={Object.keys(index[currentBoard.key] ?? {}).length}
+          live={!locked}
+          onClose={() => {
+            setDeleteDialog(false);
+            setReturnToMore((value) => value + 1);
+          }}
+          onPending={(pending) => {
+            ownDelete.current = pending ? currentBoard.key : null;
+          }}
+          onDeleted={afterOwnDelete}
+          onRefused={() => {
+            // The server says the board is gone: follow it, as for any change made elsewhere.
+            if (!deletedMeanwhile.current) return false;
+            afterOwnDelete(currentBoard.key);
+            return true;
+          }}
+        />
+      ) : null}
       {workflowShown && currentBoard !== undefined && currentWorkflow !== null ? (
         <WorkflowModal
           boardName={currentBoard.name}

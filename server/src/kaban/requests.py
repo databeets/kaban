@@ -185,6 +185,40 @@ class BoardCreate(BoardCreateWithToken):
     actor: Actor
 
 
+class BoardDeleteWithToken(StrictModel):
+    model_config = ConfigDict(title="BoardDelete")
+    actor: Actor | None = None
+    confirm: str
+
+
+class BoardDelete(BoardDeleteWithToken):
+    model_config = ConfigDict(title="BoardDelete")
+    actor: Actor
+
+
+class BoardOut(BaseModel):
+    """A board object as the API returns it."""
+
+    key: str
+    name: str
+    created: str
+
+
+class BoardDeletedOut(BaseModel):
+    """The 200 answer of a board delete."""
+
+    board: BoardOut
+    cards: int
+    deleted_at: str
+
+
+class BoardBusyBody(BaseModel):
+    """The 409 answer of a board delete refused while agents are working."""
+
+    error: str
+    cards: list[str]
+
+
 class WorkflowReplaceWithToken(StrictModel):
     model_config = ConfigDict(title="WorkflowReplace")
     actor: Actor | None = None

@@ -126,7 +126,12 @@ def event_line(event: JsonObject) -> str:
     the changed fields joined by `,`. `cut -f5` is the lane for both. A
     `card.commented` event: see `comment_event_columns`. A `run.changed`
     event has the same first three columns, then `run`, the run's id, its
-    state, the run's lane and who."""
+    state, the run's lane and who. A `board.deleted` event: when, board, `-`,
+    `deleted`, `-`, who."""
+    if event.get("kind") == "board.deleted":
+        # No card and no lane: `-` keeps the columns where the others have them.
+        at, board, actor = (_field(event, key) for key in ("at", "board", "actor"))
+        return "\t".join([at, board, "-", "deleted", "-", actor])
     head = [_field(event, "at"), _field(event, "board"), _field(event, "card")]
     if event.get("kind") == "card.commented":
         return "\t".join(head + comment_event_columns(event))
@@ -146,6 +151,16 @@ def event_line(event: JsonObject) -> str:
 
 
 # Comments (add-card-comments)
+
+
+def deleted_line(answer: JsonObject) -> str:
+    """A board delete's answer: the key, how many cards went, and deleted_at."""
+    count = answer["cards"]
+    cards = "1 card" if count == 1 else f"{safe(str(count))} cards"
+    return (
+        f"deleted {_field(answer['board'], 'key')}: {cards}, kept in database "
+        f"({_field(answer, 'deleted_at')})"
+    )
 
 
 def comment_event_columns(event: JsonObject) -> list[str]:
