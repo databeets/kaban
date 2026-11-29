@@ -123,12 +123,15 @@ export function Entry({
   group,
   entry,
   now,
+  isOpen = false,
   onOpen,
   children,
 }: {
   group: OverviewGroupId;
   entry: OverviewEntry;
   now: number;
+  /** True while this entry's card panel is currently open. */
+  isOpen?: boolean;
   onOpen: () => void;
   /** The decision buttons, in `Waiting on me`. */
   children?: ReactNode;
@@ -160,11 +163,12 @@ export function Entry({
 
   return (
     <li
-      className="ov-entry"
+      className={isOpen ? "ov-entry is-open" : "ov-entry"}
       tabIndex={0}
       aria-label={`${card.id} ${card.title}`}
       aria-describedby={descriptionId}
       data-entry={entryKey(card.board, card.id)}
+      data-open={isOpen ? "true" : undefined}
       onKeyDown={onKeyDown}
       onClick={onClick}
     >
@@ -185,7 +189,8 @@ export function Entry({
       <span className="sr-only" id={descriptionId}>
         On <bdi>{entry.board_name}</bdi>, in <bdi>{entry.lane_name}</bdi>. {said}
         {questions > 0 ? " Has an open question." : ""}
-        {stuck ? " Stuck." : ""} Enter opens the card.
+        {stuck ? " Stuck." : ""}
+        {isOpen ? " Panel open. Enter closes the card." : " Enter opens the card."}
       </span>
       {children}
     </li>

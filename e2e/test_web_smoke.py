@@ -279,38 +279,86 @@ def test_card_panel_comments(kaban_server: ServerHandle, page: Page) -> None:
     )
 
 
-def test_modal_dialog_inert_focus_and_keyboard_isolation(
+def test_non_modal_card_panel_toggle_switch_and_keyboard(
     kaban_server: ServerHandle,
     page: Page,
-    browser_name: str,
 ) -> None:
-    """Panel focuses heading, sets `.app[inert]`, traps Tab, restores focus on Esc."""
+    """Click opens, re-click hides, other card switches, dirty asks, Esc closes."""
     kaban_server.create_board("alpha", name="Alpha project")
-    card_id: str = kaban_server.create_card("alpha", "Focus isolation card")["id"]
+    card_a: str = kaban_server.create_card("alpha", "First panel card")["id"]
+    card_b: str = kaban_server.create_card("alpha", "Second panel card")["id"]
 
     _open_board(page, kaban_server)
-    page.locator(f"[data-card-id='{card_id}'] .c-title").click()
 
-    panel = page.locator(f"[data-card-panel='{card_id}']")
-    expect(panel).to_be_visible()
-    expect(panel).to_have_attribute("aria-modal", "true")
-    expect(panel.locator("[data-panel-heading]")).to_be_focused()
-    expect(page.locator(".app[inert]")).to_have_count(1)
+    tile_a = page.locator(f"[data-card-id='{card_a}']")
+    tile_b = page.locator(f"[data-card-id='{card_b}']")
 
-    tab_key = "Alt+Tab" if browser_name == "webkit" else "Tab"
-    in_app_js = (
-        "() => document.querySelector('.app')"
-        "?.contains(document.activeElement) ?? false"
-    )
-    for _ in range(3):
-        page.keyboard.press(tab_key)
-        assert page.evaluate(in_app_js) is False, "focus leaked into inert .app shell"
-
-    page.keyboard.press("Escape")
-    expect(panel).to_be_hidden()
+    # Click A -> panel A opens non-modally, heading focused, tile A marked open
+    tile_a.locator(".c-title").click()
+    panel_a = page.locator(f"[data-card-panel='{card_a}']")
+    expect(panel_a).to_be_visible()
+    expect(panel_a).not_to_have_attribute("aria-modal", "true")
+    expect(panel_a.locator("[data-panel-heading]")).to_be_focused()
     expect(page.locator(".app[inert]")).to_have_count(0)
+    expect(page.locator(".app.has-panel")).to_have_count(1)
+    expect(tile_a).to_have_attribute("data-open", "true")
+    expect(tile_b).not_to_have_attribute("data-open", "true")
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha/cards/{card_a}")
+
+    # Click B -> panel A disappears and panel B opens directly
+    tile_b.locator(".c-title").click()
+    panel_b = page.locator(f"[data-card-panel='{card_b}']")
+    expect(panel_a).to_have_count(0)
+    expect(panel_b).to_be_visible()
+    expect(panel_b.locator("[data-panel-heading]")).to_be_focused()
+    expect(tile_a).not_to_have_attribute("data-open", "true")
+    expect(tile_b).to_have_attribute("data-open", "true")
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha/cards/{card_b}")
+
+    # Click B again -> panel hides, URL returns to board, focus returns to tile B
+    tile_b.locator(".c-title").click()
+    expect(panel_b).to_have_count(0)
+    expect(page.locator(".app.has-panel")).to_have_count(0)
+    expect(tile_b).not_to_have_attribute("data-open", "true")
     expect(page).to_have_url(f"{kaban_server.url}/boards/alpha")
-    expect(page.locator(f"[data-card-id='{card_id}']")).to_be_focused()
+    expect(tile_b).to_be_focused()
+
+    # Dirty-switch confirmation: edit A, click B, Keep editing, then click B + Discard
+    tile_a.locator(".c-title").click()
+    expect(panel_a).to_be_visible()
+    panel_a.get_by_label("Goal").fill("unsaved-draft")
+    tile_b.locator(".c-title").click()
+
+    ask = panel_a.get_by_role("alertdialog")
+    expect(ask).to_be_visible()
+    expect(ask).to_contain_text("unsaved changes")
+    expect(ask).to_contain_text(card_b)
+
+    ask.get_by_role("button", name="Keep editing", exact=True).click()
+    expect(ask).to_have_count(0)
+    expect(panel_a).to_be_visible()
+    expect(panel_a.get_by_label("Goal")).to_have_value("unsaved-draft")
+
+    tile_b.locator(".c-title").click()
+    panel_a.get_by_role("button", name="Discard", exact=True).click()
+    expect(panel_a).to_have_count(0)
+    expect(panel_b).to_be_visible()
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha/cards/{card_b}")
+
+    # Escape closes panel B and restores focus to tile B
+    page.keyboard.press("Escape")
+    expect(panel_b).to_have_count(0)
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha")
+    expect(tile_b).to_be_focused()
+
+    # Narrow viewport (600x700): opening a panel causes no page-level horizontal scroll
+    page.set_viewport_size({"width": 600, "height": 700})
+    tile_a.locator(".c-title").click()
+    expect(panel_a).to_be_visible()
+    has_horizontal_overflow = page.evaluate(
+        "() => document.documentElement.scrollWidth > window.innerWidth"
+    )
+    assert has_horizontal_overflow is False
 
 
 def test_live_sse_updates(kaban_server: ServerHandle, page: Page) -> None:

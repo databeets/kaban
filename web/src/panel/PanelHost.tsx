@@ -24,10 +24,13 @@ export function PanelHost({
   locked,
   moving,
   askSeq,
+  askTargetLabel = null,
   sync,
   movedRef,
   requestMove,
   onClose,
+  onConfirmDiscard,
+  onCancelAsk,
   onDirtyChange,
   root,
   bus,
@@ -43,6 +46,7 @@ export function PanelHost({
   /** A move of this card is in flight. */
   moving: boolean;
   askSeq: number;
+  askTargetLabel?: string | null;
   sync: PanelSync;
   movedRef: MutableRefObject<((card: Card) => void) | null>;
   requestMove: (
@@ -53,6 +57,8 @@ export function PanelHost({
     focusBack?: HTMLElement,
   ) => string | null;
   onClose: () => void;
+  onConfirmDiscard?: () => void;
+  onCancelAsk?: () => void;
   onDirtyChange: (dirty: boolean) => void;
   root: HTMLElement;
   /** The page's events: the panel follows `card.commented` for its card. */
@@ -114,7 +120,10 @@ export function PanelHost({
       locked={locked}
       canMove={boardCard !== undefined && !moving}
       askSeq={askSeq}
+      askTargetLabel={askTargetLabel}
       onClose={onClose}
+      onConfirmDiscard={onConfirmDiscard ?? onClose}
+      onCancelAsk={onCancelAsk ?? (() => undefined)}
       onMove={(lane, revision, focusBack) => requestMove(id, lane, true, revision, focusBack)}
       root={root}
       comments={comments}

@@ -50,6 +50,8 @@ import { watchAccessToken } from "./tokenWatch";
 
 type Load = "loading" | "ready" | "unreachable" | "address";
 
+type PendingPanelAction = { kind: "close" } | { kind: "switch"; route: Route; label?: string };
+
 const TOKEN_NEEDED =
   "Changes on this server need your access token. Enter it, then repeat the change.";
 const TOKEN_REFUSED =
@@ -111,8 +113,10 @@ function Shell() {
   );
   const [index, setIndex] = useState<WaitingIndex>({});
   const [openSeq, setOpenSeq] = useState(0);
-  /** Counts up when going back asked to close a panel that holds unsaved changes. */
+  /** Counts up when a close, switch, or back navigation asks before discarding unsaved changes. */
   const [askSeq, setAskSeq] = useState(0);
+  /** Target label shown in `.pn-ask` when switching away from a dirty card panel, or null when closing. */
+  const [askTargetLabel, setAskTargetLabel] = useState<string | null>(null);
   const [composer, setComposer] = useState<{ board: string | null; seq: number }>({
     board: null,
     seq: 0,
@@ -145,6 +149,8 @@ function Shell() {
   const openedByPush = useRef(false);
   /** The panel is being closed on purpose: going back is then no question. */
   const closing = useRef(false);
+  /** The deferred close or switch waiting on the dirty-panel confirmation. */
+  const pendingActionRef = useRef<PendingPanelAction | null>(null);
 
   const updateIndex = useCallback((change: (current: WaitingIndex) => WaitingIndex) => {
     indexRef.current = change(indexRef.current);
@@ -231,6 +237,17 @@ function Shell() {
     void client.listBoards().then(applyBoards);
   }, [client, applyBoards]);
 
+  const requestAsk = useCallback((action: PendingPanelAction) => {
+    pendingActionRef.current = action;
+    setAskTargetLabel(action.kind === "switch" ? (action.label ?? null) : null);
+    setAskSeq((value) => value + 1);
+  }, []);
+
+  const cancelAsk = useCallback(() => {
+    pendingActionRef.current = null;
+    setAskTargetLabel(null);
+  }, []);
+
   useEffect(() => {
     const onPop = () => {
       const next = parsePath(window.location.pathname);
@@ -253,9 +270,10 @@ function Shell() {
           was.kind === "card" ? cardPath(was.key, was.id) : overviewCardPath(was.key, was.id),
         );
         openedByPush.current = true;
-        setAskSeq((value) => value + 1);
+        requestAsk({ kind: "close" });
         return;
       }
+      cancelAsk();
       // An address reached by the history (forward, say) has no entry of ours to go back over.
       if (next.kind === "card" || next.kind === "overviewCard") openedByPush.current = false;
       routeRef.current = next;
@@ -267,41 +285,15 @@ function Shell() {
     return () => {
       window.removeEventListener("popstate", onPop);
     };
-  }, [remember]);
-
-  const openCard = useCallback((id: string) => {
-    const key = currentKeyRef.current;
-    if (key === null) return;
-    pushPath(cardPath(key, id));
-    openedByPush.current = true;
-    const next: Route = { kind: "card", key, id };
-    routeRef.current = next;
-    setRoute(next);
-  }, []);
-
-  /** Opens a card's panel over the overview, with a history entry of its own. */
-  const openOverviewCard = useCallback((key: string, id: string) => {
-    pushPath(overviewCardPath(key, id));
-    openedByPush.current = true;
-    const next: Route = { kind: "overviewCard", key, id };
-    routeRef.current = next;
-    setRoute(next);
-  }, []);
-
-  /** Shows the overview, with a history entry of its own. */
-  const showOverview = useCallback(() => {
-    if (routeRef.current.kind === "overview") return;
-    pushPath(overviewPath());
-    const next: Route = { kind: "overview" };
-    routeRef.current = next;
-    setRoute(next);
-  }, []);
+  }, [cancelAsk, remember, requestAsk]);
 
   /** Closes the panel; the card's history entry goes with it, so going back never reopens it. */
   const closeCard = useCallback(() => {
     const where = routeRef.current;
     if (where.kind !== "card" && where.kind !== "overviewCard") return;
     dirtyRef.current = false;
+    pendingActionRef.current = null;
+    setAskTargetLabel(null);
     if (openedByPush.current) {
       openedByPush.current = false;
       closing.current = true;
@@ -314,6 +306,172 @@ function Shell() {
     routeRef.current = next;
     setRoute(next);
   }, []);
+
+  /**
+   * Navigates from an open card panel to another card, board, or overview without leaving stale
+   * card history entries behind.
+   */
+  const navigateFromPanel = useCallback(
+    (target: Route) => {
+      if (target.kind === "card") {
+        replacePath(cardPath(target.key, target.id));
+        routeRef.current = target;
+        setRoute(target);
+        return;
+      }
+      if (target.kind === "overviewCard") {
+        replacePath(overviewCardPath(target.key, target.id));
+        routeRef.current = target;
+        setRoute(target);
+        return;
+      }
+      if (target.kind === "board") {
+        const how = openedByPush.current ? "replace" : "push";
+        openedByPush.current = false;
+        setWorkflowDialog(false);
+        show(target.key, how);
+        return;
+      }
+      if (target.kind === "overview") {
+        if (routeRef.current.kind === "overviewCard") {
+          closeCard();
+          return;
+        }
+        const how = openedByPush.current ? "replace" : "push";
+        openedByPush.current = false;
+        setWorkflowDialog(false);
+        if (how === "push") pushPath(overviewPath());
+        else replacePath(overviewPath());
+        routeRef.current = target;
+        setRoute(target);
+      }
+    },
+    [closeCard, show],
+  );
+
+  const confirmDiscard = useCallback(() => {
+    const action = pendingActionRef.current;
+    pendingActionRef.current = null;
+    setAskTargetLabel(null);
+    dirtyRef.current = false;
+    if (action === null || action.kind === "close") {
+      closeCard();
+      return;
+    }
+    navigateFromPanel(action.route);
+  }, [closeCard, navigateFromPanel]);
+
+  const openCard = useCallback(
+    (id: string) => {
+      const key = currentKeyRef.current;
+      if (key === null) return;
+      const where = routeRef.current;
+      if (where.kind === "card" && where.key === key) {
+        if (where.id === id) {
+          if (dirtyRef.current) requestAsk({ kind: "close" });
+          else closeCard();
+          return;
+        }
+        const target: Route = { kind: "card", key, id };
+        if (dirtyRef.current) {
+          requestAsk({ kind: "switch", route: target, label: id });
+          return;
+        }
+        cancelAsk();
+        replacePath(cardPath(key, id));
+        routeRef.current = target;
+        setRoute(target);
+        return;
+      }
+      cancelAsk();
+      pushPath(cardPath(key, id));
+      openedByPush.current = true;
+      const next: Route = { kind: "card", key, id };
+      routeRef.current = next;
+      setRoute(next);
+    },
+    [cancelAsk, closeCard, requestAsk],
+  );
+
+  /** Opens, toggles, or switches a card's panel over the overview. */
+  const openOverviewCard = useCallback(
+    (key: string, id: string) => {
+      const where = routeRef.current;
+      if (where.kind === "overviewCard") {
+        if (where.key === key && where.id === id) {
+          if (dirtyRef.current) requestAsk({ kind: "close" });
+          else closeCard();
+          return;
+        }
+        const target: Route = { kind: "overviewCard", key, id };
+        if (dirtyRef.current) {
+          requestAsk({ kind: "switch", route: target, label: id });
+          return;
+        }
+        cancelAsk();
+        replacePath(overviewCardPath(key, id));
+        routeRef.current = target;
+        setRoute(target);
+        return;
+      }
+      cancelAsk();
+      pushPath(overviewCardPath(key, id));
+      openedByPush.current = true;
+      const next: Route = { kind: "overviewCard", key, id };
+      routeRef.current = next;
+      setRoute(next);
+    },
+    [cancelAsk, closeCard, requestAsk],
+  );
+
+  /** Shows the overview, guarding unsaved changes in an open card panel. */
+  const showOverview = useCallback(() => {
+    const where = routeRef.current;
+    if (where.kind === "overview") return;
+    if (where.kind === "overviewCard") {
+      if (dirtyRef.current) {
+        requestAsk({ kind: "close" });
+        return;
+      }
+      closeCard();
+      return;
+    }
+    if (where.kind === "card") {
+      const target: Route = { kind: "overview" };
+      if (dirtyRef.current) {
+        requestAsk({ kind: "switch", route: target, label: "Overview" });
+        return;
+      }
+      cancelAsk();
+      navigateFromPanel(target);
+      return;
+    }
+    pushPath(overviewPath());
+    const next: Route = { kind: "overview" };
+    routeRef.current = next;
+    setRoute(next);
+  }, [cancelAsk, closeCard, navigateFromPanel, requestAsk]);
+
+  /** Switches boards from the top bar, guarding unsaved changes in an open card panel. */
+  const selectBoard = useCallback(
+    (key: string) => {
+      const where = routeRef.current;
+      if (where.kind === "card" || where.kind === "overviewCard") {
+        const target: Route = { kind: "board", key };
+        if (dirtyRef.current) {
+          const targetBoard = boardsRef.current.find((board) => board.key === key);
+          requestAsk({ kind: "switch", route: target, label: targetBoard?.name ?? key });
+          return;
+        }
+        cancelAsk();
+        navigateFromPanel(target);
+        return;
+      }
+      setWorkflowDialog(false);
+      show(key, "push");
+    },
+    [cancelAsk, navigateFromPanel, requestAsk, show],
+  );
 
   const onDirtyChange = useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
@@ -589,8 +747,11 @@ function Shell() {
               stamp={() => stampRef.current}
               openCardId={route.id}
               askSeq={askSeq}
+              askTargetLabel={askTargetLabel}
               onOpenCard={() => undefined}
               onCloseCard={closeCard}
+              onConfirmDiscard={confirmDiscard}
+              onCancelAsk={cancelAsk}
               onDirtyChange={onDirtyChange}
               panelOnly
             />
@@ -649,8 +810,11 @@ function Shell() {
         stamp={() => stampRef.current}
         openCardId={openCardId}
         askSeq={askSeq}
+        askTargetLabel={askTargetLabel}
         onOpenCard={openCard}
         onCloseCard={closeCard}
+        onConfirmDiscard={confirmDiscard}
+        onCancelAsk={cancelAsk}
         onDirtyChange={onDirtyChange}
       />
     );
@@ -665,7 +829,7 @@ function Shell() {
     (route.kind === "overviewCard" && overviewBoard !== undefined);
   return (
     <DepsContext.Provider value={watchedDeps}>
-      <div className="app" inert={panelShown || tokenDialog || workflowShown}>
+      <div className={panelShown ? "app has-panel" : "app"} inert={tokenDialog || workflowShown}>
         <TopBar
           boards={load === "ready" ? boards : []}
           recent={recent}
@@ -686,10 +850,7 @@ function Shell() {
           onWorkflowOpen={() => {
             setWorkflowDialog(true);
           }}
-          onSelectBoard={(key) => {
-            setWorkflowDialog(false);
-            show(key, "push");
-          }}
+          onSelectBoard={selectBoard}
           onMoreOpen={() => {
             void refreshBoards();
           }}
@@ -697,6 +858,8 @@ function Shell() {
             setBoards((list) =>
               list.some((item) => item.key === board.key) ? list : [...list, board],
             );
+            openedByPush.current = false;
+            cancelAsk();
             show(board.key, "push");
             void refreshBoards();
           }}

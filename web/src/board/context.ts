@@ -20,6 +20,8 @@ export interface BoardApi {
   flashId: string | null;
   /** A card waiting for the owner's confirmation, shown as the dragged-away original. */
   confirmingId: string | null;
+  /** The card whose panel is currently open, if any. */
+  openCardId: string | null;
   /**
    * Starts a move, asking first when it leaves a gate. `keyboard` returns focus to the card.
    * `revision` is the one the move is based on, sent so that a changed card refuses the move; the

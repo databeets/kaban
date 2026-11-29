@@ -1017,6 +1017,73 @@ describe("the card panel over the overview", () => {
     await settle(8);
     expect(document.activeElement).toBe(entryIn("Recently done", F));
   });
+
+  test("clicking the open entry hides the panel, and clicking another switches directly", async () => {
+    const server = servers([
+      onBuild(A, "approve", { title: "First item" }),
+      onDocs(F, "awaiting-decision", { title: "Second item" }),
+    ]);
+    await open(server);
+
+    const entryA = () => entryIn("Waiting on me", A);
+    const entryF = () => entryIn("Waiting on me", F);
+
+    await userEvent.click(within(entryA()).getByText("First item", shown));
+    await settle(8);
+    expect(dialogOf(A)).toBeTruthy();
+    expect(document.querySelector(".app")?.hasAttribute("inert")).toBe(false);
+    expect(entryA().getAttribute("data-open")).toBe("true");
+    expect(entryA().classList.contains("is-open")).toBe(true);
+    expect(entryF().getAttribute("data-open")).toBeNull();
+
+    // Click another entry -> switches panel directly and replaces history.
+    await userEvent.click(within(entryF()).getByText("Second item", shown));
+    await settle(8);
+    expect(dialogOf(A)).toBeNull();
+    expect(dialogOf(F)).toBeTruthy();
+    expect(window.location.pathname).toBe(`/overview/boards/docs/cards/${F}`);
+    expect(entryA().getAttribute("data-open")).toBeNull();
+    expect(entryF().getAttribute("data-open")).toBe("true");
+
+    // Click the open entry again -> closes panel and returns to /overview.
+    await userEvent.click(within(entryF()).getByText("Second item", shown));
+    await settle(8);
+    expect(dialogOf(F)).toBeNull();
+    expect(window.location.pathname).toBe("/overview");
+    expect(entryF().getAttribute("data-open")).toBeNull();
+    expect(document.activeElement).toBe(entryF());
+  });
+
+  test("switching or toggling an overview panel with unsaved changes asks first", async () => {
+    const server = servers([
+      onBuild(A, "approve", { title: "First item" }),
+      onDocs(F, "awaiting-decision", { title: "Second item" }),
+    ]);
+    await open(server);
+
+    await userEvent.click(within(entryIn("Waiting on me", A)).getByText("First item", shown));
+    await settle(8);
+    const dialogA = dialogOf(A);
+    if (dialogA === null) throw new Error("no panel");
+    await userEvent.type(await within(dialogA).findByLabelText("Goal"), "Draft");
+
+    // Click F -> asks before switching.
+    await userEvent.click(within(entryIn("Waiting on me", F)).getByText("Second item", shown));
+    const ask = within(dialogA).getByRole("alertdialog");
+    expect(ask.textContent).toContain("unsaved changes");
+    expect(ask.textContent).toContain(F);
+    await userEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    expect(dialogOf(A)).toBeTruthy();
+    expect(window.location.pathname).toBe(`/overview/boards/build/cards/${A}`);
+
+    await userEvent.click(within(entryIn("Waiting on me", F)).getByText("Second item", shown));
+    await userEvent.click(within(dialogA).getByRole("button", { name: "Discard" }));
+    await settle(8);
+    expect(dialogOf(A)).toBeNull();
+    expect(dialogOf(F)).toBeTruthy();
+    expect(window.location.pathname).toBe(`/overview/boards/docs/cards/${F}`);
+    expect(server.count("editCard")).toBe(0);
+  });
 });
 
 describe("addresses under /overview", () => {

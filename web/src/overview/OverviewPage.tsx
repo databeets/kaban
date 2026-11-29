@@ -489,6 +489,7 @@ export function OverviewPage({
                           group={group.group}
                           entry={entry}
                           now={now}
+                          isOpen={panelFor?.board === card.board && panelFor.id === card.id}
                           onOpen={() => {
                             onOpenCard(card.board, card.id);
                           }}
