@@ -38,7 +38,7 @@ const moveButtons = (element: HTMLElement, id: string) =>
     .queryAllByRole("button", { name: new RegExp(`^Move ${id} to `) })
     .map((button) => button.getAttribute("aria-label"));
 /** Visible text only: an entry's description repeats it for assistive technology. */
-const shown = { ignore: ".sr-only, script, style" };
+const shown = { ignore: ".sr-only, .sr-only *, script, style" };
 const times = (element: HTMLElement) =>
   Array.from(element.querySelectorAll("time")).map((time) => time.getAttribute("datetime"));
 const status = () => screen.getByRole("status").textContent ?? "";
@@ -86,7 +86,7 @@ describe("the page", () => {
     expect(heading("Waiting on the outside").textContent).toContain("1");
     for (const name of ["Agents working", "Stuck", "Recently done"]) {
       expect(heading(name).textContent).toContain("0");
-      expect(within(region(name)).getByText("Nothing here")).toBeTruthy();
+      expect(within(region(name)).getByText("Nothing here", shown)).toBeTruthy();
     }
   });
 
@@ -108,10 +108,10 @@ describe("the page", () => {
     expect(items.map((item) => item.getAttribute("aria-label")?.split(" ")[0])).toEqual([F, V, A]);
     const f = entryIn("Waiting on me", F);
     expect(f.getAttribute("aria-label")).toBe(`${F} Storage design review`);
-    expect(within(f).getByText("Document reviews")).toBeTruthy();
-    expect(within(f).getByText("Awaiting decision")).toBeTruthy();
-    expect(within(entryIn("Waiting on me", A)).getByText("Question")).toBeTruthy();
-    expect(within(entryIn("Waiting on me", V)).queryByText("Question")).toBeNull();
+    expect(within(f).getByText("Document reviews", shown)).toBeTruthy();
+    expect(within(f).getByText("Awaiting decision", shown)).toBeTruthy();
+    expect(within(entryIn("Waiting on me", A)).getByText("Question", shown)).toBeTruthy();
+    expect(within(entryIn("Waiting on me", V)).queryByText("Question", shown)).toBeNull();
     expect(times(f)).toContain(server.cards[2]?.updated);
   });
 
@@ -126,6 +126,30 @@ describe("the page", () => {
     expect(shown).toBeTruthy();
   });
 
+  test("server names in an entry and its description are isolated for text direction", async () => {
+    const name = "\u202EGate";
+    const server = new FakeServer(
+      [board("rtl", "Build \u202Eevil")],
+      [makeCard({ id: A, board: "rtl", lane: "awaiting-decision", previous_lane: "revising" })],
+    );
+    server.workflows["rtl"] = {
+      ...documentReview,
+      lanes: documentReview.lanes.map((lane) =>
+        lane.slug === "awaiting-decision" ? { ...lane, name } : lane,
+      ),
+    };
+    await open(server);
+    const element = entryIn("Waiting on me", A);
+    const description = document.getElementById(element.getAttribute("aria-describedby") ?? "");
+    for (const place of [element, description]) {
+      const holding = Array.from(place?.querySelectorAll("*") ?? []).filter(
+        (child) => child.textContent === name || child.textContent === "Build \u202Eevil",
+      );
+      expect(holding.length).toBeGreaterThanOrEqual(2);
+      expect(holding.every((child) => child.tagName === "BDI")).toBe(true);
+    }
+  });
+
   test("a cut group shows how many more there are; no boards shows five empty groups", async () => {
     const server = servers([onBuild(A, "approve")]);
     const computed = server.overview.bind(server);
@@ -136,7 +160,7 @@ describe("the page", () => {
     };
     await open(server);
     expect(heading("Waiting on me").textContent).toContain("102");
-    expect(within(region("Waiting on me")).getByText("101 more not shown")).toBeTruthy();
+    expect(within(region("Waiting on me")).getByText("101 more not shown", shown)).toBeTruthy();
   });
 
   test("with no boards at all, five empty groups and no board in the top bar", async () => {
@@ -171,12 +195,12 @@ describe("what each group shows", () => {
       ]),
     );
     const a = entryIn("Agents working", A);
-    expect(within(a).getByText("Running")).toBeTruthy();
-    expect(within(a).getByText("planner")).toBeTruthy();
+    expect(within(a).getByText("Running", shown)).toBeTruthy();
+    expect(within(a).getByText("planner", shown)).toBeTruthy();
     expect(times(a)).toEqual(["2026-01-01T00:05:00Z"]);
     const e = entryIn("Agents working", E);
-    expect(within(e).getByText("Claimed")).toBeTruthy();
-    expect(within(e).getByText("No runner")).toBeTruthy();
+    expect(within(e).getByText("Claimed", shown)).toBeTruthy();
+    expect(within(e).getByText("No runner", shown)).toBeTruthy();
     expect(times(e)).toEqual(["2026-01-01T00:00:00Z"]);
   });
 
@@ -224,8 +248,13 @@ describe("what each group shows", () => {
     const server = servers();
     server.overview = () => answer;
     await open(server);
-    expect(within(entryIn("Stuck", A)).getByText(/In\s*Approve\s*too long/)).toBeTruthy();
-    expect(within(entryIn("Waiting on me", A)).getByText("Stuck")).toBeTruthy();
+    expect(
+      within(entryIn("Stuck", A)).getByText(
+        (_text, element) =>
+          element?.matches(".ov-reason") === true && element.textContent === "In Approve too long",
+      ),
+    ).toBeTruthy();
+    expect(within(entryIn("Waiting on me", A)).getByText("Stuck", shown)).toBeTruthy();
     const reasons = within(entryIn("Stuck", V))
       .getAllByRole("listitem")
       .map((item) => item.textContent);
@@ -434,7 +463,7 @@ describe("decisions in the list", () => {
     };
     await open(server);
     const f = entryIn("Waiting on me", F);
-    expect(within(f).getByText("No moves allowed")).toBeTruthy();
+    expect(within(f).getByText("No moves allowed", shown)).toBeTruthy();
     expect(moveButtons(f, F)).toEqual([]);
   });
 
@@ -663,7 +692,9 @@ describe("the card panel over the overview", () => {
   test("a click on the title opens the panel over the overview, at its own address", async () => {
     const server = servers([onDocs(F, "awaiting-decision", { title: "Storage design review" })]);
     await open(server);
-    await userEvent.click(within(entryIn("Waiting on me", F)).getByText("Storage design review"));
+    await userEvent.click(
+      within(entryIn("Waiting on me", F)).getByText("Storage design review", shown),
+    );
     await settle(8);
     expect(dialogOf(F)?.getAttribute("aria-label") ?? dialogOf(F)?.textContent).toBeTruthy();
     expect(window.location.pathname).toBe(`/overview/boards/docs/cards/${F}`);
@@ -695,7 +726,7 @@ describe("the card panel over the overview", () => {
 
   test("going back closes it", async () => {
     await open(servers([onBuild(A, "approve")]));
-    await userEvent.click(within(entryIn("Waiting on me", A)).getByText(`Card ${A}`));
+    await userEvent.click(within(entryIn("Waiting on me", A)).getByText(`Card ${A}`, shown));
     await settle(8);
     act(() => {
       window.history.back();
@@ -751,7 +782,7 @@ describe("the card panel over the overview", () => {
   test("a move from the panel that takes the card out of every group: Close focuses the heading", async () => {
     const server = servers([onBuild(A, "approve")]);
     await open(server);
-    await userEvent.click(within(entryIn("Waiting on me", A)).getByText(`Card ${A}`));
+    await userEvent.click(within(entryIn("Waiting on me", A)).getByText(`Card ${A}`, shown));
     await settle(8);
     const dialog = dialogOf(A);
     if (dialog === null) throw new Error("no panel");
@@ -774,7 +805,7 @@ describe("the card panel over the overview", () => {
   test("a move from the panel to a done lane: Close focuses the entry in Recently done", async () => {
     const server = servers([onDocs(F, "awaiting-decision")]);
     await open(server);
-    fireEvent.click(within(entryIn("Waiting on me", F)).getByText(`Card ${F}`));
+    fireEvent.click(within(entryIn("Waiting on me", F)).getByText(`Card ${F}`, shown));
     await settle(8);
     const dialog = dialogOf(F);
     if (dialog === null) throw new Error("no panel");

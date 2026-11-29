@@ -17,13 +17,17 @@ function details(
   group: OverviewGroupId,
   entry: OverviewEntry,
   now: number,
-): { shown: ReactNode; said: string } {
+): { shown: ReactNode; said: ReactNode } {
   const { card } = entry;
   const since = <Stamp iso={entry.lane_entered} now={now} />;
-  const sinceSaid = `in ${entry.lane_name} since ${formatStamp(entry.lane_entered)}`;
+  const sinceSaid = (
+    <>
+      in <bdi>{entry.lane_name}</bdi> since {formatStamp(entry.lane_entered)}
+    </>
+  );
   if (group === "agents-working") {
     const run = card.run;
-    if (run === null || run === undefined) return { shown: null, said: "" };
+    if (run === null || run === undefined) return { shown: null, said: null };
     const state = run.state === "claimed" ? "Claimed" : "Running";
     const at = run.started ?? run.claimed;
     return {
@@ -41,7 +45,12 @@ function details(
           </span>
         </>
       ),
-      said: `${state}, ${run.runner ?? "No runner"}, since ${formatStamp(at)}.`,
+      said: (
+        <>
+          {state}, {run.runner === null ? "No runner" : <bdi>{run.runner}</bdi>}, since{" "}
+          {formatStamp(at)}.
+        </>
+      ),
     };
   }
   if (group === "recently-done") {
@@ -81,12 +90,28 @@ function details(
           <span>Entered {since}</span>
         </>
       ),
-      said: `${entry.reasons.map((reason) => reasonText(reason, entry.lane_name)).join(", ")}; ${sinceSaid}.`,
+      said: (
+        <>
+          {entry.reasons.map((reason, at) => (
+            <span key={reason}>
+              {at > 0 ? ", " : ""}
+              {reason === "lane-aged" ? (
+                <>
+                  In <bdi>{entry.lane_name}</bdi> too long
+                </>
+              ) : (
+                reasonText(reason, entry.lane_name)
+              )}
+            </span>
+          ))}
+          ; {sinceSaid}.
+        </>
+      ),
     };
   }
   return {
     shown: <span>Entered {since}</span>,
-    said: `Waiting ${sinceSaid}.`,
+    said: <>Waiting {sinceSaid}.</>,
   };
 }
 
@@ -158,7 +183,9 @@ export function Entry({
       </div>
       {shown !== null ? <div className="ov-detail">{shown}</div> : null}
       <span className="sr-only" id={descriptionId}>
-        {`On ${entry.board_name}, in ${entry.lane_name}. ${said}${questions > 0 ? " Has an open question." : ""}${stuck ? " Stuck." : ""} Enter opens the card.`}
+        On <bdi>{entry.board_name}</bdi>, in <bdi>{entry.lane_name}</bdi>. {said}
+        {questions > 0 ? " Has an open question." : ""}
+        {stuck ? " Stuck." : ""} Enter opens the card.
       </span>
       {children}
     </li>
