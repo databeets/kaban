@@ -28,7 +28,7 @@ What exists:
 - Tolerant comments files and workflow files; they keep their strict rules (proposal).
 - Picking up new card files, or fixed unavailable ones, while running.
 - Watching the folder with operating-system notifications.
-- Keeping kept keys at their exact position among the server's keys, or keeping comments between the server's keys.
+- Keeping kept keys and comment lines at their exact position among the server's keys (they are kept, after the server's keys: decision 1).
 - A three-way merge of a hand edit with a concurrent API edit. The hand edit is taken up whole; a client's stale edit is refused and merges, as for any edit.
 
 ## Decisions
@@ -38,7 +38,7 @@ What exists:
 `frontmatter.py` gets a reader that returns, for a card file, the card's values plus its **kept entries**: the raw text of each top-level entry whose key is not one of the server's.
 
 - **Decoding first:** strip a leading byte order mark; if the first line ends with `\r\n`, replace every `\r\n` with `\n`. Otherwise the text is taken as it is, so a body with `\r` sent through the API survives a restart (the server always writes `---\n` first).
-- **Splitting the frontmatter into entries** uses the YAML library's composer (`yaml.compose` with a loader class, no new dependency): the root node must be a block-style mapping; each key node's start line marks the start of an entry, which runs to the line before the next key, or to the closing `---`. Lines before the first key belong to no entry. A top-level key does not always start in column 0: YAML allows the root mapping to be indented, and an explicit key entry (`? `) or a merge key (`<<`) also start entries the splitter cannot keep apart safely. So the reader refuses a root mapping whose keys do not start in column 0, any explicit key entry and any merge key, and the file is not a card file (`card-files`, "Shapes that are not a card file"; proposal, item 21).
+- **Splitting the frontmatter into entries** uses the YAML library's composer (`yaml.compose` with a loader class, no new dependency): the root node must be a block-style mapping; each key node's start line marks the start of an entry, which runs to the line before the next key, or to the closing `---`. Lines before the first key, and full-line comments, are kept entries of their own (decision 7a). A top-level key does not always start in column 0: YAML allows the root mapping to be indented, and an explicit key entry (`? `) or a merge key (`<<`) also start entries the splitter cannot keep apart safely. So the reader refuses a root mapping whose keys do not start in column 0, any explicit key entry and any merge key, and the file is not a card file (`card-files`, "Shapes that are not a card file"; proposal, item 21).
 - **Refused shapes** (file not valid): an indented root mapping, an explicit key entry, a merge key, a flow mapping at the root (`{...}`), a key that occurs twice (compare key scalars among the root mapping's keys; the safe loader keeps the last one silently), any anchor or alias anywhere in the frontmatter (scan the token stream for anchor and alias tokens). Kept entries are moved behind the server's keys on rewrite, and an alias to an anchor in another entry could then point forwards and stop the file from loading; refusing them keeps the promise "the server can always read what it wrote" (first design, decision 21).
 - **Kept values are not interpreted:** only the server's own keys are loaded as values; a kept entry is split off by its key's line and copied as text, so a custom tag (`!foo`) or any other form in its value keeps the file valid (proposal, item 22).
 - **Values** come from loading the same text with a loader class derived from the safe loader whose implicit resolver for timestamps is removed, so `2026-11-28T09:00:00Z` without quotes is the string written. This matches the core schema of YAML 1.2, which a rewrite in another language would use. Other YAML 1.1 resolutions (`yes`, `on`) stay as they are; see proposal, assumption 4.
@@ -95,11 +95,14 @@ Rejected:
 
 1. **File missing, unreadable, not regular, or not a valid card file, or own fields that break the edit rules** (built through the domain constructor with the held card's bookkeeping, then `_check_dependencies` with `edited_card`, as an API edit of the changed fields would be): record a problem for that card, keep the held card and its fingerprint. Moves and edits keep failing `check_card_file` with 409, as today (decision 7 of the edit design, still the guard right before every write).
 2. **Valid:** clear the card's problem. Build the candidate card from the file's **own fields** (`title`, `body`, and the optional fields) and the held card's `id`, `board`, `lane`, `revision`, `lane_revision`, `previous_lane`, `created`, `updated`. Compute the changed own fields.
-   - **Some changed:** revision + 1, `updated` = now, write the file (kept entries from the file just read), update memory and fingerprint, publish `card.updated` with actor `hand-edit` and the sorted changed names.
-   - **None changed, but the file's bookkeeping, read as at start (a missing `lane_revision` reads as `revision`), differs from the held card's, or is missing or invalid:** write the file with the held values and the file's kept entries; no revision, no event.
+   - **Older copy first:** when the file's `revision` is lower than the revision the server last wrote to that file (kept per card) and some own field differs, nothing is taken up: the card stays as held, the file is left alone, and a problem `saved from an older copy (revision <file>, the server last wrote <last>)` is recorded (proposal, item 29). A file whose `revision` equals the last written one or the card's current one goes on below.
+   - **Some changed:** revision + 1, `updated` = now, update memory, store the file's fingerprint and kept entries as what was last read, publish `card.updated` with actor `hand-edit` and the sorted changed names, and mark the card's file **pending**. The file is not written now.
+   - **None changed, but the file's bookkeeping, read as at start (a missing `lane_revision` reads as `revision`), differs from the held card's, or is missing or invalid:** mark the file pending, to be written with the held values and the file's kept entries; no revision, no event.
+
+**Pending write-back** (proposal, item 28): the scan writes a pending file once its content has been unchanged for 5 seconds, by the safe write of decision 7a; a change before that is a new take-up and keeps it pending. An API write of the card writes at once and clears the pending mark. A clean stop (the app's lifespan end) writes every pending file. After a crash nothing is lost: the file holds the person's content, read at the next start with its own `revision`. The specs check the file's new `revision` between 4 and 10 seconds after the last change.
    - **Nothing differs:** keep the file as it is; store its kept entries and fingerprint.
 
-The write goes through `save_card`, so the existing check-then-replace and its millisecond window apply (edit design, decision 7). `HAND_EDIT_ACTOR = "hand-edit"` is a constant in `board_service.py`, not validated as a client actor.
+Every write goes through `save_card` and the safe write of decision 7a, which closes the millisecond window of the edit design's decision 7. `HAND_EDIT_ACTOR = "hand-edit"` is a constant in `board_service.py`, not validated as a client actor.
 
 A take-up triggered by a request runs before that request's own checks and is not undone when the request is refused (`card-files`, "Taking up is not part of the request"). The order of checks inside an edit becomes: 404 (route), take up, 400 body and dependencies, 409 stale revision, 409 changed file, no-op, write, publish; a move likewise. The unavailable 409 (decision 6) sits where the stale-revision 409 sits.
 
@@ -117,6 +120,30 @@ Rejected:
 ### 7. Rewrites keep kept entries everywhere
 
 Every path that writes a card (create, move, edit, take-up) passes the held kept entries to `card_to_text`. A create has none. So a property a tool added survives every later write (`card-files`, "Kept keys on rewrite").
+
+### 7a. A write never replaces bytes it did not expect
+
+`save_card` (proposal, item 26):
+
+1. builds the text, reads it back with the reader of decision 1 and refuses (problem, 409 as for a hand-edited file) if it would not read back as the same card with the same kept entries (items 24, 33);
+2. writes it to a hidden temporary file beside the card's file (`.<id>.md.<random>.tmp`), flushes and `fsync`s it;
+3. exchanges it with the card's file atomically: `renameat2(..., RENAME_EXCHANGE)` on Linux, `renamex_np(..., RENAME_SWAP)` on macOS;
+4. reads the file that came out of the exchange (now at the temporary name) and compares it, byte for byte, with what the server last read or wrote; if it differs, exchanges back at once, removes nothing of the person's, and refuses as for a hand-edited file;
+5. removes the temporary name and `fsync`s the folder.
+
+Where the system offers no exchange, it compares the card's file with the last read or written bytes immediately before an ordinary `rename`, a window of microseconds instead of the old one. The temporary name is hidden and exists only during the write; "Hidden entries are ignored" lets the server create no hidden entry that stays, and none does (a crash may leave one, which the start ignores as hidden).
+
+**Size:** a card file over 4,194,304 bytes is not read (its size is checked before it is opened for reading): unavailable at start or a problem while running, `too large (<n> bytes)` (item 27).
+
+**Settling and waiting:** a request waits for an unsettled file at most 2 seconds in all, counted once per request; then a read answers the held card and a write answers 409 `the card's file is being written; try again in a moment` (item 30).
+
+**Line ends and duplicates:** before splitting, the frontmatter is refused when it holds a carriage return not followed by a line feed (after the CR LF decoding of decision 1), U+0085, U+2028 or U+2029; after splitting, a kept key whose scalar value, whatever its tag or quoting, equals one of the server's keys is a duplicate (item 33).
+
+**Comment lines:** full-line comments and the lines before the first key are kept entries too, in their original order, written after the server's keys; a comment at the end of a server key's line is dropped with the line it sits on (item 31).
+
+### 7b. The `card.problem` event
+
+`events.py` gains `CardProblem(id, at, board, card, file, state)` with exactly the keys `id`, `at`, `source` (`"board"`), `kind` (`"card.problem"`), `board`, `card`, `file`, `state`, published by the store's problem bookkeeping whenever an entry is added (`listed`) or removed (`cleared`) while the server runs; entries found at start are not published (no subscriber can be connected yet). It is on the board filter and in the one id order. The client's `watch` prints it as one line, `<at>\t<board>\t<card or ->\tproblem\t<state>\t<file>`, escaped like every other line; `card wait` ignores it. The web stream listens for `card.problem`, and the board page re-reads the shown board's problems on one for that board (item 32). The overview counts it as an event after `last_event` and re-reads, which changes nothing in its answer.
 
 ### 8. Web: one more read beside the shown board's card read
 
@@ -151,7 +178,7 @@ A taken-up hand edit emits `card.updated`. The standing web board does not handl
 
 ### 12. Deliberately simple
 
-- One scan, every second, over held cards only; no notifications. A changed file is taken up only once it has settled for half a second (decision 4), so a save in two steps is never seen half-written.
+- One scan, every second, over held cards only; no notifications. A changed file is taken up only once it has settled for half a second (decision 4), so a save in two steps is never seen half-written, and it is written back only after 5 quiet seconds (decision 5).
 - Unavailable cards stay unavailable until a restart, with the reason found at start.
 - Kept entries are copied text, never interpreted.
 - The hand-edit actor is a fixed name, with no identity behind it.

@@ -30,3 +30,16 @@ Each time the app reads the shown board's cards, it SHALL also read `GET /api/v1
 - **GIVEN** the user is on `/boards/alpha`, the page shows `Card files with problems` for an invalid hand edit of card `<a>`, and the page's stream connection is then cut and held off
 - **WHEN** a person fixes `<a>`'s file, and 5 seconds later the stream is allowed to connect again
 - **THEN** within 15 seconds of the stream being allowed, the API has received a `GET /api/v1/boards/alpha/card-problems` after the reconnect, and the page no longer shows `Card files with problems`
+
+### Requirement: Card file problems follow events
+When the stream delivers a `card.problem` event for the shown board, the page SHALL read `GET /api/v1/boards/<key>/card-problems` again and show the section as that answer says, without a reconnect.
+
+#### Scenario: A file broken while the page is open
+- **GIVEN** the user is on `/boards/alpha` with the live connection up, card `<a>` is in `Inbox`, and the page shows no text `Card files with problems`
+- **WHEN** a person replaces the whole content of `<a>`'s file with the text `oops`
+- **THEN** within 5 seconds the page shows a section headed `Card files with problems` containing `boards/alpha/cards/<a>.md`
+
+#### Scenario: The file mended while the page is open
+- **GIVEN** the user is on `/boards/alpha` with the live connection up, and the page shows `Card files with problems` naming `<a>`'s file because a person set `impact: 9` in it
+- **WHEN** the person changes it back to the card's own `impact` and saves
+- **THEN** within 5 seconds the page no longer shows `Card files with problems`
