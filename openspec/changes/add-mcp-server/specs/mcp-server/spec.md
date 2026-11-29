@@ -139,7 +139,7 @@ A `ping` request SHALL be answered with a result that is a JSON object and no er
 - **THEN** the answer has `id` `"p1"` and a `result` that is a JSON object
 
 ### Requirement: Malformed messages
-A line that is not valid UTF-8 or not JSON SHALL be answered with the error code -32700 and no `id` key. A JSON value that is not a request or notification object (an array, an object without a string `method`, one whose `jsonrpc` is not `"2.0"`, or a line in which any object holds a key twice) SHALL be answered with -32600, with the request's `id` when it could be read and otherwise no `id` key. The program SHALL go on serving after either.
+A line not valid UTF-8 or not JSON SHALL be answered with the error code -32700 and no `id` key. A JSON value not a request or notification object (an array, an object without a string `method`, one whose `jsonrpc` is not `"2.0"`, or a line in which any object holds a key twice) SHALL be answered with -32600, with the request's `id` when it could be read, else no `id` key. The program SHALL go on serving, and SHALL answer any line within the size limit within 5 seconds, whatever its shape.
 
 #### Scenario: Broken lines, then a good request
 - **GIVEN** the checker started the program
@@ -155,6 +155,11 @@ A line that is not valid UTF-8 or not JSON SHALL be answered with the error code
 - **GIVEN** the checker started the program
 - **WHEN** the checker sends `{"jsonrpc": "2.0", "id": 6, "method": "ping", "method": "ping"}`, then a modern `tools/call` request with `id` 7 whose `params` hold `name` `show_card` and `arguments` written as `{"card": "task-0001", "card": "task-0002"}`, then a `ping` request with `id` 8
 - **THEN** the program writes three lines: two errors with `code` -32600, and a result with `id` 8
+
+#### Scenario: A line with many keys
+- **GIVEN** the checker started the program
+- **WHEN** the checker sends a `ping` request with `id` 10 whose `params` hold one object with 100,000 distinct keys, the line staying under 4,194,304 bytes
+- **THEN** an answer with `id` 10 is written within 5 seconds of the send
 
 ### Requirement: Unknown methods
 A request for a method other than `initialize`, `ping`, `server/discover`, `subscriptions/listen`, `tools/list` and `tools/call` SHALL be answered with the error code -32601.
@@ -327,6 +332,19 @@ When no complete HTTP answer arrives, as "Server unreachable" in `cli-basics` de
 - **GIVEN** a stand-in on port `Q` accepts connections but never answers
 - **WHEN** the checker starts the program with `KABAN_URL=http://127.0.0.1:Q` and calls `list_cards` with `{}`
 - **THEN** the result is a tool error with `status` `null`, received between 10 and 15 seconds after the tool call
+
+### Requirement: A write with no answer in time
+When a tool whose `readOnlyHint` is `false` sent its request and got no answer within the call's time limit, the tool error's `hint` SHALL say that the change may have been made and name what to read before trying again (`show_card` for a card's fields and lane, `list_comments` for a comment, question or answer, `show_run` for a run), and SHALL NOT say to try again. When nothing was sent, the hint SHALL stay that of a server that did not answer.
+
+#### Scenario: A comment with a late answer
+- **GIVEN** a stand-in on port `Q` accepts `POST /api/v1/boards/alpha/cards/task-0001/comments` and answers it after 12 seconds
+- **WHEN** the checker starts the program with `KABAN_URL=http://127.0.0.1:Q` and calls `add_comment` with `{"card": "task-0001", "text": "x"}`
+- **THEN** the result is a tool error with `status` `null`, received between 10 and 15 seconds after the tool call, whose `hint` contains `may have been made` and `list_comments` and does not contain `again later`
+
+#### Scenario: A comment sent nowhere
+- **GIVEN** nothing listens on port `Z`
+- **WHEN** the checker starts the program with `KABAN_URL=http://127.0.0.1:Z` and calls `add_comment` with `{"card": "task-0001", "text": "x"}`
+- **THEN** the result is a tool error with `status` `null` whose `hint` is the one `list_cards` gets in the same session, and does not contain `may have been made`
 
 ### Requirement: One time limit per tool call
 All the requests one tool call makes to the server SHALL share one time limit of 10 seconds, counted from the start of the call's first request; when it runs out, the call SHALL be a tool error with `status` `null`. The answer to every tool call SHALL arrive within 15 seconds of the tool call.
