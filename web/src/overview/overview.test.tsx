@@ -736,3 +736,24 @@ describe("the card panel over the overview", () => {
     expect(document.activeElement).toBe(entryIn("Recently done", F));
   });
 });
+
+describe("addresses under /overview", () => {
+  test.each(["/overview/settings", "/overview/boards/alpha"])(
+    "%s is Page not found, with no lane and no group",
+    async (path) => {
+      const server = new FakeServer([board("alpha")]);
+      await open(server, path);
+      expect(screen.getByText("Page not found")).toBeTruthy();
+      expect(document.querySelector("[data-lane]")).toBeNull();
+      expect(screen.queryByRole("region", { name: "Waiting on me" })).toBeNull();
+      expect(server.count("getOverview")).toBe(0);
+    },
+  );
+
+  test("a board page never reads the overview", async () => {
+    const server = servers([onBuild(A, "approve")]);
+    const page = await renderApp(server, { path: "/boards/build" });
+    await page.deliver(server.moveElsewhere(A, "implement"));
+    expect(server.count("getOverview")).toBe(0);
+  });
+});

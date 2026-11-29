@@ -1,8 +1,11 @@
 import type { ApiResult, Failure } from "../api/client";
 import type { Overview } from "../api/types";
 
-/** No two reads start less than this apart, by the forward-only clock. */
-export const READ_SPACING_MS = 1_000;
+/**
+ * No two reads start less than a second apart: this much by the forward-only clock, the extra
+ * tenth so that timer and network jitter never make two requests arrive closer than a second.
+ */
+export const READ_SPACING_MS = 1_100;
 /** While the page is visible and live, the overview is read again this long after the last read. */
 export const AGING_READ_MS = 60_000;
 

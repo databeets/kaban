@@ -301,7 +301,7 @@ export function OverviewPage({
     );
 
   return (
-    <main className="overview" ref={pageRef} aria-labelledby="overview-heading">
+    <main className="overview-page" ref={pageRef} aria-labelledby="overview-heading">
       <h1 id="overview-heading" tabIndex={-1} data-overview-heading="">
         Overview
       </h1>
