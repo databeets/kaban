@@ -29,6 +29,14 @@ The page SHALL take each card's `run` from the card list it reads, and a card wh
 - **WHEN** the user opens `/boards/alpha`
 - **THEN** `<p>` shows none of `Claimed`, `Running`, `Run failed` and `Waiting to be moved`
 
+### Requirement: Which copy of a card's run wins
+Whenever the page replaces a card it holds with another copy (from a list read, a card read, the answer to a move or a save, or an event), the copy with the higher `revision` SHALL win. At equal `revision`, of two copies with the same `lane_revision`, the one whose `run` is further along SHALL win, in the order: no run, `claimed`, `running`, an ended state.
+
+#### Scenario: A late move answer does not hide a claim
+- **GIVEN** the user is on `/boards/alpha` with the live connection up, card `<p>` is in `Inbox`, and the API holds its answer to the page's next move
+- **WHEN** the user moves `<p>` to `Propose`, the move is applied on the server, a client claims `<p>` with actor `dispatcher` through the API, `<p>` shows `Claimed`, and the held answer is then released
+- **THEN** two seconds after the release, `<p>` still shows `Claimed`
+
 ### Requirement: Ended run marker
 A card whose `run` has `state` `failed` SHALL show on its face, in both densities, `Run failed` and a time whose machine-readable value is the run's `ended`, and its accessible description SHALL contain `run failed`. A card whose `run` has `state` `done` or `needs-input` SHALL show `Waiting to be moved` and that time, and its accessible description SHALL contain `waiting to be moved`. Neither SHALL show `agent working`.
 

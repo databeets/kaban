@@ -71,7 +71,7 @@ The overview page SHALL show the answer's groups in its order as regions with th
 - **THEN** the list of `Waiting on me` holds two items, the first named starting with `<v>` and the second with `<a>`
 
 ### Requirement: An entry
-Each entry SHALL be a list item whose accessible name starts with the card's full id followed by its title, and SHALL show the card's title, the entry's `board_name` and its `lane_name`, both from the answer. It SHALL show `Question` when the card's `open_questions` is not empty.
+Each entry SHALL be a list item whose accessible name starts with the card's full id followed by its title, and SHALL show the card's title, the entry's `board_name` and its `lane_name`, both from the answer. It SHALL show `Question` when the card's `open_questions` is not empty. A name from the server in an entry's text, the text its accessible description is read from included, SHALL be isolated for text direction as "Names isolated for text direction" in `web-board-view` says.
 
 #### Scenario: Board, title and lane
 - **GIVEN** board `docs` has the name `Document reviews`, and card `<f>` titled `Storage design review` is in `awaiting-decision` on it
@@ -82,6 +82,11 @@ Each entry SHALL be a list item whose accessible name starts with the card's ful
 - **GIVEN** card `<a>` in `approve` on `build` has the open question `c1`, and card `<v>` in `verify` has none
 - **WHEN** the user opens `/overview`
 - **THEN** the entry of `<a>` shows `Question` and the entry of `<v>` does not
+
+#### Scenario: Lane name isolated in an entry
+- **GIVEN** board `rtl` was created with the `document-review` example in which the lane `awaiting-decision` has as its name the code point U+202E (RIGHT-TO-LEFT OVERRIDE) followed by `Gate`, and card `<a>` on it was moved through the API to `open-for-comment` by `owner`, to `revising` by `owner` and to `awaiting-decision` by `dispatcher`
+- **WHEN** the user opens `/overview`
+- **THEN** in the text of the entry of `<a>` in `Waiting on me`, the element whose text is exactly that name is a `bdi` element or has a computed `unicode-bidi` of `isolate` or `isolate-override`
 
 ### Requirement: Times in entries
 Every time an entry shows SHALL carry the answer's timestamp as its machine-readable value. Entries in `Waiting on me`, `Waiting on the outside` and `Stuck` SHALL show the entry's `lane_entered`, and entries in `Recently done` SHALL show it as the time the card was done.
@@ -164,7 +169,7 @@ The overview page SHALL show exactly the entries of the latest answer it accepte
 - **THEN** after the late answer has arrived, `Waiting on me` holds both `<a>` and `<b>`
 
 ### Requirement: Read again after events
-When the stream delivers an event whose `id` sorts after the shown answer's `last_event`, or any event while that is `null` (a `stream.ping` message is not an event), the page SHALL read the overview again, so that the change shows within two seconds of the API's response to it. It SHALL run at most one overview read at a time and start no two less than one second apart.
+When the stream delivers a message that carries an `id`, of any kind, one the page knows or not, whose `id` sorts after the shown answer's `last_event`, or any such message while that is `null`, the page SHALL read the overview again (a `stream.ping` message carries no `id` and does not count), so that the change shows within two seconds of the API's response to it. It SHALL run at most one overview read at a time and start no two less than one second apart.
 
 #### Scenario: A run starts on another board
 - **GIVEN** the user is on `/overview`, and card `<r>` is in `revising` on `docs` with no run
@@ -310,8 +315,16 @@ Activating a decision button SHALL move the card as the board's move control doe
 - **WHEN** a client outside the page moves `<a>` to `propose` with actor `owner`
 - **THEN** within two seconds the confirmation is closed, a notice containing `<a>` and `not sent` is shown, and the page sends no move request for `<a>`
 
+### Requirement: A blocked card's decision
+When a decision would move a card with open dependencies into a lane of kind `agent`, its confirmation SHALL say, as the board's confirmation does, that the card will wait in `Blocked` in that lane until its open dependencies reach a done lane, naming each open dependency's id.
+
+#### Scenario: A blocked card's confirmation
+- **GIVEN** card `<d>` is in `inbox` on `build`, and card `<a>`, which depends on `<d>`, is in `approve` on `build`
+- **WHEN** the user opens `/overview` and activates `Move <a> to Implement`
+- **THEN** the confirmation contains `<a>`, `Approve`, `Implement`, `Blocked` and `<d>`, and the API has received no move request
+
 ### Requirement: After a decision
-After a decision succeeds, the page SHALL announce it as `web-card-moves` "Move announced" says, read the overview again at once, and show the card's new state within two seconds of the API's response. While a card's decision waits for its answer, that card's decision buttons SHALL be disabled.
+After a decision succeeds, the page SHALL announce it as `web-card-moves` "Move announced" says, read the overview again at once, and show the card's new state within two seconds of the API's response. While a card's decision waits for its answer, that card's decision buttons SHALL be disabled. After its move has succeeded, they SHALL stay disabled until an overview answer arrives in which the card's `revision` or `lane` differs from the entry's, or the entry is gone.
 
 #### Scenario: The entry follows
 - **GIVEN** card `<f>` is in `awaiting-decision` on `docs`
@@ -322,6 +335,29 @@ After a decision succeeds, the page SHALL announce it as `web-card-moves` "Move 
 - **GIVEN** card `<n>` on `build` is in `needs-input` with `previous_lane` `propose`, and the API takes 3 seconds to answer the next move
 - **WHEN** the user opens `/overview` and activates `Move <n> to Propose`
 - **THEN** while the move waits, `Move <n> to Archive` is disabled
+
+#### Scenario: Disabled until the list shows the move
+- **GIVEN** card `<n>` on `build` is in `needs-input` with `previous_lane` `propose`, and the API holds the page's next `GET /api/v1/overview` after the decision
+- **WHEN** the user opens `/overview`, activates `Move <n> to Propose`, the move is answered 200, and the held read is then released
+- **THEN** while the read is held, `Move <n> to Archive` is disabled, and once it is released `Waiting on me` holds no item for `<n>`
+
+### Requirement: Focus when an entry goes away
+The page SHALL move keyboard focus only when the element that had it was itself removed while it had it, never when focus was elsewhere or on the page body. When a decision or a change removes the focused entry from its group, focus SHALL go to the next entry of that group, or the previous one if it was the last, or to that group's heading if the group is now empty. Closing the panel keeps its own rule.
+
+#### Scenario: Focus to the next entry
+- **GIVEN** `Waiting on me` holds, in order, `<a>`, `<b>` and `<c>`, all in `verify` on `build`, and keyboard focus is on the entry of `<a>`
+- **WHEN** the user, by keyboard alone, moves with Tab to `Move <a> to Archive`, presses Enter, presses Enter on the confirmation's `Accept`, and the move succeeds
+- **THEN** within two seconds `Waiting on me` holds `<b>` and `<c>` only, and keyboard focus is on the entry of `<b>`
+
+#### Scenario: Focus to the group's heading
+- **GIVEN** `Waiting on me` holds only `<v>`, in `verify` on `build`, and keyboard focus is on the entry of `<v>`
+- **WHEN** the user, by keyboard alone, moves with Tab to `Move <v> to Archive`, presses Enter, presses Enter on the confirmation's `Accept`, and the move succeeds
+- **THEN** within two seconds `Waiting on me` shows `Nothing here` and keyboard focus is on its heading
+
+#### Scenario: Focus elsewhere stays
+- **GIVEN** `Waiting on me` holds `<a>`, in `approve` on `build`, and keyboard focus is on the page body
+- **WHEN** a client outside the page moves `<a>` to `implement` with actor `owner`
+- **THEN** within two seconds `Waiting on me` holds no item for `<a>`, and keyboard focus is still on the page body
 
 ### Requirement: Refused decision
 When the API refuses a decision with any status other than a success, 502 or 504, the page SHALL show a notice containing the card's id and the API's `error` text when there is one, and read the overview again; for 403 and 409 it SHALL also read that board's workflow again, and for 403 and 421 show the address advice of `web-app-shell`. A decision without a usable answer SHALL show a notice containing the card's id and `Could not reach the Kaban server`.
