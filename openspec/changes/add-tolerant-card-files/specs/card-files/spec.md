@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Keys the server does not know
-A card file MAY hold frontmatter keys besides the server's own keys named in "File format" and `lane_entered` ("Lane entry time in a card file"). The server SHALL read such a file like any other, SHALL NOT show those keys in the API, and SHALL keep them as "Kept keys on rewrite" states.
+A card file MAY hold frontmatter keys besides the server's own keys named in "File format" and `lane_entered` ("Lane entry time in a card file"). The server SHALL read such a file like any other, SHALL NOT show those keys in the API, and SHALL keep them as "Kept keys on rewrite" states. It SHALL NOT interpret a kept key's value: whatever its tag or form (a custom tag such as `!foo` included), the file stays valid as long as its frontmatter can be split into top-level entries.
 
 #### Scenario: Unknown key at start
 - **GIVEN** the server is stopped, and a person adds the line `colour: red` after the `title` line of card `<id>`'s file on `alpha`
@@ -14,6 +14,11 @@ A card file MAY hold frontmatter keys besides the server's own keys named in "Fi
 - **GIVEN** the server is running and card `<id>` on `alpha` is at revision 1
 - **WHEN** a person adds the lines `tags:` and `- kaban` after the `updated` line of its file and saves, and 5 seconds later a client reads the card
 - **THEN** the card is at revision 1 with the same values as before, it has no key `tags`, and the file is byte-for-byte as the person left it
+
+#### Scenario: A custom tag on a kept key
+- **GIVEN** the server is stopped, and a person adds the line `colour: !foo red` after the `title` line of card `<id>`'s file on `alpha`, which is in `inbox`
+- **WHEN** the server is started, a client reads the card, and then moves it to `propose`
+- **THEN** the server starts, the read answers 200 with the card's values as before the stop, the move answers 200, and the file's frontmatter still holds the line `colour: !foo red`
 
 ### Requirement: Kept keys on rewrite
 When the server rewrites a card file that holds keys it does not know, the frontmatter SHALL hold the server's own keys first, as "File format" and "Lane entry time in a card file" order them, then each kept key's entry in its original order. An entry is the key's line and every following line up to the next key line or the closing `---`; its text SHALL be unchanged except that line endings become LF. Other lines SHALL NOT be kept.
@@ -90,6 +95,14 @@ A card file SHALL be valid when it is a regular UTF-8 file that starts with a `-
 - **WHEN** the server is started and a client sends `GET /api/v1/boards/alpha/card-problems`
 - **THEN** the server starts and `problems` holds an entry with `card` `"<id>"`
 
+### Requirement: Shapes that are not a card file
+A card file SHALL NOT be valid when its frontmatter's top-level mapping is indented, when it holds an explicit key entry (a line starting with `? `), or when it holds a merge key (`<<`). Such a card is unavailable at start, or its hand edit is not taken up while the server runs, and its file is left alone and listed as a problem.
+
+#### Scenario: Merge key in the frontmatter
+- **GIVEN** the server is stopped, and the line `<<: {goal: g2}` is added after the `title` line of card `<id>`'s file on `alpha`
+- **WHEN** the server is started and a client sends `GET /api/v1/boards/alpha/card-problems`
+- **THEN** the server starts, `problems` holds an entry with `card` `"<id>"`, and the file is byte-for-byte as the person left it
+
 ### Requirement: Invalid card file does not stop the start
 Every non-hidden file whose name ends in `.md` in a board's `cards` folder SHALL count as a card file. When a card file is not a valid card file at start, the server SHALL still start, SHALL write a line naming the file to standard error, SHALL leave the file unchanged, and SHALL hold that card as unavailable (`cards` spec), serving every other card.
 
@@ -157,6 +170,20 @@ When the file of a card the server holds changes on disk and is a valid card fil
 - **GIVEN** the server is running and card `<id>` on `alpha` has `goal` `"g2"`
 - **WHEN** a person deletes the line `goal: g2` from its file and saves, and a client then reads the card
 - **THEN** the card's `goal` is `null` and its revision is one higher than before
+
+### Requirement: A hand edit is taken up once the file has settled
+A changed card file SHALL be taken up, or counted as a problem, only when it did not change while it was read and its content has been unchanged for at least half a second. A file that has gone missing SHALL count as a problem only once it has stayed missing for half a second. A request that touches a card whose file has not settled SHALL wait for it, at most 2 seconds, and SHALL then use the card as the server last held it. The bound of "Hand edits are taken up" SHALL still hold.
+
+#### Scenario: A save in two steps
+- **GIVEN** the server is running, card `<id>` on `alpha` has title `Old` at revision 1, and a client reads `GET /api/v1/boards/alpha/cards` and `GET /api/v1/boards/alpha/card-problems` every 100 ms
+- **WHEN** a person truncates the card's file to zero bytes and, 0.3 seconds later, writes it in full with `title: New`
+- **THEN** from the truncation until 3 seconds after the full write, no card problems answer lists `<id>` and every card list shows `<id>` with `title` `"Old"` or `"New"`
+- **AND** 3 seconds after the full write the card has `title` `"New"` and revision 2
+
+#### Scenario: Two saves close together
+- **GIVEN** the server is running, card `<id>` on `alpha` has title `Old` at revision 1, and a subscriber is connected to the stream
+- **WHEN** a person saves the card's file with `title: A` and, 50 ms later, with `title: B`
+- **THEN** within 3 seconds of the second save the card has `title` `"B"` and revision 2, and the subscriber has received exactly one `card.updated` event for that card
 
 ### Requirement: Fields a hand edit cannot change
 In a hand edit, the values the file holds for `id`, `board`, `lane`, `previous_lane`, `revision`, `lane_revision`, `created`, `updated` and `lane_entered`, or their absence, SHALL be ignored: the card SHALL keep its own values, and the server SHALL write them back into the file. When the hand edit changes nothing else, writing them back SHALL NOT raise the revision or emit an event.
