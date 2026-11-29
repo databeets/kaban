@@ -118,12 +118,27 @@ class LaneOutcomesIn(StrictModel):
 OutcomesIn = dict[str, LaneOutcomesIn]
 
 
+class LaneAgingIn(StrictModel):
+    """For one lane: how long a card may stay in it (`stuck_after`), and for an
+    `agent` lane how long a run may stay open (`run_stuck_after`), before the
+    overview counts it stuck. A duration is `<n>m`, `<n>h` or `<n>d`."""
+
+    model_config = ConfigDict(title="LaneAging")
+    stuck_after: str | None = None
+    run_stuck_after: str | None = None
+
+
+# Keyed by lane slug.
+AgingIn = dict[str, LaneAgingIn]
+
+
 class WorkflowIn(StrictModel):
     start: str
     lanes: list[LaneIn]
     transitions: list[TransitionIn]
     actors: ActorsIn | None = None
     outcomes: OutcomesIn | None = None
+    aging: AgingIn | None = None
 
 
 # A field holding a definition: Pydantic describes it as `WorkflowIn` and passes
@@ -212,6 +227,13 @@ class LaneOutcomesOut(BaseModel):
     failed: str | None
 
 
+class LaneAgingOut(BaseModel):
+    """Both aging limits of one lane; `null` where the workflow names none."""
+
+    stuck_after: str | None
+    run_stuck_after: str | None
+
+
 class WorkflowOut(BaseModel):
     """A board's workflow as `GET` and a successful `PUT` answer it."""
 
@@ -221,6 +243,8 @@ class WorkflowOut(BaseModel):
     actors: ActorsOut
     # Keyed by `agent` lane slug; `{}` when the workflow names no outcomes.
     outcomes: dict[str, LaneOutcomesOut]
+    # Keyed by lane slug; `{}` when the workflow names no aging limits.
+    aging: dict[str, LaneAgingOut]
 
 
 class CardCreateWithToken(StrictModel):
@@ -510,3 +534,42 @@ class CommentsOut(BaseModel):
     """A card's comments, oldest first."""
 
     comments: list[CommentOut]
+
+
+# --- The overview -------------------------------------------------------------
+
+GroupId = Literal[
+    "waiting-on-me", "agents-working", "waiting-outside", "stuck", "recently-done"
+]
+StuckReason = Literal["run-failed", "run-aged", "outcome-not-moved", "lane-aged"]
+
+
+class EntryOut(BaseModel):
+    """One card in a group of the overview."""
+
+    # The card's entry in the board's card list: every card field, no body.
+    card: dict[str, Any]
+    board_name: str
+    lane_name: str
+    # When the card entered its lane.
+    lane_entered: str
+    # In the order run-failed, run-aged, outcome-not-moved, lane-aged; `[]` when
+    # the card is not stuck.
+    reasons: list[StuckReason]
+
+
+class GroupOut(BaseModel):
+    group: GroupId
+    # The number of cards in the group, however many entries are answered.
+    count: int
+    entries: list[EntryOut]
+
+
+class OverviewOut(BaseModel):
+    """The overview across all boards."""
+
+    at: str
+    # The id of the latest event the answer reflects; null when the server has
+    # emitted none since it started.
+    last_event: str | None
+    groups: list[GroupOut]

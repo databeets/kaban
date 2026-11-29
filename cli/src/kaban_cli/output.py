@@ -270,6 +270,57 @@ def run_details(run: JsonObject) -> str:
     return text
 
 
+# The overview (add-overview)
+
+
+def overview_text(answer: JsonObject, counts_only: bool) -> str:
+    """For each group: a header line with its id and count, then (unless
+    `counts_only`) one line per entry, two spaces first, and `and <n> more`
+    when the server sent fewer entries than the count. Ends with a line feed."""
+    lines: list[str] = []
+    for group in answer["groups"]:
+        name = group["group"]
+        lines.append(f"{safe(name)}\t{_field(group, 'count')}")
+        if counts_only:
+            continue
+        entries = group["entries"]
+        lines.extend("  " + overview_entry_line(name, entry) for entry in entries)
+        left = group["count"] - len(entries)
+        if left > 0:
+            lines.append(f"  and {left} more")
+    return "".join(line + "\n" for line in lines)
+
+
+def overview_entry_line(group: str, entry: JsonObject) -> str:
+    """Board key, card id, lane; then what the group needs (the run's state,
+    runner and claim time for `agents-working`, the reasons joined by `,` for
+    `stuck`, the time the card entered its lane otherwise); `question` when the
+    card has an open question; and the title."""
+    card = entry["card"]
+    columns = [_field(card, "board"), _field(card, "id"), _field(card, "lane")]
+    if group == "agents-working":
+        run = card.get("run")
+        if not isinstance(run, dict):
+            raise UnexpectedAnswer("an answer lacks the field 'run'")
+        runner = _field(run, "runner")  # a run without the key is exit 6
+        columns += [
+            _field(run, "state"),
+            "-" if run["runner"] is None else runner,
+            _field(run, "claimed"),
+        ]
+    elif group == "stuck":
+        reasons = entry.get("reasons")
+        if not isinstance(reasons, list):
+            raise UnexpectedAnswer("an answer lacks the field 'reasons'")
+        columns.append(",".join(safe(str(reason)) for reason in reasons))
+    else:
+        columns.append(_field(entry, "lane_entered"))
+    if card.get("open_questions"):
+        columns.append("question")
+    columns.append(_field(card, "title"))
+    return "\t".join(columns)
+
+
 def whoami_line(answer: JsonObject) -> str:
     if answer.get("identity") is not True:
         return "identity off"

@@ -138,6 +138,36 @@
                     "title": "ActorsIn",
                     "description": "Names that count as owner or dispatcher; every other name is an agent."
                   },
+                  "LaneAgingIn": {
+                    "properties": {
+                      "stuck_after": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Stuck After"
+                      },
+                      "run_stuck_after": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Run Stuck After"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "title": "LaneAging",
+                    "description": "For one lane: how long a card may stay in it (`stuck_after`), and for an\n`agent` lane how long a run may stay open (`run_stuck_after`), before the\noverview counts it stuck. A duration is `<n>m`, `<n>h` or `<n>d`."
+                  },
                   "LaneIn": {
                     "properties": {
                       "slug": {
@@ -337,6 +367,20 @@
                           }
                         ],
                         "title": "Outcomes"
+                      },
+                      "aging": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "$ref": "#/$defs/LaneAgingIn"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Aging"
                       }
                     },
                     "additionalProperties": false,
@@ -1429,6 +1473,36 @@
                     "title": "ActorsIn",
                     "type": "object"
                   },
+                  "LaneAgingIn": {
+                    "additionalProperties": false,
+                    "description": "For one lane: how long a card may stay in it (`stuck_after`), and for an\n`agent` lane how long a run may stay open (`run_stuck_after`), before the\noverview counts it stuck. A duration is `<n>m`, `<n>h` or `<n>d`.",
+                    "properties": {
+                      "stuck_after": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Stuck After"
+                      },
+                      "run_stuck_after": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Run Stuck After"
+                      }
+                    },
+                    "title": "LaneAging",
+                    "type": "object"
+                  },
                   "LaneIn": {
                     "additionalProperties": false,
                     "properties": {
@@ -1621,6 +1695,20 @@
                           }
                         ],
                         "title": "Outcomes"
+                      },
+                      "aging": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "$ref": "#/$defs/LaneAgingIn"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Aging"
                       }
                     },
                     "required": [
@@ -2810,6 +2898,125 @@
         }
       }
     },
+    "/api/v1/overview": {
+      "get": {
+        "summary": "Overview",
+        "description": "What waits on the owner, which agents work, what waits on the outside,\nwhat is stuck and what was recently done, across every board.\n\n`async` keeps it on the event loop, between two writes (see\n`BoardService.overview`).",
+        "operationId": "overview_api_v1_overview_get",
+        "responses": {
+          "200": {
+            "description": "The overview: the five groups, or the one asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`group` is not one of the five ids, `limit` is not a whole number from 0 to 500, or either is given more than once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "description": "Answer only this group.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "waiting-on-me",
+                "agents-working",
+                "waiting-outside",
+                "stuck",
+                "recently-done"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most entries of each group to answer, after ordering; `count` stays the number of cards in the group. 0 answers counts only.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/events/stream": {
       "get": {
         "summary": "Stream",
@@ -3009,6 +3216,50 @@
         "title": "CommentsOut",
         "description": "A card's comments, oldest first."
       },
+      "EntryOut": {
+        "properties": {
+          "card": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Card"
+          },
+          "board_name": {
+            "type": "string",
+            "title": "Board Name"
+          },
+          "lane_name": {
+            "type": "string",
+            "title": "Lane Name"
+          },
+          "lane_entered": {
+            "type": "string",
+            "title": "Lane Entered"
+          },
+          "reasons": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "run-failed",
+                "run-aged",
+                "outcome-not-moved",
+                "lane-aged"
+              ]
+            },
+            "type": "array",
+            "title": "Reasons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card",
+          "board_name",
+          "lane_name",
+          "lane_entered",
+          "reasons"
+        ],
+        "title": "EntryOut",
+        "description": "One card in a group of the overview."
+      },
       "ErrorBody": {
         "properties": {
           "error": {
@@ -3021,6 +3272,72 @@
           "error"
         ],
         "title": "ErrorBody"
+      },
+      "GroupOut": {
+        "properties": {
+          "group": {
+            "type": "string",
+            "enum": [
+              "waiting-on-me",
+              "agents-working",
+              "waiting-outside",
+              "stuck",
+              "recently-done"
+            ],
+            "title": "Group"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/EntryOut"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group",
+          "count",
+          "entries"
+        ],
+        "title": "GroupOut"
+      },
+      "LaneAgingOut": {
+        "properties": {
+          "stuck_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stuck After"
+          },
+          "run_stuck_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Stuck After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stuck_after",
+          "run_stuck_after"
+        ],
+        "title": "LaneAgingOut",
+        "description": "Both aging limits of one lane; `null` where the workflow names none."
       },
       "LaneOut": {
         "properties": {
@@ -3151,6 +3468,40 @@
         ],
         "title": "LanesInUseBody",
         "description": "The body of a 409 for a workflow replacement that would strand cards."
+      },
+      "OverviewOut": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "last_event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GroupOut"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "last_event",
+          "groups"
+        ],
+        "title": "OverviewOut",
+        "description": "The overview across all boards."
       },
       "RunConflictBody": {
         "properties": {
@@ -3581,6 +3932,13 @@
             },
             "type": "object",
             "title": "Outcomes"
+          },
+          "aging": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LaneAgingOut"
+            },
+            "type": "object",
+            "title": "Aging"
           }
         },
         "type": "object",
@@ -3589,7 +3947,8 @@
           "lanes",
           "transitions",
           "actors",
-          "outcomes"
+          "outcomes",
+          "aging"
         ],
         "title": "WorkflowOut",
         "description": "A board's workflow as `GET` and a successful `PUT` answer it."

@@ -258,6 +258,15 @@ class EventHub:
     def __init__(self, max_queued: int = MAX_QUEUED_EVENTS) -> None:
         self._max_queued = max_queued
         self._subscriptions: list[Subscription] = []
+        self._last_id: str | None = None
+
+    @property
+    def last_id(self) -> str | None:
+        """The id of the latest event published since the hub was made, or None.
+
+        Set in `publish`, in the same synchronous step that queues the event, so
+        a reader on the event loop sees it change together with the store."""
+        return self._last_id
 
     def subscribe(self, board: str | None = None) -> Subscription:
         subscription = Subscription(
@@ -281,6 +290,7 @@ class EventHub:
         connection) is dropped: it is removed and its `dropped` signal is set, and
         its stream closes the connection. Publishing never waits.
         """
+        self._last_id = event.id
         for subscription in list(self._subscriptions):
             if subscription.board is not None and subscription.board != event.board:
                 continue

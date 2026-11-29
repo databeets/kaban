@@ -185,7 +185,7 @@ PLACES: list[tuple[str, Any, str]] = [
     ),
     ("start null", lambda d: d.update(start=None), "start"),
     ("lanes not a list", lambda d: d.update(lanes="drafted"), "lanes"),
-    ("unknown top key", lambda d: d.update(aging={}), "aging"),
+    ("unknown top key", lambda d: d.update(nudges={}), "nudges"),
     (
         "actor list item",
         lambda d: d["actors"].update(owner=["owner", 3]),
@@ -276,8 +276,16 @@ def test_both_examples_are_accepted(api: Api) -> None:
 def test_keys_of_a_returned_definition(api: Api) -> None:
     api.board("docs", document_review())
     body = api.workflow("docs").json()
-    assert set(body) == {"start", "lanes", "transitions", "actors", "outcomes"}
+    assert set(body) == {
+        "start",
+        "lanes",
+        "transitions",
+        "actors",
+        "outcomes",
+        "aging",
+    }
     assert body["outcomes"] == {}
+    assert body["aging"] == {}
     assert all(set(lane) == LANE_KEYS for lane in body["lanes"])
     assert all(set(row) == {"from", "to", "by"} for row in body["transitions"])
     assert set(body["actors"]) == {"owner", "dispatcher"}
@@ -356,6 +364,7 @@ def test_left_out_keys_are_filled_in(api: Api) -> None:
         "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}],
         "actors": {"owner": [], "dispatcher": []},
         "outcomes": {},
+        "aging": {},
     }
 
 
@@ -447,7 +456,7 @@ INVALID_DEFINITIONS: dict[str, dict[str, Any]] = {
         actors={"owner": ["owner"], "dispatcher": ["owner"]}
     ),
     "agent names": docs_example(actors={"owner": ["owner"], "agent": ["writer"]}),
-    "unknown key": docs_example(aging={}),
+    "unknown key": docs_example(nudges={}),
     "unknown lane key": changed(lambda d: lane_of(d, "drafted").update(color=None)),
 }
 
@@ -995,6 +1004,7 @@ def test_openapi_describes_the_workflow_routes(api: Api) -> None:
         "transitions",
         "actors",
         "outcomes",
+        "aging",
     }
     assert set(request_form["required"]) == {"start", "lanes", "transitions"}
     assert "from" in body["$defs"]["TransitionIn"]["properties"]
@@ -1011,6 +1021,7 @@ def test_openapi_describes_the_workflow_routes(api: Api) -> None:
         "transitions",
         "actors",
         "outcomes",
+        "aging",
     }
     assert set(components["LaneOut"]["required"]) == LANE_KEYS
     assert set(components["TransitionOut"]["required"]) == {"from", "to", "by"}

@@ -164,7 +164,7 @@ REFUSED_FILES: dict[str, tuple[str, str]] = {
         EXAMPLE.replace("    kind: queue\n", "    kind: queue\n    kind: gate\n", 1),
         "twice",
     ),
-    "unknown key": (EXAMPLE + "aging: {}\n", "aging"),
+    "unknown key": (EXAMPLE + "nudges: {}\n", "nudges"),
     "key that is a number": (EXAMPLE + "1: one\n", "quotes"),
     "key that is a list": (EXAMPLE + "? [a, b]\n: c\n", "key that is not text"),
     "key that is a mapping": ("{? {a: b} : c}\n", "key that is not text"),

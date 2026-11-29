@@ -231,6 +231,13 @@ class Card:
     # has not changed lane since it was created. Set by moves only, so a
     # workflow's "back to where it came from" (`@previous`) survives a restart.
     previous_lane: str | None = None
+    # When the card entered its current lane: `created` on create, the move's
+    # time on a lane change, never touched by an edit, a comment or a run. Not a
+    # key of the card object; the overview shows it. Left empty, it is `updated`
+    # (a card file without the key). Beware: code that builds a card and forgets
+    # this field silently gets `updated`; a create and a lane-changing move must
+    # set it.
+    lane_entered: str = ""
     body: str = ""
     type: str | None = None
     goal: str | None = None
@@ -269,6 +276,9 @@ class Card:
             raise InvalidValue("lane_revision must be an integer from 1 to revision")
         check_timestamp("created", self.created)
         check_timestamp("updated", self.updated)
+        if self.lane_entered == "":
+            object.__setattr__(self, "lane_entered", self.updated)
+        check_timestamp("lane_entered", self.lane_entered)
         _check("body", lambda: check_text(_string("body", self.body), multiline=True))
         if self.type is not None:
             check_card_type(_string("type", self.type))

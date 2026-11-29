@@ -381,11 +381,13 @@ def test_openapi_lists_routes_without_422(client: TestClient) -> None:
         "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report",
         "/api/v1/boards/{board}/open-runs",
         "/api/v1/whoami",
+        # The overview (`add-overview`).
+        "/api/v1/overview",
     }
     methods = {
         (path, method) for path, item in schema["paths"].items() for method in item
     }
-    assert len(methods) == 18
+    assert len(methods) == 19
     for item in schema["paths"].values():
         for operation in item.values():
             assert {"400", "404", "409"} <= set(operation["responses"])

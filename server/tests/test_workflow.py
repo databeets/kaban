@@ -114,6 +114,7 @@ def test_left_out_keys_are_filled_in() -> None:
         "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}],
         "actors": {"owner": [], "dispatcher": []},
         "outcomes": {},
+        "aging": {},
     }
 
 
@@ -131,7 +132,7 @@ def test_nulls_mean_left_out_where_the_request_form_allows_them() -> None:
 # One refusal per rule, each naming the field at fault.
 REFUSALS: list[tuple[str, Change, str]] = [
     ("empty definition", lambda d: d.clear(), "workflow.start"),
-    ("unknown top key", lambda d: d.update(aging={}), "workflow.aging"),
+    ("unknown top key", lambda d: d.update(nudges={}), "workflow.nudges"),
     ("missing start", lambda d: d.pop("start"), "workflow.start"),
     ("missing lanes", lambda d: d.pop("lanes"), "workflow.lanes"),
     ("missing transitions", lambda d: d.pop("transitions"), "workflow.transitions"),
@@ -371,7 +372,14 @@ def test_request_form_leaves_out_what_is_unset() -> None:
 
 def test_full_form_has_every_key() -> None:
     full = workflow_json(parse_workflow(wide(2)))
-    assert set(full) == {"start", "lanes", "transitions", "actors", "outcomes"}
+    assert set(full) == {
+        "start",
+        "lanes",
+        "transitions",
+        "actors",
+        "outcomes",
+        "aging",
+    }
     for item in full["lanes"]:
         assert set(item) == {"slug", "name", "kind", "display", "skill", "runner"}
         assert (item["display"], item["skill"], item["runner"]) == (
@@ -497,7 +505,7 @@ DEFAULT_IN_FULL = json.loads(
     ' "Archive", "kind": "done", "display": "rail", "skill": null, "runner": null}],'
     ' "transitions": [{"from": "*", "to": "*", "by": ["owner", "dispatcher",'
     ' "agent"]}], "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},'
-    ' "outcomes": {}}'
+    ' "outcomes": {}, "aging": {}}'
 )
 
 

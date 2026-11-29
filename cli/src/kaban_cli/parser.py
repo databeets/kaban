@@ -38,6 +38,9 @@ commands:
   run list CARD               list a card's runs, newest first
   run show CARD RUN           show one run with its note
   run open                    list a board's open runs
+  overview [GROUP]            what waits on the owner, agents working, what
+                              waits on the outside, stuck, recently done,
+                              across every board (--counts: counts only)
   whoami                      show which actor the access token acts as
 
 A value follows its option after a space or =, never glued on (-balpha is
@@ -494,6 +497,24 @@ def build_parser() -> Parser:
     _add_workflow_commands(groups, leaf)
 
     _add_run_commands(groups, leaf)
+
+    overview = leaf(
+        groups,
+        "overview",
+        "show what waits on the owner, which agents work, what waits on the "
+        "outside, what is stuck and what was recently done, across every board",
+    )
+    overview.add_argument(
+        "overview_group",
+        metavar="GROUP",
+        nargs="?",
+        help="only this group: waiting-on-me, agents-working, waiting-outside, "
+        "stuck or recently-done",
+    )
+    overview.add_argument(
+        "--counts", action="store_true", help="print each group's count only"
+    )
+    overview.set_defaults(run=commands.overview)
 
     who = leaf(groups, "whoami", "show which actor the access token acts as")
     who.set_defaults(run=commands.whoami)

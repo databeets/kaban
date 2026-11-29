@@ -261,8 +261,8 @@ export const cardMoveRequired: readonly (keyof CardMove)[] = ["lane", "actor"];
 export const cardMoveUnused: readonly string[] = ["lane_revision"];
 
 /**
- * API routes this page does not call: agent runs and `whoami`. Listed so that the contract test
- * notices any route it does not know.
+ * API routes this page does not call: agent runs, `whoami` and the overview. Listed so that the
+ * contract test notices any route it does not know.
  */
 export const unusedRoutes: readonly [string, string][] = [
   ["/api/v1/boards/{board}/cards/{card_id}/runs", "post"],
@@ -271,6 +271,7 @@ export const unusedRoutes: readonly [string, string][] = [
   ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report", "post"],
   ["/api/v1/boards/{board}/open-runs", "get"],
   ["/api/v1/whoami", "get"],
+  ["/api/v1/overview", "get"],
 ];
 
 /** As the server's schema declares them: `null` is allowed by the schema, and checked at run time. */

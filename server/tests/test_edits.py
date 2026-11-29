@@ -58,6 +58,8 @@ def test_edit_replaces_named_fields_only() -> None:
             revision=2,
             created=card.created,
             updated="2026-11-27T18:00:30Z",
+            # An edit keeps the time the card entered its lane.
+            lane_entered=card.created,
             lane_revision=1,
             body="b",
             impact=2,

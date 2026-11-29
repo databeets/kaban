@@ -28,6 +28,7 @@ from kaban_client.shapes import (
     check_cards,
     check_comment,
     check_comments,
+    check_overview,
     check_run,
     check_runs,
     check_whoami,
@@ -239,6 +240,21 @@ class Client:
     def whoami(self) -> JsonObject:
         """Which actor the token acts as. The one read that carries the token."""
         return self._call("GET", "/whoami", None, check_whoami, with_token=True)
+
+    # The overview
+
+    def overview(
+        self, group: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        """The overview across all boards; `group` and `limit` are sent only
+        when given."""
+        query: dict[str, str] = {}
+        if group is not None:
+            query["group"] = group
+        if limit is not None:
+            query["limit"] = str(limit)
+        path = "/overview" + ("?" + urlencode(query) if query else "")
+        return self._call("GET", path, None, check_overview)
 
     # Events
 

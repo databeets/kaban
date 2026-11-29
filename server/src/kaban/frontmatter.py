@@ -4,7 +4,7 @@ from typing import Any
 
 import yaml
 
-from kaban.models import Board, Card, InvalidValue, StoreError
+from kaban.models import Board, Card, InvalidValue, StoreError, check_timestamp
 
 FrontmatterValue = str | int | float | list[str]
 
@@ -51,6 +51,9 @@ def card_to_text(card: Card) -> str:
         data["previous_lane"] = card.previous_lane
     data["created"] = card.created
     data["updated"] = card.updated
+    # Only when it differs: a created or moved card's file keeps its keys.
+    if card.lane_entered != card.updated:
+        data["lane_entered"] = card.lane_entered
     return _join(data, card.body)
 
 
@@ -89,6 +92,11 @@ def _card_from_data(data: dict[str, Any], depends_on: list[str], body: str) -> C
     # or a move, so the two numbers were equal. The file is not rewritten.
     stored = _optional_int(data, "lane_revision")
     lane_revision = revision if stored is None else stored
+    # Absent: the card entered its lane at its `updated` (every file written
+    # before this key existed, and every created or moved card's file).
+    lane_entered = _optional_str(data, "lane_entered")
+    if lane_entered is not None:
+        check_timestamp("lane_entered", lane_entered)
     return Card(
         id=_required_str(data, "id"),
         board=_required_str(data, "board"),
@@ -111,6 +119,7 @@ def _card_from_data(data: dict[str, Any], depends_on: list[str], body: str) -> C
         previous_lane=_optional_str(data, "previous_lane"),
         created=_required_str(data, "created"),
         updated=_required_str(data, "updated"),
+        lane_entered=lane_entered or "",
         body=body,
     )
 
