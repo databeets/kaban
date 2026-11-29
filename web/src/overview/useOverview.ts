@@ -6,7 +6,11 @@ import { ClockContext } from "../ui/clock";
 import { createOverviewReader } from "./reader";
 import type { OverviewReader, ReaderSnapshot } from "./reader";
 
-/** How often the page looks whether an aging read is due (the stream's own wake check period). */
+/**
+ * How often the page looks whether an aging read is due. It is its own timer, apart from the
+ * stream's once-a-second look at the clock (silence and wake checks): the aging read is due only
+ * every 60 seconds, and a hidden page does nothing on it.
+ */
 export const AGING_CHECK_MS = 5_000;
 
 const INITIAL: ReaderSnapshot = {

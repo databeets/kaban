@@ -115,6 +115,26 @@ describe("the page", () => {
     expect(times(f)).toContain(server.cards[2]?.updated);
   });
 
+  test("Recently done in the answer's order, not sorted again on the page", async () => {
+    const server = servers([
+      onDocs(E, "decided", { updated: "2026-01-03T00:00:00Z" }),
+      onDocs(F, "decided", { updated: "2026-01-01T00:00:00Z" }),
+      onBuild(V, "archive", { updated: "2026-01-02T00:00:00Z" }),
+    ]);
+    const computed = server.overview.bind(server);
+    // An order the page could not derive from the times: the server's is the one shown.
+    const order = [F, E, V];
+    server.overview = () => {
+      const answer = computed();
+      const done = answer.groups.find((group) => group.group === "recently-done");
+      done?.entries.sort((a, b) => order.indexOf(a.card.id) - order.indexOf(b.card.id));
+      return answer;
+    };
+    await open(server);
+    const items = within(region("Recently done")).getAllByRole("listitem");
+    expect(items.map((item) => item.getAttribute("aria-label")?.split(" ")[0])).toEqual(order);
+  });
+
   test("server text stays text: a title with markup and direction controls is shown as written", async () => {
     const title = "<img src=x onerror=alert(1)> \u202Eevil";
     await open(servers([onBuild(A, "approve", { title })]));
