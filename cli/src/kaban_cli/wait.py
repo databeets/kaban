@@ -8,10 +8,10 @@ move made in the gap.
 
 import time
 
-from kaban_cli.errors import TimedOut
+from kaban_cli.errors import BoardGone, TimedOut
 from kaban_client.client import REQUEST_TIMEOUT, STREAM_TIMEOUT, Client
 from kaban_client.errors import ApiRefused, Unreachable
-from kaban_client.shapes import MOVED, JsonObject
+from kaban_client.shapes import BOARD_DELETED, MOVED, JsonObject
 
 RETRY_SECONDS = 1.0
 SLACK = 0.05
@@ -52,11 +52,18 @@ def _locate(
     """The card as the API lists it, and whether it is in `lane`.
 
     A card that is not on the board at all is a 404, as for any other command.
+    A board that is not found here was there when the stream opened: it has
+    been deleted since (`BoardGone`).
     """
-    in_lane = _find(client.list_cards(board, lane), card_id)
-    if in_lane is not None:
-        return in_lane, True
-    anywhere = _find(client.list_cards(board), card_id)
+    try:
+        in_lane = _find(client.list_cards(board, lane), card_id)
+        if in_lane is not None:
+            return in_lane, True
+        anywhere = _find(client.list_cards(board), card_id)
+    except ApiRefused as error:
+        if error.status == 404:
+            raise BoardGone(board, 404) from None
+        raise
     if anywhere is None:
         raise ApiRefused(404, f"no card {card_id} on board {board}")
     return anywhere, False
@@ -82,8 +89,17 @@ def _attempt(
     def bounded_client() -> Client:
         return Client(address, timeout=deadline.limit(REQUEST_TIMEOUT))
 
-    # Only moves are asked for, so an edit event is never even checked.
-    with bounded_client().open_stream(board, (MOVED,)) as stream:
+    # Only moves and board deletes are asked for, so an edit event is never
+    # even checked.
+    reconnecting = progress.heard
+    try:
+        stream = bounded_client().open_stream(board, (MOVED, BOARD_DELETED))
+    except ApiRefused as error:
+        if reconnecting and error.status == 404:
+            # The board went while the connection was down.
+            raise BoardGone(board, 404) from None
+        raise
+    with stream:
         progress.heard = True
         remaining = deadline.remaining()
         if remaining is not None:
@@ -96,6 +112,8 @@ def _attempt(
                 # Checked after every event, whatever it is about; the caller
                 # sees the time is up and gives up.
                 raise Unreachable(address, "the time limit is reached")
+            if event.get("kind") == BOARD_DELETED and event["board"] == board:
+                raise BoardGone(board)
             # Only a move can put a card in a lane. An edit event that names
             # the lane (the card is already there) is not what is waited for.
             # A move without `kind` is a move, as the stream's check allows.

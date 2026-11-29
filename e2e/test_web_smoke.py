@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Browser, Locator, Page, expect
 
 from conftest import ServerHandle
 
@@ -628,4 +629,106 @@ def test_factory_backwards_move_and_disallowed_explainer(
     expect(explainer).to_be_hidden()
     expect(_card_in_lane(page, "inbox", c_prop)).to_be_visible()
     assert kaban_server.get_card("factory", c_prop)["lane"] == "inbox"
+
+
+def test_board_delete_flow_and_live_removal(
+    kaban_server: ServerHandle, page: Page, browser: Browser
+) -> None:
+    """Owner deletes a board via More -> dialog; SSE updates other tab; SQLite keeps rows."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    kaban_server.create_board("beta", name="Beta work")
+    kaban_server.create_card("alpha", "Active work")
+
+    _open_board(page, kaban_server, board="alpha")
+
+    # Open a second tab watching the same board to confirm live SSE removal.
+    other_context = browser.new_context(viewport={"width": 1280, "height": 800})
+    other_page = other_context.new_page()
+    try:
+        _open_board(other_page, kaban_server, board="alpha")
+
+        page.get_by_role("button", name="More", exact=True).click()
+        page.get_by_role("menuitem", name="Delete this board", exact=True).click()
+
+        dialog = page.get_by_role("dialog", name="Delete board Alpha project")
+        expect(dialog).to_be_visible()
+        expect(dialog).to_contain_text("Its 1 card goes with it.")
+        expect(dialog).to_contain_text(
+            "Nothing is erased: its data is kept in the database."
+        )
+
+        confirm_input = dialog.get_by_label("Type alpha to confirm")
+        delete_btn = dialog.get_by_role("button", name="Delete board", exact=True)
+        expect(confirm_input).to_be_focused()
+        expect(delete_btn).to_be_disabled()
+
+        confirm_input.fill("Alpha")
+        expect(delete_btn).to_be_disabled()
+
+        confirm_input.fill("alpha")
+        expect(delete_btn).to_be_enabled()
+        delete_btn.click()
+
+        expect(dialog).to_be_hidden()
+        expect(page).to_have_url(f"{kaban_server.url}/boards/beta")
+        expect(page.locator(".btabs")).not_to_contain_text("Alpha project")
+
+        # Second tab transitions to "Board alpha not found" via board.deleted SSE event.
+        expect(
+            other_page.get_by_role("heading", name="Board alpha not found")
+        ).to_be_visible()
+    finally:
+        other_context.close()
+
+    # Soft-deleted rows remain intact in SQLite (nothing erased).
+    with sqlite3.connect(kaban_server.data_dir / "kaban.db") as conn:
+        row = conn.execute(
+            "SELECT deleted_at FROM boards WHERE key = 'alpha'"
+        ).fetchone()
+        assert row is not None and row[0] is not None
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards WHERE board_key = 'alpha'"
+            ).fetchone()[0]
+            == 1
+        )
+
+
+def test_board_delete_refused_while_run_open(
+    kaban_server: ServerHandle, browser: Browser
+) -> None:
+    """An open run blocks board delete with 409 naming the card; ending it unblocks."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    kaban_server.create_board("beta", name="Beta work")
+    card = kaban_server.create_card("alpha", "Busy work")
+    card_id: str = card["id"]
+    moved = kaban_server.move_card("alpha", card_id, "propose")
+    run = kaban_server.claim_run("alpha", card_id, lane_revision=moved["lane_revision"])
+
+    # Dedicated context because Chromium logs a console error on the expected HTTP 409.
+    context = browser.new_context(viewport={"width": 1280, "height": 800})
+    context.set_default_timeout(10_000)
+    page_obj = context.new_page()
+    page_errors: list[str] = []
+    page_obj.on("pageerror", lambda exc: page_errors.append(str(exc)))
+    try:
+        _open_board(page_obj, kaban_server, board="alpha")
+        page_obj.get_by_role("button", name="More", exact=True).click()
+        page_obj.get_by_role("menuitem", name="Delete this board", exact=True).click()
+
+        dialog = page_obj.get_by_role("dialog", name="Delete board Alpha project")
+        dialog.get_by_label("Type alpha to confirm").fill("alpha")
+        delete_btn = dialog.get_by_role("button", name="Delete board", exact=True)
+        delete_btn.click()
+
+        expect(dialog.get_by_role("alert")).to_contain_text(card_id)
+        expect(dialog).to_be_visible()
+
+        kaban_server.report_run("alpha", card_id, run["id"], "failed", actor="owner")
+        delete_btn.click()
+        expect(dialog).to_be_hidden()
+        expect(page_obj).to_have_url(f"{kaban_server.url}/boards/beta")
+    finally:
+        context.close()
+    assert not page_errors, f"Unexpected page errors: {page_errors}"
 

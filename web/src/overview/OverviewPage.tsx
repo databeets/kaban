@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Card, OverviewEntry, OverviewGroupId } from "../api/types";
 import { blockersWith } from "../board/derive";
 import type { WaitingIndex } from "../boards/waiting";
@@ -22,8 +22,10 @@ import {
   entrySelector,
 } from "./model";
 import type { Asked, Decided } from "./model";
-import { focusAfterRemoval } from "./model";
+import { focusAfterRemoval, withoutBoards } from "./model";
 import { useOverview } from "./useOverview";
+
+const NO_BOARDS: ReadonlySet<string> = new Set();
 
 /** The element of the page's heading, which takes the focus when nothing else on the page can. */
 const HEADING = "[data-overview-heading]";
@@ -115,6 +117,7 @@ export function OverviewPage({
   missingBoard,
   panelFor,
   onOpenCard,
+  goneBoards = NO_BOARDS,
 }: {
   live: ConnectionInfo;
   openSeq: number;
@@ -134,12 +137,15 @@ export function OverviewPage({
   /** The card whose panel lies over the page, if any. */
   panelFor: { board: string; id: string } | null;
   onOpenCard: (board: string, id: string) => void;
+  /** Boards the page learned were deleted and has not listed again: none of their entries show. */
+  goneBoards?: ReadonlySet<string>;
 }) {
   const { client } = useDeps();
   const { notify, announce } = useFeedback();
   const now = useNow();
   const { snapshot, request } = useOverview({ live, openSeq, bus });
-  const { answer, status, failure } = snapshot;
+  const { answer: read, status, failure } = snapshot;
+  const answer = useMemo(() => withoutBoards(read, goneBoards), [read, goneBoards]);
   const [asked, setAsked] = useState<
     | (Asked & {
         workflow: Workflow;
@@ -304,9 +310,30 @@ export function OverviewPage({
     const before = panelBefore.current;
     panelBefore.current = panelFor;
     if (before === null || panelFor !== null) return;
+    if (goneBoards.has(before.board)) {
+      // The panel closed because its board was deleted: the entry went away, so the focus
+      // follows the rule for an entry that went away, from where the card's entry was.
+      const was = read?.groups
+        .flatMap((group) => group.entries.map((entry) => ({ group: group.group, entry })))
+        .find(({ entry }) => entry.card.board === before.board && entry.card.id === before.id);
+      if (was === undefined) {
+        document.querySelector<HTMLElement>(HEADING)?.focus();
+        return;
+      }
+      const target = focusAfterRemoval(read, answer, was.group, entryKey(before.board, before.id));
+      const group = document.querySelector(`[data-group="${target.group}"]`);
+      const element =
+        target.kind === "entry"
+          ? group?.querySelector<HTMLElement>(
+              `[data-entry="${target.key.replace(/["\\]/g, "\\$&")}"]`,
+            )
+          : group?.querySelector<HTMLElement>("h2");
+      (element ?? document.querySelector<HTMLElement>(HEADING))?.focus();
+      return;
+    }
     returnTo.current = before;
     focusEntryOrHeading(before.board, before.id);
-  }, [panelFor]);
+  }, [panelFor, goneBoards, read, answer]);
 
   /** The entry still shows the card as it was before a decision on it succeeded. */
   const awaitsList = (entry: OverviewEntry): boolean => {

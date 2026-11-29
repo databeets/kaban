@@ -29,6 +29,7 @@ from kaban_client.shapes import (
     check_cards,
     check_comment,
     check_comments,
+    check_deleted,
     check_overview,
     check_run,
     check_runs,
@@ -126,6 +127,15 @@ class Client:
         if workflow is not None:
             body["workflow"] = workflow
         return self._call("POST", "/boards", body, check_board)
+
+    def delete_board(self, key: str, confirm: str, actor: str | None) -> JsonObject:
+        """Delete a board; `confirm` is sent as it is (the server compares it
+        with the key exactly). `actor` None leaves it out, for a server that
+        takes the token's. The answer: `board`, `cards` and `deleted_at`."""
+        body: JsonObject = {**_actor(actor), "confirm": confirm}
+        return self._call(
+            "POST", f"/boards/{_segment(key)}/delete", body, check_deleted
+        )
 
     def get_workflow(self, board: str) -> JsonObject:
         """The board's workflow, every key as the server answers it."""

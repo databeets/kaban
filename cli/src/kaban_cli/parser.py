@@ -20,6 +20,8 @@ COMMAND_LIST = """\
 commands:
   board list                  list the boards
   board create KEY NAME       create a board
+  board delete KEY            delete a board (needs --confirm KEY; nothing
+                              is erased)
   card list                   list the cards of a board, optionally one lane
   card show ID                show a card with its body
   card add TITLE              add a card to the inbox
@@ -29,7 +31,8 @@ commands:
   card wait ID LANE           wait until a card is in a lane
   card comments ID            list a card's comments, questions and answers
   card comment ID             add a comment (--question, or --answers C)
-  watch                       print card moves, edits, comments and runs
+  watch                       print card moves, edits, comments, runs and
+                              board deletes
   workflow show               print a board's workflow as YAML
   workflow replace            replace a board's workflow from a file or example
   run claim CARD              claim a card's visit to its agent lane
@@ -396,6 +399,23 @@ def build_parser() -> Parser:
     board_create.add_argument("name", help="board name")
     _add_workflow_source_options(board_create)
     board_create.set_defaults(run=commands.board_create)
+    board_delete = leaf(
+        board_commands,
+        "delete",
+        "delete a board",
+        epilog=(
+            "The board is the KEY argument only: KABAN_BOARD never chooses it, and\n"
+            "--board is refused. --confirm must repeat KEY exactly; nothing is\n"
+            "asked at a terminal. Nothing is erased: the board and its cards are\n"
+            "soft-deleted and kept in the server's database."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    board_delete.add_argument("key", help="key of the board to delete")
+    board_delete.add_argument(
+        "--confirm", metavar="KEY", help="the board's key again, exactly"
+    )
+    board_delete.set_defaults(run=commands.board_delete)
 
     card = groups.add_parser("card", help="cards")
     card_commands = card.add_subparsers(

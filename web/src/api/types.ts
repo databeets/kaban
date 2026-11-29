@@ -173,6 +173,40 @@ export type CardEvent = CardMovedEvent | CardUpdatedEvent;
 export type StreamEvent =
   CardEvent | WorkflowReplacedEvent | CardCommentedEvent | RunChangedEvent | CardEtaEvent;
 
+/** A board was deleted: it is gone from every read. No event is sent for its cards. */
+export interface BoardDeletedEvent {
+  id: string;
+  at: string;
+  source: string;
+  kind: "board.deleted";
+  board: string;
+  actor: string;
+}
+
+/** A board delete: `confirm` repeats the board's key exactly. */
+export interface BoardDelete {
+  actor: string;
+  confirm: string;
+}
+
+/** The answer to a board delete: the board as it was, its card count, and deleted_at. */
+export interface BoardDeleted {
+  board: Board;
+  cards: number;
+  deleted_at: string;
+}
+
+export const boardDeleteFields: Record<keyof BoardDelete, readonly JsonType[]> = {
+  actor: ["string"],
+  confirm: ["string"],
+};
+export const boardDeleteRequired: readonly (keyof BoardDelete)[] = ["actor", "confirm"];
+export const boardDeletedFields: Record<keyof BoardDeleted, readonly JsonType[]> = {
+  board: ["object"],
+  cards: ["integer"],
+  deleted_at: ["string"],
+};
+
 export interface BoardCreate {
   key: string;
   name: string;

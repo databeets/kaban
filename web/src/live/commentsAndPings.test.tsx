@@ -80,6 +80,7 @@ describe("a comment event counts as activity for the silence rule", () => {
     const handlers: StreamHandlers = {
       onOpen: () => undefined,
       onEvent: (event) => events.push(event),
+      onBoardDeleted: () => undefined,
       onState: (info) => states.push(info),
       checkBoard: () => Promise.resolve("present"),
       onBoardGone: () => undefined,

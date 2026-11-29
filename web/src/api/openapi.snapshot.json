@@ -22,48 +22,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -82,8 +42,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -94,6 +54,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -429,48 +429,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -489,8 +449,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -506,6 +466,191 @@
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/boards/{board}/delete": {
+      "post": {
+        "summary": "Delete Board",
+        "operationId": "delete_board_api_v1_boards__board__delete_post",
+        "parameters": [
+          {
+            "name": "board",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Board"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The board as it was, the number of cards its card list held, and the `deleted_at` timestamp written in storage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardDeletedOut"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body is not declared as JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The actor does not count as `owner` under the board's workflow (or the Origin is not loopback).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid, or `confirm` is not exactly the board's key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Agents are working on cards of the board: runs in state `claimed` or `running`. `cards` lists those cards in ascending card number.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardBusyBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The board could not be deleted in storage; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "actor": {
+                    "title": "Actor",
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "title": "Confirm",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "actor",
+                  "confirm"
+                ],
+                "title": "BoardDelete",
+                "type": "object"
               }
             }
           }
@@ -540,48 +685,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -600,8 +705,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -612,6 +717,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -808,48 +953,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -868,8 +973,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -880,6 +985,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -928,48 +1073,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -988,8 +1093,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1000,6 +1105,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1046,8 +1191,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1056,18 +1201,8 @@
               }
             }
           },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
+          "413": {
+            "description": "The request body is over the size limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1086,42 +1221,52 @@
               }
             }
           },
-          "409": {
-            "description": "The revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file was changed on the disk (the body then holds only `error`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StaleBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file was changed on the disk (the body then holds only `error`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaleBody"
                 }
               }
             }
@@ -1334,48 +1479,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1394,8 +1499,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1406,6 +1511,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1504,48 +1649,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1564,8 +1669,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1576,6 +1681,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1611,8 +1756,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1621,18 +1766,8 @@
               }
             }
           },
-          "403": {
-            "description": "The actor is not an owner under the board's current workflow (or the Origin is not loopback).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
+          "413": {
+            "description": "The request body is over the size limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1651,42 +1786,52 @@
               }
             }
           },
-          "409": {
-            "description": "Lanes that still hold cards would disappear (`lanes` lists them, in board order), or the workflow file was changed on the disk (the body then holds only `error`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LanesInUseBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The actor is not an owner under the board's current workflow (or the Origin is not loopback).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Lanes that still hold cards would disappear (`lanes` lists them, in board order), or the workflow file was changed on the disk (the body then holds only `error`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanesInUseBody"
                 }
               }
             }
@@ -2030,8 +2175,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2040,18 +2185,8 @@
               }
             }
           },
-          "403": {
-            "description": "The board's workflow allows this move, but not to the actor's kind (or the Origin is not loopback).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
+          "413": {
+            "description": "The request body is over the size limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2070,42 +2205,52 @@
               }
             }
           },
-          "409": {
-            "description": "The board's workflow has no move from the card's lane to that lane, the revision or lane_revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file was changed on the disk, or the runs file of a card whose open run the move would end was (the body then holds `error` and `reason` `file-changed`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StaleBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The board's workflow allows this move, but not to the actor's kind (or the Origin is not loopback).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The board's workflow has no move from the card's lane to that lane, the revision or lane_revision sent is not the card's current one (the body then holds `card`, the card as it is now), or the card's file was changed on the disk, or the runs file of a card whose open run the move would end was (the body then holds `error` and `reason` `file-changed`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaleBody"
                 }
               }
             }
@@ -2198,48 +2343,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2258,8 +2363,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2270,6 +2375,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2314,48 +2459,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid, or an answer names no question of this card.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The question already has an answer, the card's comments are full (500 comments or 10,485,760 bytes of text), or the card's comments file was changed on the disk.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2374,8 +2479,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2386,6 +2491,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid, or an answer names no question of this card.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The question already has an answer, the card's comments are full (500 comments or 10,485,760 bytes of text), or the card's comments file was changed on the disk.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2485,8 +2630,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2495,18 +2640,8 @@
               }
             }
           },
-          "403": {
-            "description": "The actor does not count as `dispatcher` under the board's workflow (or the Origin is not loopback).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
+          "413": {
+            "description": "The request body is over the size limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2525,42 +2660,52 @@
               }
             }
           },
-          "409": {
-            "description": "Refused by the state of the card, its runs or its runs file; `reason` says which: `not-agent-lane`, `lane-revision`, `run-exists` (the body then also holds `run`, the run of the card's current visit), `blocked`, `runs-full` or `file-changed`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunConflictBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The actor does not count as `dispatcher` under the board's workflow (or the Origin is not loopback).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused by the state of the card, its runs or its runs file; `reason` says which: `not-agent-lane`, `lane-revision`, `run-exists` (the body then also holds `run`, the run of the card's current visit), `blocked`, `runs-full` or `file-changed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunConflictBody"
                 }
               }
             }
@@ -2639,48 +2784,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board, card or run does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2699,8 +2804,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2711,6 +2816,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board, card or run does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2766,48 +2911,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board, card or run does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2826,8 +2931,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2838,6 +2943,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board, card or run does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2893,8 +3038,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2903,18 +3048,8 @@
               }
             }
           },
-          "403": {
-            "description": "The actor is neither the run's claimer nor its reporter, and for `failed` does not count as owner or dispatcher (or the Origin is not loopback).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board, card or run does not exist.",
+          "413": {
+            "description": "The request body is over the size limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2933,42 +3068,52 @@
               }
             }
           },
-          "409": {
-            "description": "`reason` is `run-ended` for a run that has ended, or `file-changed` for a runs file changed on the disk.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunConflictBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is over the size limit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "The request body is not declared as JSON.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "421": {
             "description": "The Host is not loopback.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The actor is neither the run's claimer nor its reporter, and for `failed` does not count as owner or dispatcher (or the Origin is not loopback).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board, card or run does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`reason` is `run-ended` for a run that has ended, or `file-changed` for a runs file changed on the disk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunConflictBody"
                 }
               }
             }
@@ -3067,48 +3212,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3127,8 +3232,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3139,6 +3244,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3166,48 +3311,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3226,8 +3331,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3238,6 +3343,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3265,48 +3410,8 @@
               }
             }
           },
-          "400": {
-            "description": "`group` is not one of the five ids, `limit` is not a whole number from 0 to 500, or either is given more than once.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3325,8 +3430,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3337,6 +3442,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`group` is not one of the five ids, `limit` is not a whole number from 0 to 500, or either is given more than once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3425,48 +3570,8 @@
               }
             }
           },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The board or card does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "The request body timed out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The request clashes with existing data.",
+          "415": {
+            "description": "The request body is not declared as JSON.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3485,8 +3590,8 @@
               }
             }
           },
-          "415": {
-            "description": "The request body is not declared as JSON.",
+          "408": {
+            "description": "The request body timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3497,6 +3602,46 @@
           },
           "421": {
             "description": "The Host is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin of a POST, PATCH or PUT is not loopback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The board or card does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request clashes with existing data.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3534,6 +3679,75 @@
           "dispatcher"
         ],
         "title": "ActorsOut"
+      },
+      "BoardBusyBody": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error"
+          },
+          "cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error",
+          "cards"
+        ],
+        "title": "BoardBusyBody",
+        "description": "The 409 answer of a board delete refused while agents are working."
+      },
+      "BoardDeletedOut": {
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/BoardOut"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "deleted_at": {
+            "type": "string",
+            "title": "Deleted At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "board",
+          "cards",
+          "deleted_at"
+        ],
+        "title": "BoardDeletedOut",
+        "description": "The 200 answer of a board delete."
+      },
+      "BoardOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created": {
+            "type": "string",
+            "title": "Created"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "created"
+        ],
+        "title": "BoardOut",
+        "description": "A board object as the API returns it."
       },
       "CommentOut": {
         "properties": {

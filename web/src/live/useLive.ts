@@ -39,6 +39,9 @@ export function useLive(
         onEvent: (event) => {
           handlersRef.current.onEvent(event);
         },
+        onBoardDeleted: (event) => {
+          handlersRef.current.onBoardDeleted(event);
+        },
         onMessageId: (id) => {
           handlersRef.current.onMessageId?.(id);
         },

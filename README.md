@@ -386,6 +386,21 @@ A card's runs live in `boards/<key>/cards/<id>.runs.jsonl`, beside its card file
 
 One data directory is served by one server process, and the server makes sure of it: at start, before it reads any board, it locks the file `.kaban.lock` in the data directory (created empty if missing, never written to or deleted, and not part of any board) and holds the lock until it exits. A second server on a directory in use stops at once, with one line on standard error naming the data directory, and listens on nothing; the lock goes away with the first process, also when it is killed.
 
+### Deleting a board
+
+An owner of a board deletes it with a `POST` to its `delete` path, repeating the board's key in `confirm` (exactly: letter case counts and nothing is trimmed), so a request sent to the wrong address deletes nothing:
+
+```
+curl -X POST localhost:4100/api/v1/boards/runs/delete -H 'Content-Type: application/json' -d '{"actor":"owner","confirm":"runs"}'
+# 200 {"board":{"key":"runs","name":"Runs","created":"..."},"cards":1,"deleted_at":"2026-11-28T09:30:05Z"}
+```
+
+The answer holds the board as it was, the number of cards its card list held, and `deleted_at` (matching the event's `at`). The board then leaves every read at once: `GET /api/v1/boards` no longer lists it, everything under `/api/v1/boards/<key>/` answers 404 (its cards, workflow, comments, runs and open runs), and it leaves `/api/v1/overview`. The stream carries one `board.deleted` event (`id`, `at`, `source`, `kind`, `board`, `actor`) and none for the board's cards. A stream filtered to the deleted board ends right after that event; connecting again with that filter answers 404 until a board with that key is created again, and then carries only the new board's events. Other boards are untouched and card numbers continue without reuse.
+
+Who may delete, and what is refused, in the order of checks: an unknown board is 404 before the body is read; a body that is not exactly `actor` and `confirm`, or a `confirm` that is not the key, is 400; an actor that does not count as `owner` under the board's workflow (with identity on, the token's actor) is 403; while any card of the board has a run in state `claimed` or `running`, the delete is 409 with `{"error", "cards"}`, `cards` naming those cards by card number. End such a run first (an owner may report it `failed`), then delete again. A board whose workflow names no owner cannot be deleted through the API. Every refusal changes nothing and emits nothing.
+
+Nothing is erased: boards are soft-deleted in SQLite (`kaban.db`) by setting `boards.deleted_at` (existing v1/v2 databases auto-migrate to v3 on startup). All board, card, dependency, comment and run rows stay intact in SQLite, hidden from active reads and the overview. The key is free at once: creating a new board with the same key archives the old soft-deleted board and its rows under `<key>-<YYYYMMDDTHHMMSSZ>` inside SQLite and creates a fresh empty board with the default (or given) workflow.
+
 ### The overview
 
 `GET /api/v1/overview` answers, in one read across all boards, what waits on the owner, which cards agents work on, what waits on the outside, what is stuck and what was recently done. It is a query, not a board: it writes, stores and emits nothing, and needs no token with identity on.
@@ -496,6 +511,7 @@ Commands, with the board and actor taken from the settings above (examples are f
 export KABAN_ACTOR=owner KABAN_BOARD=factory
 kaban board create factory "The factory"       # one line: key and name
 kaban board list                               # one line per board, ordered by key
+kaban board delete factory --confirm factory   # soft-delete a board (never prompts; --board refused)
 kaban card add "Fix the login page" --body "The button does nothing."
 kaban card add "Write tests" --type duty:triage --impact 2 --urgency 3 --depends-on task-0001
 echo "A longer text" | kaban card add "From a pipe" --body-file -
@@ -511,7 +527,7 @@ kaban card comment task-0001 --question --text "Which store should it use?"
 kaban card comment task-0001 --answers c1 --text "Use files."
 kaban card comment task-0001 --text-file - < notes.md
 kaban card comments task-0001                  # every comment, oldest first
-kaban watch                                    # one line per card move, edit, comment or run change
+kaban watch                                    # one line per card move, edit, comment, run change or board delete
 kaban board create docs "Design reviews" --example document-review   # a board with a workflow
 kaban workflow show --board docs > docs.yaml   # the board's workflow as an editable file
 kaban workflow replace --board docs --workflow-file docs.yaml   # board and lane slugs
@@ -708,6 +724,8 @@ The board draws the lanes of each board's own workflow, read from `GET /api/v1/b
 A card opens in a panel over the board: click it, or press Enter while it has keyboard focus. The panel shows all of the card, including its text, as plain text, and edits and saves it (`Save`, or Control or Command with Enter). The open card is part of the address, `/boards/<key>/cards/<id>`, so a reload or a pasted address shows the same card, and the browser's back button closes the panel. The panel needs a server with the change `add-card-read-and-edit` (reading and editing one card, the `revision` of a move, and `card.updated` events); an older server cannot read a card for it.
 
 Under the card's fields the panel shows its comments, oldest first, as plain text, and lets you add one (`Add comment`, or Control or Command with Enter in `New comment`). Each open question has an `Answer <id>` control; when the card is in a lane of kind `gate` and the board lets you move it back to the lane it came from, the answer can be sent together with that move (`Send answer and send back to <lane>`): the answer is saved first, then the move follows the panel's usual rules, including the confirmation for leaving a gate. A card with an open question shows `Question` on the board. Comments need a server with the change `add-card-comments`.
+
+To delete the shown board, open `More` and choose `Delete this board`, the last entry, set apart from the boards and `New board`; no other control of the page deletes a board. The dialog names the board, says how many cards go with it and that its data is kept in the database (see "Deleting a board"), and enables `Delete board` only once you have typed the board's key exactly. `Cancel` or Escape closes it and deletes nothing. A refusal (an agent still working on one of its cards, say) is shown in the dialog with the server's words, and the dialog stays open. While the connection is down, `Delete board` waits until it is back. After the delete the page shows the board that `/` would show (or `No boards yet` when none is left), and going back does not return to the deleted board. Other pages open on the same server follow at once: one showing the deleted board closes its card panel and any open confirmation without sending, and shows `Board <key> not found`; the others drop the board from their top bar.
 
 A card with an agent working on it shows `Claimed` or `Running`, the runner's name when the lane has one, and since when, in both densities; a card whose run of its current visit to the lane ended shows `Run failed`, or `Waiting to be moved` after an outcome (`done`, `needs-input`), with the time it ended. All of it comes from each card's `run` in the card list, and a `run.changed` event reads that one card again, so the marker follows without a reload. A move clears it: the next visit has no run yet. The marker needs a server with the change `add-runs`.
 

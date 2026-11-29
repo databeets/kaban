@@ -18,7 +18,7 @@ from kaban.comments import (
     QuestionAnswered,
     UnknownQuestion,
 )
-from kaban.events import Event, UpdatedEvent
+from kaban.events import BoardDeleted, Event, UpdatedEvent
 from kaban.models import Board, Card, StoreError
 from kaban.runs import Claim, RunHistory, run_json
 from kaban.sqlite_store import DB_FILE, SCHEMA_VERSION, SqliteStore
@@ -637,9 +637,10 @@ def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> No
         store.save_card(make_card("task-0001", "alpha", "inbox"))
         store.add_comment("alpha", "task-0001", make_comment("c1", text="persisted"))
 
-    # Simulate an existing v1 kaban.db (no events table, no ETA columns).
+    # Simulate an existing v1 kaban.db (no events table, no deleted_at, no ETA columns).
     with sqlite3.connect(db_dir / DB_FILE) as conn:
         conn.execute("DROP TABLE events")
+        conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
         for col in ("eta", "eta_status", "eta_note", "eta_updated"):
             conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
@@ -661,6 +662,10 @@ def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> No
             row[1] for row in conn.execute("PRAGMA table_info(cards)").fetchall()
         }
         assert {"eta", "eta_status", "eta_note", "eta_updated"} <= card_cols
+        board_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(boards)").fetchall()
+        }
+        assert "deleted_at" in board_cols
         # Existing data is preserved intact.
         assert upgraded.get_board("alpha") == Board("alpha", "Alpha", T0)
         card = upgraded.get_card("alpha", "task-0001")
@@ -698,6 +703,7 @@ def test_corrupt_v1_database_is_refused_without_migrating(tmp_path: Path) -> Non
 
     with sqlite3.connect(db_dir / DB_FILE) as conn:
         conn.execute("DROP TABLE events")
+        conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
         for col in ("eta", "eta_status", "eta_note", "eta_updated"):
             conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
@@ -715,6 +721,10 @@ def test_corrupt_v1_database_is_refused_without_migrating(tmp_path: Path) -> Non
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'"
         ).fetchone()
         assert has_events is None
+        board_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(boards)").fetchall()
+        }
+        assert "deleted_at" not in board_cols
 
 
 def test_events_table_prunes_oldest_rows_past_retention_and_filters_by_board(
@@ -763,7 +773,7 @@ def test_events_table_prunes_oldest_rows_past_retention_and_filters_by_board(
         ]
 
 
-# Schema v2 -> v3 auto-upgrade and save_card_eta
+# Schema v2 -> v3 auto-upgrade, save_card_eta, and board soft-delete
 
 
 def test_v2_database_auto_upgrades_to_v3_idempotently(tmp_path: Path) -> None:
@@ -771,9 +781,23 @@ def test_v2_database_auto_upgrades_to_v3_idempotently(tmp_path: Path) -> None:
     with SqliteStore(db_dir) as store:
         store.save_board(Board("alpha", "Alpha", T0))
         store.save_card(make_card("task-0001", "alpha", "inbox"))
+        store.add_comment("alpha", "task-0001", make_comment("c1", text="kept"))
+        store.record_event(
+            Event(
+                "0000000001000-000000",
+                T0,
+                "alpha",
+                "task-0001",
+                "inbox",
+                None,
+                1,
+                "owner",
+            )
+        )
 
-    # Simulate an existing v2 kaban.db (has events table, missing ETA columns).
+    # Simulate an existing v2 kaban.db (events table, no deleted_at or ETA columns).
     with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
         for col in ("eta", "eta_status", "eta_note", "eta_updated"):
             conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
@@ -784,6 +808,13 @@ def test_v2_database_auto_upgrades_to_v3_idempotently(tmp_path: Path) -> None:
             "SELECT value FROM meta WHERE key = 'schema_version'"
         ).fetchone()[0]
         assert version == SCHEMA_VERSION == "3"
+        board_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(boards)").fetchall()
+        }
+        assert "deleted_at" in board_cols
+        assert upgraded.get_board("alpha") == Board("alpha", "Alpha", T0)
+        assert upgraded.comment_thread("alpha", "task-0001").count == 1
+        assert upgraded.latest_event_id() == "0000000001000-000000"
         card = upgraded.get_card("alpha", "task-0001")
         assert card is not None
         assert (card.eta, card.eta_status, card.eta_note, card.eta_updated) == (
@@ -871,3 +902,214 @@ def test_save_card_eta_missing_card_raises_and_preserves_revision(
             "waiting",
             T1,
         )
+
+
+def test_corrupt_v2_database_is_refused_without_migrating(tmp_path: Path) -> None:
+    db_dir = tmp_path / "bad_v2"
+    with SqliteStore(db_dir) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+        store.save_card(make_card("task-0001", "alpha", "inbox"))
+
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
+        for col in ("eta", "eta_status", "eta_note", "eta_updated"):
+            conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
+        conn.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+        conn.execute("UPDATE meta SET value = '1' WHERE key = 'next_card_seq'")
+
+    with pytest.raises(StoreError, match="next_card_seq"):
+        SqliteStore(db_dir)
+
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        version = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        assert version == "2"
+        board_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(boards)").fetchall()
+        }
+        assert "deleted_at" not in board_cols
+
+
+def test_v3_validation_refuses_missing_or_invalid_deleted_at(tmp_path: Path) -> None:
+    db_dir = tmp_path / "bad_v3_col"
+    with SqliteStore(db_dir) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
+
+    with pytest.raises(StoreError, match="deleted_at"):
+        SqliteStore(db_dir)
+
+    db_dir2 = tmp_path / "bad_v3_ts"
+    with SqliteStore(db_dir2) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+
+    with sqlite3.connect(db_dir2 / DB_FILE) as conn:
+        conn.execute("UPDATE boards SET deleted_at = 'not-a-timestamp'")
+
+    with pytest.raises(StoreError, match="deleted_at"):
+        SqliteStore(db_dir2)
+
+
+def test_soft_delete_preserves_rows_hides_reads_and_allows_key_reuse(
+    tmp_path: Path,
+) -> None:
+    custom = parse_workflow(document_review())
+    with SqliteStore(tmp_path) as store:
+        store.save_board(Board("alpha", "Alpha One", T0), workflow=custom)
+        store.save_board(Board("beta", "Beta", T0))
+        c1 = make_card("task-0001", "alpha", "drafted")
+        c2 = make_card("task-0002", "alpha", "drafted", depends_on=("task-0001",))
+        c3 = make_card("task-0003", "beta", "inbox")
+        store.save_card(c1)
+        store.save_card(c2)
+        store.save_card(c3)
+        store.add_comment("alpha", "task-0001", make_comment("c1", text="keep me"))
+        hist, r1 = RunHistory().claim(
+            make_claim("task-0001", board="alpha", lane="revising", lane_revision=1)
+        )
+        hist, _, _ = hist.report(r1.id, "done", actor="agent:planner", at=T1)
+        store.save_card(make_card("task-0001", "alpha", "revising"))
+        store.save_runs("alpha", "task-0001", hist)
+
+        store.delete_board("alpha", T1)
+
+        # Hidden from every active read and refused on active writes.
+        assert [b.key for b in store.list_boards()] == ["beta"]
+        assert store.get_board("alpha") is None
+        assert store.get_workflow("alpha") is DEFAULT_WORKFLOW
+        assert store.list_cards("alpha") == []
+        assert store.get_card("alpha", "task-0001") is None
+        assert store.get_runs("alpha", "task-0001").runs == ()
+        assert store.comment_thread("alpha", "task-0001").count == 0
+        assert store.next_card_id() == "task-0004"
+        with pytest.raises(StoreError, match="board not found"):
+            store.save_workflow("alpha", custom)
+        with pytest.raises(StoreError, match="board not found"):
+            store.save_card(make_card("task-0004", "alpha", "inbox"))
+        with pytest.raises(StoreError, match="board not found"):
+            store.add_comment("alpha", "task-0001", make_comment("c2"))
+        with pytest.raises(StoreError, match="board not found"):
+            store.delete_board("alpha", T2)
+
+        # All rows remain intact inside kaban.db.
+        conn = store._require_conn()
+        row = conn.execute(
+            "SELECT key, name, deleted_at FROM boards WHERE key = 'alpha'"
+        ).fetchone()
+        assert row is not None and row["deleted_at"] == T1
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards WHERE board_key = 'alpha'"
+            ).fetchone()[0]
+            == 2
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM card_dependencies WHERE board_key = 'alpha'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM comments WHERE board_key = 'alpha'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM runs WHERE board_key = 'alpha'"
+            ).fetchone()[0]
+            == 1
+        )
+
+    # Survives restart; next_card_seq still exceeds deleted cards.
+    with SqliteStore(tmp_path) as reloaded:
+        assert [b.key for b in reloaded.list_boards()] == ["beta"]
+        assert reloaded.get_board("alpha") is None
+        assert reloaded.next_card_id() == "task-0004"
+
+        # Recreating the same key archives the old deleted board + children cleanly.
+        reloaded.save_board(Board("alpha", "Alpha Two", T2))
+        assert reloaded.get_board("alpha") == Board("alpha", "Alpha Two", T2)
+        assert reloaded.get_workflow("alpha") is DEFAULT_WORKFLOW
+        assert reloaded.list_cards("alpha") == []
+        reloaded.save_card(make_card("task-0004", "alpha", "inbox", title="Fresh"))
+        assert [c.id for c in reloaded.list_cards("alpha")] == ["task-0004"]
+
+        # Delete recreated board at the same timestamp T1 to test suffix -2 on reuse.
+        reloaded.delete_board("alpha", T1)
+        reloaded.save_board(Board("alpha", "Alpha Three", T2))
+        conn = reloaded._require_conn()
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        archived = conn.execute(
+            "SELECT key, name, deleted_at FROM boards "
+            "WHERE deleted_at IS NOT NULL ORDER BY key"
+        ).fetchall()
+        assert [(r["key"], r["name"], r["deleted_at"]) for r in archived] == [
+            ("alpha-20261127T190000Z", "Alpha One", T1),
+            ("alpha-20261127T190000Z-2", "Alpha Two", T1),
+        ]
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards WHERE board_key = 'alpha-20261127T190000Z'"
+            ).fetchone()[0]
+            == 2
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM comments "
+                "WHERE board_key = 'alpha-20261127T190000Z'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM runs WHERE board_key = 'alpha-20261127T190000Z'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards "
+                "WHERE board_key = 'alpha-20261127T190000Z-2'"
+            ).fetchone()[0]
+            == 1
+        )
+
+    # Full DB reload validates both archived soft-deleted boards and active boards.
+    with SqliteStore(tmp_path) as final:
+        assert [b.key for b in final.list_boards()] == ["beta", "alpha"]
+        assert final.list_cards("alpha") == []
+        assert final.next_card_id() == "task-0005"
+
+
+def test_events_replay_trims_board_filtered_events_past_board_deleted(
+    tmp_path: Path,
+) -> None:
+    with SqliteStore(tmp_path) as store:
+        e1 = Event(
+            "0000000000001-000000", T0, "alpha", "task-0001", "inbox", None, 1, "owner"
+        )
+        e2 = Event(
+            "0000000000002-000000", T0, "alpha", "task-0002", "inbox", None, 1, "owner"
+        )
+        e3 = BoardDeleted("0000000000003-000000", T1, "alpha", "owner")
+        e4 = Event(
+            "0000000000004-000000", T2, "alpha", "task-0003", "inbox", None, 1, "owner"
+        )
+        for ev in (e1, e2, e3, e4):
+            store.record_event(ev)
+
+        # Unfiltered stream replays everything including board.deleted.
+        assert [e.event_id for e in store.list_events_after(e1.id)] == [
+            e2.id,
+            e3.id,
+            e4.id,
+        ]
+        # Board-filtered stream only sees events of the new board after board.deleted.
+        assert [e.event_id for e in store.list_events_after(e1.id, board="alpha")] == [
+            e4.id
+        ]

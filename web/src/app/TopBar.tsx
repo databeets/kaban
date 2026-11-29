@@ -67,6 +67,7 @@ export function TopBar({
   onSelectBoard,
   onMoreOpen,
   onBoardCreated,
+  onDeleteBoard,
   showTokenControl,
   onTokenControl,
 }: {
@@ -89,6 +90,8 @@ export function TopBar({
   onSelectBoard: (key: string) => void;
   onMoreOpen: () => void;
   onBoardCreated: (board: Board) => void;
+  /** Opens the delete dialog for the shown board; left out when no board is shown. */
+  onDeleteBoard?: () => void;
   /** A token is held, or a write was refused for want of one: show `Access token`. */
   showTokenControl: boolean;
   onTokenControl: () => void;
@@ -141,6 +144,7 @@ export function TopBar({
                 onOpen={onMoreOpen}
                 onSelect={onSelectBoard}
                 onCreated={onBoardCreated}
+                {...(onDeleteBoard === undefined ? {} : { onDelete: onDeleteBoard })}
               />
             </>
           ) : null}

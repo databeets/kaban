@@ -142,3 +142,20 @@ export function focusAfterRemoval(
   if (at < 0 && first !== undefined) return { kind: "entry", group, key: first };
   return { kind: "heading", group };
 }
+
+/**
+ * The answer without the entries of boards the page learned were deleted (add-board-delete): an
+ * answer read before the deletion may still hold them, and none of them may be shown or acted on
+ * meanwhile. Each group's `count` drops by the entries taken out.
+ */
+export function withoutBoards(answer: Overview | null, gone: ReadonlySet<string>): Overview | null {
+  if (answer === null || gone.size === 0) return answer;
+  let changed = false;
+  const groups = answer.groups.map((group) => {
+    const entries = group.entries.filter((entry) => !gone.has(entry.card.board));
+    if (entries.length === group.entries.length) return group;
+    changed = true;
+    return { ...group, entries, count: group.count - (group.entries.length - entries.length) };
+  });
+  return changed ? { ...answer, groups } : answer;
+}

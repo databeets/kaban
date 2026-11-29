@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionInfo, EventSourceLike, StreamHandlers } from "./stream";
-import { STREAM_KINDS, connectionLabel, createStream, parseEvent } from "./stream";
+import {
+  STREAM_KINDS,
+  connectionLabel,
+  createStream,
+  parseBoardDeleted,
+  parseEvent,
+} from "./stream";
 
 class FakeSource implements EventSourceLike {
   onopen: ((event: Event) => void) | null = null;
@@ -53,6 +59,7 @@ function setup(
   const sources: FakeSource[] = [];
   const states: ConnectionInfo[] = [];
   const events: unknown[] = [];
+  const deleted: unknown[] = [];
   const handlers = {
     opens: 0,
     gone: 0,
@@ -64,6 +71,7 @@ function setup(
       handlers.opens += 1;
     },
     onEvent: (event) => events.push(event),
+    onBoardDeleted: (event) => deleted.push(event),
     onMessageId: (id) => ids.push(id),
     onState: (info) => states.push(info),
     checkBoard: check,
@@ -86,7 +94,7 @@ function setup(
     },
     wired,
   );
-  return { stream, sources, states, events, ids, handlers, windowTarget, documentTarget };
+  return { stream, sources, states, events, deleted, ids, handlers, windowTarget, documentTarget };
 }
 
 const PING = '{"kind":"stream.ping","at":"2026-01-02T03:04:05Z"}';
@@ -426,6 +434,84 @@ describe("a hidden page", () => {
   });
 });
 
+describe("board.deleted (add-board-delete)", () => {
+  const deletedJson = (overrides: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      id: "e9",
+      at: "2026-01-02T00:00:00Z",
+      source: "board",
+      kind: "board.deleted",
+      board: "alpha",
+      actor: "owner",
+      ...overrides,
+    });
+
+  test("a valid event reaches its own handler, not onEvent", () => {
+    const { stream, sources, events, deleted } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(deletedJson(), "board.deleted");
+    expect(deleted).toEqual([
+      {
+        id: "e9",
+        at: "2026-01-02T00:00:00Z",
+        source: "board",
+        kind: "board.deleted",
+        board: "alpha",
+        actor: "owner",
+      },
+    ]);
+    expect(events).toHaveLength(0);
+  });
+
+  test("an event without a board, or of another kind, is dropped", () => {
+    const { stream, sources, deleted } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(deletedJson({ board: undefined }), "board.deleted");
+    sources[0]?.send(deletedJson({ board: 7 }), "board.deleted");
+    sources[0]?.send(deletedJson({ kind: "card.moved" }), "board.deleted");
+    sources[0]?.send("not json", "board.deleted");
+    expect(deleted).toHaveLength(0);
+    expect(parseBoardDeleted(deletedJson({ board: "" }))).toBeNull();
+    expect(parseBoardDeleted("[1]")).toBeNull();
+  });
+
+  test("other kinds are handled as before", () => {
+    const { stream, sources, events, deleted } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(eventJson());
+    expect(events).toHaveLength(1);
+    expect(deleted).toHaveLength(0);
+    expect(parseEvent(deletedJson())).toBeNull();
+  });
+
+  test("a board.deleted message counts as activity", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
+    for (let elapsed = 0; elapsed < 60; elapsed += 5) {
+      vi.advanceTimersByTime(5_000);
+      sources[0]?.send(deletedJson(), "board.deleted");
+    }
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+  });
+
+  test("is on the stream kinds: its id goes to onMessageId", () => {
+    expect(STREAM_KINDS).toContain("board.deleted");
+    const { stream, sources, ids, deleted } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(deletedJson(), "board.deleted");
+    sources[0]?.send("not json", "board.deleted");
+    expect(ids).toEqual(["e9"]);
+    expect(deleted).toHaveLength(1);
+  });
+});
+
 const runJson = (overrides: Record<string, unknown> = {}) =>
   JSON.stringify({
     id: "e7",
@@ -561,12 +647,13 @@ describe("card.eta", () => {
 
 describe("message ids", () => {
   test("a kind added to the list but not parsed hands its id on, and is no event", () => {
-    const { stream, sources, events, ids } = setup(undefined, [...STREAM_KINDS, "board.deleted"]);
+    // `board.deleted` is on the list now (add-board-delete); a later kind stands in for it.
+    const { stream, sources, events, ids } = setup(undefined, [...STREAM_KINDS, "board.renamed"]);
     stream.start();
     sources[0]?.open();
     sources[0]?.send(
-      JSON.stringify({ id: "e9", kind: "board.deleted", board: "alpha" }),
-      "board.deleted",
+      JSON.stringify({ id: "e9", kind: "board.renamed", board: "alpha" }),
+      "board.renamed",
     );
     expect(ids).toEqual(["e9"]);
     expect(events).toEqual([]);

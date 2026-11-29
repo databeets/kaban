@@ -61,6 +61,8 @@ RUN_PRINTED = (
     "claimed", "started", "ended", "end_reason", "ended_by", "cost_usd", "question",
 )  # fmt: skip
 RUN_EVENT = ("at", "board", "card", "run", "state", "lane", "actor")
+BOARD_DELETED = "board.deleted"
+BOARD_DELETED_EVENT = ("at", "board", "actor")
 
 
 def check_boards(body: JsonObject) -> JsonObject:
@@ -141,6 +143,20 @@ def check_runs(body: JsonObject) -> JsonObject:
     return body
 
 
+def check_deleted(body: JsonObject) -> JsonObject:
+    """The answer to a board delete: the board, card count, and deleted_at."""
+    cards = body.get("cards")
+    if not (
+        _record(body.get("board"), BOARD)
+        and isinstance(cards, int)
+        and not isinstance(cards, bool)
+        and cards >= 0
+        and isinstance(body.get("deleted_at"), str)
+    ):
+        raise UnexpectedAnswer("the answer is not a board delete")
+    return body
+
+
 def check_whoami(body: JsonObject) -> JsonObject:
     actor = body.get("actor")
     if not isinstance(body.get("identity"), bool) or not (
@@ -154,14 +170,19 @@ def check_whoami(body: JsonObject) -> JsonObject:
 
 def check_event(event_type: str, body: JsonObject) -> JsonObject:
     """Check the data of a stream message of type `event_type` (`card.moved`,
-    `card.updated`, `card.eta`, `card.commented` or `run.changed`): the keys
-    that kind has (for a comment, those its text line prints), and that the
+    `card.updated`, `card.eta`, `card.commented`, `run.changed` or
+    `board.deleted`): the keys that kind has (for a comment, those its text line
+    prints), and that the
     data says the same kind as the message, so a message cannot claim one kind
     and carry another."""
     # A move without `kind` is accepted, as before the key was relied on; an
     # edit has no such past, so a missing `kind` fails there.
     if body.get("kind", MOVED) != event_type:
         raise UnexpectedAnswer("a stream message is not the event it says it is")
+    if event_type == BOARD_DELETED:
+        if not _record(body, BOARD_DELETED_EVENT):
+            raise UnexpectedAnswer("a stream message is not a board delete event")
+        return body
     if event_type == RUN_CHANGED:
         if not _record(body, RUN_EVENT):
             raise UnexpectedAnswer("a stream message is not a run event")

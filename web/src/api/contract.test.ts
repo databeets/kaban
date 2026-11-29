@@ -12,6 +12,9 @@ import {
 } from "../workflow/types";
 import {
   boardCreateFields,
+  boardDeleteFields,
+  boardDeleteRequired,
+  boardDeletedFields,
   boardFields,
   boardCreateRequired,
   boardCreateUnused,
@@ -157,6 +160,7 @@ const WRITES: [string, string][] = [
   ["/api/v1/boards/{board}/cards", "post"],
   ["/api/v1/boards/{board}/cards/{card_id}/move", "post"],
   ["/api/v1/boards/{board}/cards/{card_id}", "patch"],
+  ["/api/v1/boards/{board}/delete", "post"],
 ];
 
 test("the write bodies match a server with identity on, where actor is optional", () => {
@@ -185,6 +189,13 @@ test("the write bodies match a server with identity on, where actor is optional"
     identityBody("/api/v1/boards/{board}/cards/{card_id}", "patch"),
     cardEditFields,
     cardEditRequired,
+    [],
+    true,
+  );
+  checkBody(
+    identityBody("/api/v1/boards/{board}/delete", "post"),
+    boardDeleteFields,
+    boardDeleteRequired,
     [],
     true,
   );
@@ -400,6 +411,7 @@ test("every route of the API is one the page calls or one it knowingly leaves al
     ["/api/v1/boards/{board}/cards/{card_id}/comments", "get"],
     ["/api/v1/boards/{board}/cards/{card_id}/comments", "post"],
     ["/api/v1/boards/{board}/cards/{card_id}/runs", "get"],
+    ["/api/v1/boards/{board}/delete", "post"],
     ["/api/v1/overview", "get"],
   ];
   const known = [...called, ...unusedRoutes].map(([path, method]) => `${method} ${path}`).sort();
@@ -407,6 +419,25 @@ test("every route of the API is one the page calls or one it knowingly leaves al
     .flatMap(([path, item]) => Object.keys(item).map((method) => `${method} ${path}`))
     .sort();
   expect(served).toEqual(known);
+});
+
+// Board deletes (add-board-delete): the request, and the answer, which the server describes.
+test("the board delete body matches, and its answer has the keys the page reads", () => {
+  const schema = bodySchema("/api/v1/boards/{board}/delete", "post");
+  checkBody(schema, boardDeleteFields, boardDeleteRequired);
+  const answer = operation("/api/v1/boards/{board}/delete", "post").responses["200"]?.content?.[
+    "application/json"
+  ]?.schema;
+  const name = answer?.$ref?.split("/").at(-1) ?? "";
+  const schemas = (snapshot as unknown as { components: { schemas: Record<string, Schema> } })
+    .components.schemas;
+  const declared = schemas[name];
+  expect(Object.keys(declared?.properties ?? {}).sort()).toEqual(
+    Object.keys(boardDeletedFields).sort(),
+  );
+  expect([...(declared?.required ?? [])].sort()).toEqual(Object.keys(boardDeletedFields).sort());
+  expect(jsonTypes(declared?.properties?.["cards"] as Schema)).toEqual(["integer"]);
+  expect(jsonTypes(declared?.properties?.["deleted_at"] as Schema)).toEqual(["string"]);
 });
 
 describe("the overview's schemas name the keys the page reads", () => {

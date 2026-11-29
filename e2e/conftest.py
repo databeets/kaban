@@ -176,6 +176,25 @@ class ServerHandle:
         data: dict[str, Any] = resp.json()
         return data
 
+    def report_run(
+        self,
+        board: str,
+        card_id: str,
+        run_id: str,
+        state: str,
+        actor: str = "owner",
+    ) -> dict[str, Any]:
+        resp = self.client.post(
+            f"/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report",
+            json={"actor": actor, "state": state},
+        )
+        assert resp.status_code == 200, (
+            f"report_run({board!r}, {card_id!r}, {run_id!r}) failed: "
+            f"{resp.status_code} {resp.text}"
+        )
+        data: dict[str, Any] = resp.json()
+        return data
+
 
 def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is not None:

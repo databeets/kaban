@@ -12,14 +12,14 @@ import sys
 from collections.abc import Iterator, Mapping
 
 from kaban_cli import output, settings
-from kaban_cli.errors import TokenRefused, UsageError, VisitRefused
+from kaban_cli.errors import BoardGone, TokenRefused, UsageError, VisitRefused
 from kaban_cli.settings import Token
 from kaban_cli.wait import wait_for_lane
 from kaban_cli.workflow_source import definition_from_options
 from kaban_client.client import Client
 from kaban_client.errors import ApiRefused, UnexpectedAnswer
 from kaban_client.lanes import normalise_lane
-from kaban_client.shapes import JsonObject
+from kaban_client.shapes import BOARD_DELETED, JsonObject
 from kaban_client.workflow_file import WorkflowFileError, definition_to_text
 
 Environment = Mapping[str, str]
@@ -96,6 +96,32 @@ def board_create(args: argparse.Namespace, env: Environment) -> None:
     with _token_hint(token):
         board = client.create_board(args.key, args.name, actor, workflow)
     output.print_result(board, args.json, output.board_line)
+
+
+def board_delete(args: argparse.Namespace, env: Environment) -> None:
+    """Delete the board named by the argument, never by a setting. Every check
+    comes before any request, and nothing is ever read from standard input."""
+    if getattr(args, "board", None) is not None:
+        raise UsageError(
+            "board delete takes the board as its KEY argument; --board is not "
+            "accepted with it"
+        )
+    if args.confirm is None:
+        raise UsageError(
+            f"board delete needs --confirm {output.safe(args.key)}: the board's key "
+            "again, to show it is the board meant"
+        )
+    if args.confirm != args.key:
+        raise UsageError(
+            f"--confirm {output.safe(args.confirm)} is not the key "
+            f"{output.safe(args.key)}; it must repeat it exactly"
+        )
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        answer = client.delete_board(args.key, args.confirm, actor)
+    output.print_result(answer, args.json, output.deleted_line)
 
 
 def card_list(args: argparse.Namespace, env: Environment) -> None:
@@ -317,8 +343,9 @@ def card_wait(args: argparse.Namespace, env: Environment) -> None:
 
 
 def watch(args: argparse.Namespace, env: Environment) -> None:
-    """Print each `card.moved`, `card.updated`, `card.commented` and
-    `run.changed` event as it arrives, until interrupted.
+    """Print each `card.moved`, `card.updated`, `card.commented`, `run.changed`
+    and `board.deleted` event as it arrives, until interrupted. A `watch` that
+    follows one board ends with exit 4 after that board's `board.deleted`.
 
     It does not reconnect: the stream has no replay, so a quiet reconnect would
     hide a gap. A lost connection ends it with exit 3, and the caller starts it
@@ -331,6 +358,14 @@ def watch(args: argparse.Namespace, env: Environment) -> None:
         with client.open_stream(board) as stream:
             for event in stream:
                 output.print_result(event, args.json, output.event_line)
+                # The followed board is gone: its stream ends now, and there
+                # is nothing to reconnect to (exit 4, not 3).
+                if (
+                    board is not None
+                    and event.get("kind") == BOARD_DELETED
+                    and event.get("board") == board
+                ):
+                    raise BoardGone(board)
     except KeyboardInterrupt:
         return
 

@@ -25,6 +25,7 @@ export function watchAccessToken(
     listBoards: () => client.listBoards(),
     listCards: (board) => client.listCards(board),
     createBoard: (key, name) => client.createBoard(key, name).then(watched),
+    deleteBoard: (key) => client.deleteBoard(key).then(watched),
     createCard: (board, fields) => client.createCard(board, fields).then(watched),
     getCard: (board, id) => client.getCard(board, id),
     getWorkflow: (board) => client.getWorkflow(board), // a read: never carries the token

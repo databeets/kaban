@@ -6,6 +6,8 @@ import { getToken } from "./token";
 import type {
   Board,
   BoardCreate,
+  BoardDelete,
+  BoardDeleted,
   Card,
   CardCreate,
   CardCreated,
@@ -29,6 +31,7 @@ import {
   RUN_END_REASONS,
   RUN_STATES,
   STUCK_REASONS,
+  boardDeletedFields,
   boardFields,
   cardCreatedFields,
   cardFields,
@@ -314,6 +317,13 @@ function readRun(value: unknown): Run | undefined {
   };
 }
 
+function readBoardDeleted(value: unknown): BoardDeleted | undefined {
+  if (!matchesShape(value, boardDeletedFields)) return undefined;
+  const answer = value as BoardDeleted;
+  if (!isBoard(answer.board) || answer.cards < 0) return undefined;
+  return { board: answer.board, cards: answer.cards, deleted_at: answer.deleted_at };
+}
+
 function readCardCreated(value: unknown): CardCreated | undefined {
   if (!matchesShape(value, cardCreatedFields)) return undefined;
   const card = readCard(value);
@@ -349,6 +359,8 @@ export interface Client {
     id: string,
     fields: Omit<CardEdit, "actor">,
   ) => Promise<ApiResult<CardDetail>>;
+  /** Deletes a board as the owner, repeating its key as the confirmation. */
+  deleteBoard: (key: string) => Promise<ApiResult<BoardDeleted>>;
   /** A card's comments, oldest first. */
   listComments: (board: string, id: string) => Promise<ApiResult<Comment[]>>;
   /** Adds a comment as the owner; with `answers`, the answer to that question of the card. */
@@ -455,6 +467,10 @@ export function createClient(
     createBoard: (key, name) => {
       const body: BoardCreate = { key, name, actor: ACTOR };
       return request("POST", "/api/v1/boards", body, (json) => (isBoard(json) ? json : undefined));
+    },
+    deleteBoard: (key) => {
+      const body: BoardDelete = { actor: ACTOR, confirm: key };
+      return request("POST", `/api/v1/boards/${enc(key)}/delete`, body, readBoardDeleted);
     },
     listCards: (board) =>
       request("GET", `/api/v1/boards/${enc(board)}/cards`, undefined, (json) => {

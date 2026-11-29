@@ -25,8 +25,10 @@ from kaban.access import (
     proven_actor,
 )
 from kaban.board_service import (
+    BoardBusyError,
     BoardService,
     ConflictError,
+    DeleteFailedError,
     ForbiddenError,
     InvalidError,
     LanesInUseError,
@@ -47,8 +49,12 @@ from kaban.models import (
 )
 from kaban.overview import DEFAULT_LIMIT, GROUPS, MAX_LIMIT
 from kaban.requests import (
+    BoardBusyBody,
     BoardCreate,
     BoardCreateWithToken,
+    BoardDelete,
+    BoardDeletedOut,
+    BoardDeleteWithToken,
     CardCreate,
     CardCreateWithToken,
     CardEdit,
@@ -252,6 +258,41 @@ REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
 }
 
+# A board delete (`add-board-delete`).
+DELETE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "model": BoardDeletedOut,
+        "description": (
+            "The board as it was, the number of cards its card list held, and "
+            "the `deleted_at` timestamp written in storage."
+        ),
+    },
+    400: {
+        "model": ErrorBody,
+        "description": (
+            "The request is invalid, or `confirm` is not exactly the board's key."
+        ),
+    },
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The actor does not count as `owner` under the board's workflow (or "
+            "the Origin is not loopback)."
+        ),
+    },
+    409: {
+        "model": BoardBusyBody,
+        "description": (
+            "Agents are working on cards of the board: runs in state `claimed` or "
+            "`running`. `cards` lists those cards in ascending card number."
+        ),
+    },
+    500: {
+        "model": ErrorBody,
+        "description": "The board could not be deleted in storage; nothing changed.",
+    },
+}
+
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     UNSUPPORTED_BODY_STATUS: {
         "model": ErrorBody,
@@ -442,6 +483,9 @@ def create_app(
     board_create: type[BoardCreateWithToken] = (
         BoardCreateWithToken if identity_on else BoardCreate
     )
+    board_delete: type[BoardDeleteWithToken] = (
+        BoardDeleteWithToken if identity_on else BoardDelete
+    )
     card_create: type[CardCreateWithToken] = (
         CardCreateWithToken if identity_on else CardCreate
     )
@@ -508,6 +552,27 @@ def create_app(
     @api.get("/boards")
     async def list_boards() -> dict[str, Any]:
         return {"boards": [board_json(board) for board in service.list_boards()]}
+
+    @api.post(
+        "/boards/{board}/delete",
+        openapi_extra=write_operation(board_delete, identity_on),
+        responses=write_responses(DELETE_RESPONSES, identity_on),
+        response_model=None,
+    )
+    async def delete_board(board: BoardKeyInPath, request: Request) -> dict[str, Any]:
+        body = await read_body(request, board_delete)
+        # Exactly the key, letter case included and nothing trimmed: a request
+        # sent to the wrong address deletes nothing.
+        if body.confirm != board:
+            raise InvalidError("confirm must repeat the board's key exactly")
+        deleted, cards, deleted_at = await service.delete_board(
+            board, claim(request, body.actor)
+        )
+        return {
+            "board": board_json(deleted),
+            "cards": cards,
+            "deleted_at": deleted_at,
+        }
 
     @api.post(
         "/boards/{board}/cards",
@@ -927,6 +992,17 @@ class EventStream(Response):
             self._next_ping = asyncio.get_running_loop().time() + self._ping_seconds
             chunk: str | None = ": connected\n\n"
             while chunk is not None and await _write(send, chunk, watchers):
+                if (
+                    subscription.ending
+                    and subscription.queue.empty()
+                    and not self._replay
+                ):
+                    # Its board was deleted and its `board.deleted` is written:
+                    # an ordinary end of the response, not an abort.
+                    await send(
+                        {"type": "http.response.body", "body": b"", "more_body": False}
+                    )
+                    return
                 chunk = await self._next_chunk(watchers)
             if subscription.dropped.is_set():
                 abort = scope.get(ABORT_CONNECTION_KEY)
@@ -955,6 +1031,14 @@ class EventStream(Response):
         while True:
             if loop.time() >= self._next_ping:
                 return self._ping()
+            if any(watcher.done() for watcher in watchers):
+                return None
+            if not self._subscription.queue.empty():
+                event = self._subscription.queue.get_nowait()
+                if event.id in self._replayed_ids:
+                    self._replayed_ids.discard(event.id)
+                    continue
+                return _sse_message(event)
             waiting = asyncio.create_task(self._subscription.queue.get())
             done, _ = await asyncio.wait(
                 {waiting, *watchers},
@@ -1127,6 +1211,14 @@ def _add_error_handlers(
         if exc.run is not None:
             body["run"] = run_summary(exc.run)
         return JSONResponse(body, status_code=409)
+
+    @app.exception_handler(BoardBusyError)
+    async def board_busy(request: Request, exc: BoardBusyError) -> Any:
+        return JSONResponse({"error": str(exc), "cards": exc.cards}, status_code=409)
+
+    @app.exception_handler(DeleteFailedError)
+    async def delete_failed(request: Request, exc: DeleteFailedError) -> Any:
+        return _error(500, str(exc))
 
     @app.exception_handler(LanesInUseError)
     async def lanes_in_use(request: Request, exc: LanesInUseError) -> Any:
