@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionInfo, EventSourceLike, StreamHandlers } from "./stream";
-import { connectionLabel, createStream, parseEvent } from "./stream";
+import { STREAM_KINDS, connectionLabel, createStream, parseEvent } from "./stream";
 
 class FakeSource implements EventSourceLike {
   onopen: ((event: Event) => void) | null = null;
@@ -47,7 +47,9 @@ const visible = { value: true };
 
 function setup(
   check: () => Promise<"present" | "gone" | "unknown"> = () => Promise.resolve("present"),
+  kinds?: readonly string[],
 ) {
+  const ids: string[] = [];
   const sources: FakeSource[] = [];
   const states: ConnectionInfo[] = [];
   const events: unknown[] = [];
@@ -62,6 +64,7 @@ function setup(
       handlers.opens += 1;
     },
     onEvent: (event) => events.push(event),
+    onMessageId: (id) => ids.push(id),
     onState: (info) => states.push(info),
     checkBoard: check,
     onBoardGone: () => {
@@ -79,10 +82,11 @@ function setup(
       windowTarget,
       documentTarget,
       isVisible: () => visible.value,
+      ...(kinds === undefined ? {} : { kinds }),
     },
     wired,
   );
-  return { stream, sources, states, events, handlers, windowTarget, documentTarget };
+  return { stream, sources, states, events, ids, handlers, windowTarget, documentTarget };
 }
 
 beforeEach(() => {
@@ -430,5 +434,31 @@ describe("run.changed", () => {
     expect(events.map((event) => (event as { kind: string; id: string }).id)).toEqual(["e7", "e8"]);
     expect(sources[0]?.listeners.some((entry) => entry.type === "stream.ping")).toBe(false);
     expect(parseEvent(JSON.stringify({ kind: "stream.ping", at: "x" }))).toBeNull();
+  });
+});
+
+describe("message ids", () => {
+  test("a kind added to the list but not parsed hands its id on, and is no event", () => {
+    const { stream, sources, events, ids } = setup(undefined, [...STREAM_KINDS, "board.deleted"]);
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(
+      JSON.stringify({ id: "e9", kind: "board.deleted", board: "alpha" }),
+      "board.deleted",
+    );
+    expect(ids).toEqual(["e9"]);
+    expect(events).toEqual([]);
+  });
+
+  test("a known kind that does not parse still hands its id on; a ping is never listened for", () => {
+    const { stream, sources, events, ids } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(runJson({ id: "e10", card: "not-an-id" }), "run.changed");
+    sources[0]?.send(JSON.stringify({ kind: "stream.ping", at: "x" }), "stream.ping");
+    sources[0]?.send(eventJson({ id: "e11" }));
+    expect(ids).toEqual(["e10", "e11"]);
+    expect(events).toHaveLength(1);
+    expect(STREAM_KINDS).not.toContain("stream.ping");
   });
 });

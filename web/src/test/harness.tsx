@@ -45,6 +45,12 @@ export class FakeSource implements EventSourceLike {
   fail() {
     this.onerror?.(new Event("error"));
   }
+  /** A message as the server's stream would send it, of any kind the page listens for. */
+  sendRaw(type: string, data: string) {
+    for (const entry of this.listeners) {
+      if (entry.type === type) entry.listener(new MessageEvent(type, { data }));
+    }
+  }
   send(event: StreamEvent) {
     for (const entry of this.listeners) {
       if (entry.type === event.kind) {

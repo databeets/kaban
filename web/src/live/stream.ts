@@ -25,10 +25,7 @@ export function connectionLabel(info: ConnectionInfo, now: number): ConnectionLa
 export interface EventSourceLike {
   onopen: ((event: Event) => void) | null;
   onerror: ((event: Event) => void) | null;
-  addEventListener(
-    type: StreamEvent["kind"],
-    listener: (event: MessageEvent<string>) => void,
-  ): void;
+  addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void;
   close: () => void;
 }
 
@@ -36,6 +33,11 @@ export interface StreamHandlers {
   /** Every open, including the first: re-read the board list and every board's cards. */
   onOpen: () => void;
   onEvent: (event: StreamEvent) => void;
+  /**
+   * The id of every message listened for that carries one, parsed or not, before `onEvent`. A
+   * `stream.ping` carries none and is never listened for.
+   */
+  onMessageId?: (id: string) => void;
   onState: (info: ConnectionInfo) => void;
   /** After an error: does the shown board still exist? */
   checkBoard: () => Promise<"present" | "gone" | "unknown">;
@@ -50,6 +52,8 @@ export interface StreamDeps {
   /** Receives `visibilitychange`. */
   documentTarget?: EventTarget;
   isVisible?: () => boolean;
+  /** The kinds listened for; `STREAM_KINDS` unless a test says otherwise. */
+  kinds?: readonly string[];
 }
 
 export interface Stream {
@@ -60,8 +64,12 @@ export interface Stream {
   info: () => ConnectionInfo;
 }
 
-/** The kinds of event the stream carries that the page reads. */
-const EVENT_KINDS = [
+/**
+ * Every kind of message the page listens for, in one place. A platform event source hands a named
+ * event only to a listener for that name, so a kind the server adds (`board.deleted`, say) is added
+ * here; the overview then reads again for it even before the page parses it.
+ */
+export const STREAM_KINDS = [
   "card.moved",
   "card.updated",
   "workflow.replaced",
@@ -134,6 +142,20 @@ export function parseEvent(data: string): StreamEvent | null {
     key: typeof record["key"] === "string" ? record["key"] : "",
     actor: typeof record["actor"] === "string" ? record["actor"] : "",
   };
+}
+
+/** A message's id: its SSE id, or else the `id` its data carries; empty when it has none. */
+function messageId(message: MessageEvent<string>): string {
+  if (typeof message.lastEventId === "string" && message.lastEventId !== "") {
+    return message.lastEventId;
+  }
+  try {
+    const value: unknown = JSON.parse(message.data);
+    const id = typeof value === "object" && value !== null ? (value as { id?: unknown }).id : null;
+    return typeof id === "string" ? id : "";
+  } catch {
+    return "";
+  }
 }
 
 /** A `run.changed` event: the page reads which card of which board it is about. */
@@ -225,9 +247,11 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
       setConnection({ state: "live", lostAt: null });
       handlers.onOpen();
     };
-    for (const type of EVENT_KINDS) {
+    for (const type of deps.kinds ?? STREAM_KINDS) {
       current.addEventListener(type, (message) => {
         if (source !== current) return;
+        const id = messageId(message);
+        if (id !== "") handlers.onMessageId?.(id);
         const event = parseEvent(message.data);
         if (event !== null) handlers.onEvent(event);
       });

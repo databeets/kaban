@@ -63,8 +63,10 @@ export function useOverview({
     // Already connected (the overview opened from a board): the first read starts at once.
     if (liveRef.current.state === "live") reader.connected();
     seenOpen.current = openSeqRef.current;
-    const unsubscribe = bus.subscribe((event) => {
-      reader.event(event.id);
+    // Every message with an id counts, whatever its kind, so that no change the page does not
+    // parse yet (a board deleted, say) leaves its entries behind.
+    const unsubscribe = bus.subscribeIds((id) => {
+      reader.event(id);
     });
     const timer = setInterval(() => {
       reader.tick(isVisible(), liveRef.current.state === "live");

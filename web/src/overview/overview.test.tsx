@@ -355,6 +355,18 @@ describe("keeping current", () => {
     expect(server.count("getOverview")).toBe(2);
   });
 
+  test("a message the page does not parse, with an id after last_event, reads again", async () => {
+    const server = servers([onBuild(A, "approve")]);
+    server.lastEventId = "evt-1";
+    const page = await open(server);
+    act(() => {
+      page.source().sendRaw("run.changed", JSON.stringify({ id: "evt-2", kind: "run.changed" }));
+    });
+    await later(() => {
+      expect(server.count("getOverview")).toBe(2);
+    });
+  });
+
   test("a lost stream keeps the answer, shows the banner and disables every decision", async () => {
     const server = servers([onBuild(A, "approve")]);
     const page = await open(server);

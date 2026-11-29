@@ -402,6 +402,9 @@ function Shell() {
       setOpenSeq((value) => value + 1);
       void refreshAll();
     },
+    onMessageId: (id) => {
+      bus.emitId(id);
+    },
     onEvent: (event) => {
       if (event.kind === "workflow.replaced") {
         void workflows.read(event.board);
