@@ -71,7 +71,7 @@ On start, the server SHALL serve every card file it wrote earlier, with the same
 - **THEN** `cards` holds that card with the same `id`, `lane`, `revision`, `depends_on`, `created` and `updated` as before the stop
 
 ### Requirement: Hidden entries are ignored
-Files and folders whose name starts with a dot, anywhere under the data directory, SHALL be ignored at start, SHALL never be treated as boards or cards, and SHALL never be created, changed or removed by the server, except the lock file `.kaban.lock` at the top of the data directory, which the server creates when it is missing (the `server-config` spec, "One server per data directory").
+Files and folders whose name starts with a dot, anywhere under the data directory, SHALL be ignored at start, SHALL never be treated as boards or cards, and SHALL never be created, changed or removed by the server, except the lock file `.kaban.lock` at the top of the data directory, which the server creates when it is missing (the `server-config` spec, "One server per data directory"), and those in a deleted board's folder, which move with it (`board-deletion`, "The folder is moved whole").
 
 #### Scenario: Hidden folder under boards
 - **GIVEN** a data directory holding board `alpha` with one card, and the server stopped
