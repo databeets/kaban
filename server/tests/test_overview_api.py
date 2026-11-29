@@ -456,10 +456,17 @@ def test_two_thousand_cards_answer_within_a_second(
         started = time.perf_counter()
         response = client.get("/api/v1/overview")
         elapsed = time.perf_counter() - started
+        started = time.perf_counter()
+        badge = client.get("/api/v1/overview?group=waiting-on-me&limit=0")
+        badge_elapsed = time.perf_counter() - started
+    assert badge.status_code == 200 and badge_elapsed < 1.0
     assert response.status_code == 200
     body = response.json()
     with capsys.disabled():
-        print(f"\noverview of 2,000 cards answered in {elapsed * 1000:.1f} ms")
+        print(
+            f"\noverview of 2,000 cards answered in {elapsed * 1000:.1f} ms, "
+            f"the badge read in {badge_elapsed * 1000:.1f} ms"
+        )
     assert elapsed < 1.0
     assert (
         group(body, "waiting-on-me")["count"] + group(body, "agents-working")["count"]
@@ -575,3 +582,35 @@ def test_old_times_written_while_stopped_are_read_at_start(tmp_path: Path) -> No
     assert ids(body, "waiting-on-me") == [aged]
     assert group(body, "waiting-on-me")["entries"][0]["lane_entered"] == stamp(days=3)
     assert snapshot(data_dir) == before
+
+
+# A badge read builds no entry
+
+
+def test_a_counts_only_read_builds_no_card_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = new_service(tmp_path)
+    run(service.create_board("alpha", "Alpha", actor=OWNER_CLAIM))
+    for _ in range(30):
+        card = run(service.create_card("alpha", NewCard(title="A"), OWNER_CLAIM))
+        run(service.move_card("alpha", card.id, "approve", OWNER_CLAIM))
+    built: list[str] = []
+    entry = service.card_entry
+
+    def counting(card: Any, *, with_body: bool = False) -> dict[str, Any]:
+        built.append(card.id)
+        return entry(card, with_body=with_body)
+
+    monkeypatch.setattr(service, "card_entry", counting)
+    badge = service.overview("waiting-on-me", 0)
+    assert badge["groups"] == [{"group": "waiting-on-me", "count": 30, "entries": []}]
+    assert built == []
+    assert group(service.overview(None, 0), "waiting-on-me")["count"] == 30
+    assert built == []
+    service.overview("waiting-on-me", 5)
+    assert len(built) == 5
+    built.clear()
+    full = service.overview()
+    # Every entry the answer returns is built once per group it is in.
+    assert len(built) == sum(len(g["entries"]) for g in full["groups"]) == 30

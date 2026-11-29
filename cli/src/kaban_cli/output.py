@@ -295,10 +295,10 @@ def overview_entry_line(group: str, entry: JsonObject) -> str:
         run = card.get("run")
         if not isinstance(run, dict):
             raise UnexpectedAnswer("an answer lacks the field 'run'")
-        runner = run.get("runner")
+        runner = _field(run, "runner")  # a run without the key is exit 6
         columns += [
             _field(run, "state"),
-            "-" if runner is None else _field(run, "runner"),
+            "-" if run["runner"] is None else runner,
             _field(run, "claimed"),
         ]
     elif group == "stuck":

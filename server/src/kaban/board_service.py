@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from kaban.comments import (
@@ -218,7 +219,9 @@ class BoardService:
                 board=board,
                 workflow=workflow,
                 card=card,
-                entry=self.card_entry(card),
+                # Built later, only for the entries the answer returns; nothing
+                # can change in between, as nothing here awaits.
+                entry=partial(self.card_entry, card),
                 run=self.visit_run(card),
             )
             for board in self._store.list_boards()

@@ -234,7 +234,9 @@ class Card:
     # When the card entered its current lane: `created` on create, the move's
     # time on a lane change, never touched by an edit, a comment or a run. Not a
     # key of the card object; the overview shows it. Left empty, it is `updated`
-    # (a card file without the key).
+    # (a card file without the key). Beware: code that builds a card and forgets
+    # this field silently gets `updated`; a create and a lane-changing move must
+    # set it.
     lane_entered: str = ""
     body: str = ""
     type: str | None = None

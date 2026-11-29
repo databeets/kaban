@@ -85,7 +85,13 @@ def held(
         lane_entered=stamp,
     )
     entry = {"id": card_id, "board": board.key, "lane": lane, "title": title}
-    return HeldCard(board=board, workflow=workflow, card=card, entry=entry, run=the_run)
+    return HeldCard(
+        board=board,
+        workflow=workflow,
+        card=card,
+        entry=lambda: dict(entry),
+        run=the_run,
+    )
 
 
 def answer(cards: list[HeldCard], **options: Any) -> dict[str, Any]:
@@ -456,3 +462,51 @@ def test_the_same_answer_twice() -> None:
 def test_seconds_reads_utc() -> None:
     assert seconds("1970-01-01T00:01:00Z") == 60
     assert seconds(AT) == int(NOW.timestamp())
+
+
+# Entries are built only for what the answer returns
+
+
+def counted(cards: list[HeldCard]) -> tuple[list[HeldCard], list[str]]:
+    """The cards, each counting in `built` when its entry is built."""
+    built: list[str] = []
+
+    def wrap(item: HeldCard) -> HeldCard:
+        inner = item.entry
+
+        def entry() -> dict[str, Any]:
+            built.append(item.card.id)
+            return inner()
+
+        return HeldCard(
+            board=item.board,
+            workflow=item.workflow,
+            card=item.card,
+            entry=entry,
+            run=item.run,
+        )
+
+    return [wrap(item) for item in cards], built
+
+
+def test_a_counts_only_read_builds_no_entry() -> None:
+    cards, built = counted(
+        [held(n, "approve") for n in range(1, 21)] + [held(21, "archive")]
+    )
+    body = answer(cards, limit=0)
+    assert group(body, "waiting-on-me")["count"] == 20
+    assert built == []
+    answer(cards, group="waiting-on-me", limit=0)
+    assert built == []
+
+
+def test_one_group_and_a_limit_build_only_what_is_returned() -> None:
+    cards, built = counted(
+        [held(n, "approve", entered=ago(minutes=n)) for n in range(1, 21)]
+        + [held(21, "archive")]
+    )
+    body = answer(cards, group="waiting-on-me", limit=3)
+    assert len(built) == 3 and built == ids(body, "waiting-on-me")
+    built.clear()
+    answer(cards, group="recently-done")
+    assert built == ["task-0021"]
