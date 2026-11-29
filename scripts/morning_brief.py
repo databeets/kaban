@@ -18,9 +18,11 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+UTC = timezone.utc
 
 DEFAULT_URL = "http://127.0.0.1:4180"
 DEFAULT_LIMIT = 10
@@ -146,7 +148,7 @@ def fetch_kaban_state(
             parsed = json.loads(body) if body else None
             if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
                 detail = f" ({parsed['error']})"
-        except OSError, ValueError:
+        except (OSError, ValueError):
             detail = ""
         return None, [], f"HTTP {exc.code} {exc.reason}{detail}"
     except urllib.error.URLError as exc:
