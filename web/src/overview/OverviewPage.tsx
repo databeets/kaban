@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Card, OverviewEntry } from "../api/types";
 import { blockersWith } from "../board/derive";
-import { idNumber } from "../board/format";
 import type { WaitingIndex } from "../boards/waiting";
 import { lanesOfKind } from "../workflow/rules";
 import { addressAdvice, useDeps } from "../app/deps";
@@ -46,9 +45,8 @@ export function waitsOnOf(
     return lane !== undefined && known.has(lane) ? lane : undefined;
   };
   return {
-    on: blockersWith(card, laneOf, lanesOfKind(workflow, "done")).map((blocker) =>
-      idNumber(blocker.id),
-    ),
+    // Full ids: on the overview the card's board is not on screen, and the spec names each id.
+    on: blockersWith(card, laneOf, lanesOfKind(workflow, "done")).map((blocker) => blocker.id),
     unknown: false,
   };
 }
@@ -141,9 +139,15 @@ export function OverviewPage({
   const now = useNow();
   const { snapshot, request } = useOverview({ live, openSeq, bus });
   const { answer, status, failure } = snapshot;
-  const [asked, setAsked] = useState<(Asked & { workflow: Workflow; button: HTMLElement }) | null>(
-    null,
-  );
+  const [asked, setAsked] = useState<
+    | (Asked & {
+        workflow: Workflow;
+        button: HTMLElement;
+        /** Where the board's cards are, read for this confirmation when the page held none. */
+        lanes?: WaitingIndex[string];
+      })
+    | null
+  >(null);
   /** Decisions in flight, by entry key. */
   const [pending, setPending] = useState<Record<string, true>>({});
   /**
@@ -297,14 +301,36 @@ export function OverviewPage({
     if (workflow === null || locked) return;
     if (!moveTargets(workflow, card.lane, card.previous_lane).includes(to)) return;
     if (asksFirst(workflow, card.lane)) {
-      setAsked({
-        board: card.board,
-        id: card.id,
-        from: card.lane,
-        to,
-        revision: card.revision,
-        workflow,
-        button,
+      const ask = (lanes?: WaitingIndex[string]) => {
+        setAsked({
+          board: card.board,
+          id: card.id,
+          from: card.lane,
+          to,
+          revision: card.revision,
+          workflow,
+          button,
+          ...(lanes === undefined ? {} : { lanes }),
+        });
+      };
+      // Its Blocked sentence needs where the card's dependencies are: when the page does not hold
+      // that board's cards yet, it reads them before it asks, so the sentence is right.
+      if (card.depends_on.length === 0 || cardLanes[card.board] !== undefined) {
+        ask();
+        return;
+      }
+      void client.listCards(card.board).then((result) => {
+        if (!alive.current) return;
+        ask(
+          result.ok
+            ? Object.fromEntries(
+                result.value.map((item) => [
+                  item.id,
+                  { lane: item.lane, revision: item.revision, stamp: 0 },
+                ]),
+              )
+            : undefined,
+        );
       });
       return;
     }
@@ -319,7 +345,7 @@ export function OverviewPage({
     const from = asked.workflow.lanes.find((lane) => lane.slug === asked.from);
     const to = asked.workflow.lanes.find((lane) => lane.slug === asked.to);
     if (entry !== undefined && from !== undefined && to !== undefined) {
-      const waits = waitsOnOf(entry.card, asked.workflow, cardLanes[asked.board]);
+      const waits = waitsOnOf(entry.card, asked.workflow, cardLanes[asked.board] ?? asked.lanes);
       const back = () => {
         if (asked.button.isConnected && !asked.button.hasAttribute("disabled")) {
           asked.button.focus();

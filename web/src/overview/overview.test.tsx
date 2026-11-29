@@ -508,10 +508,11 @@ describe("decisions in the list", () => {
     const confirmText = async (server: FakeServer) => {
       await open(server);
       await userEvent.click(screen.getByRole("button", { name: `Move ${A} to Implement` }));
+      await settle(4);
       return screen.getByRole("dialog").textContent;
     };
 
-    test("names the dependencies not yet done", async () => {
+    test("names the dependencies not yet done, by their ids, and sends nothing", async () => {
       const text = await confirmText(
         servers([
           onBuild(A, "approve", { depends_on: [V, E] }),
@@ -519,7 +520,7 @@ describe("decisions in the list", () => {
           onBuild(E, "archive"),
         ]),
       );
-      expect(text).toContain("It waits in Blocked until 0002 reach Archive.");
+      expect(text).toContain("It waits in Blocked until task-0002 reach Archive.");
     });
 
     test("says nothing of Blocked when every dependency is done", async () => {
@@ -529,9 +530,20 @@ describe("decisions in the list", () => {
       expect(text).not.toContain("Blocked");
     });
 
-    test("while the board's cards cannot be read, says that it may wait in Blocked", async () => {
+    test("when the page does not hold the board's cards yet, it reads them before it asks", async () => {
       const server = servers([onBuild(A, "approve", { depends_on: [V] }), onBuild(V, "implement")]);
       server.failNext("listCards", { ok: false, kind: "unreachable" });
+      const text = await confirmText(server);
+      expect(text).toContain("It waits in Blocked until task-0002 reach Archive.");
+      expect(server.callsOf("listCards").filter((call) => call.board === "build")).toHaveLength(2);
+      expect(server.count("moveCard")).toBe(0);
+    });
+
+    test("when they cannot be read, it says that the card may wait in Blocked", async () => {
+      const server = servers([onBuild(A, "approve", { depends_on: [V] }), onBuild(V, "implement")]);
+      // The reads on connecting (build, then docs), and the read before the confirmation.
+      for (let n = 0; n < 3; n += 1)
+        server.failNext("listCards", { ok: false, kind: "unreachable" });
       const text = await confirmText(server);
       expect(text).toContain("It has dependencies, so it may wait in Blocked");
     });
