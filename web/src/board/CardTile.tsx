@@ -122,6 +122,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
   // A card that waits on an answer says so, from the list's `open_questions` (absent: none).
   const openQuestions = card.open_questions?.length ?? 0;
   const sideways = card.goal === "sideways";
+  const isOpen = api.openCardId === card.id;
   const classes = [
     "card",
     sideways ? "sideways" : "",
@@ -130,6 +131,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
     showBlockers ? "blocked" : "",
     moving ? "is-moving" : "",
     marker !== undefined ? "is-fresh" : "",
+    isOpen ? "is-open" : "",
     api.dnd.draggingId === card.id || api.confirmingId === card.id ? "is-source" : "",
     api.flashId === card.id ? "is-live" : "",
     card.goal !== null && !sideways ? goalClass(card.goal) : "",
@@ -226,7 +228,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
           )
           .join(", ")}.`
       : "",
-    "Enter opens the card.",
+    isOpen ? "Panel open. Enter closes the card." : "Enter opens the card.",
     noMoves ? `No moves allowed from ${view.nameOf(lane)}.` : "",
     !locked && !moving && !noMoves
       ? "Shift with the left or right arrow moves it to the neighbouring lane, or use its move control."
@@ -241,6 +243,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
       tabIndex={0}
       aria-label={`${card.id} ${card.title}`}
       data-card-id={card.id}
+      data-open={isOpen ? "true" : undefined}
       data-moving={moving ? "true" : undefined}
       data-marker={marker?.kind}
       onKeyDown={onKeyDown}

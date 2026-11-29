@@ -57,20 +57,21 @@ function sendBackOf(
   return { slug: previous, name: view.nameOf(previous) };
 }
 
-const TABBABLE =
-  'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
-
 /** A message that is news to the person, said at once, or a status that waits to be read. */
 const URGENT: ReadonlySet<Notice["kind"]> = new Set(["unreachable", "gone", "refused", "hand"]);
 
-/** True while the access token dialog is open; it then holds the keyboard, Escape included. */
-function tokenDialogOpen(): boolean {
-  return document.querySelector("dialog.token-dialog") !== null;
+const HIGHER_OVERLAY =
+  'dialog.token-dialog, dialog.workflow-dialog, dialog.confirm, .move-menu, [role="listbox"]';
+
+/** True while a higher-priority modal, menu, or listbox is open; Escape belongs to it first. */
+function higherOverlayOpen(): boolean {
+  return document.querySelector(HIGHER_OVERLAY) !== null;
 }
 
 /**
- * The card panel: a modal dialog over the board that shows one card, edits it and saves. It is
- * drawn into `root`, outside the part of the page made inert while it is open.
+ * The card panel: a non-modal side panel over the board that shows one card, edits it and saves.
+ * It is drawn into `root`, outside `.app` so shell modals can mark both `.app` and `#panel-root`
+ * inert independently.
  */
 export function CardPanel({
   id,
@@ -82,7 +83,10 @@ export function CardPanel({
   locked,
   canMove,
   askSeq,
+  askTargetLabel = null,
   onClose,
+  onConfirmDiscard,
+  onCancelAsk,
   onMove,
   root,
   comments,
@@ -101,9 +105,15 @@ export function CardPanel({
   locked: boolean;
   /** The board holds the card and no move of it waits. */
   canMove: boolean;
-  /** Counts up when going back asked to close the panel. */
+  /** Counts up when a close, switch, or back navigation asks before discarding unsaved changes. */
   askSeq: number;
+  /** Target label shown in `.pn-ask` when switching away from a dirty card, or null when closing. */
+  askTargetLabel?: string | null;
   onClose: () => void;
+  /** Confirms discarding unsaved changes (executes pending switch or closes the panel). */
+  onConfirmDiscard?: () => void;
+  /** Clears any pending switch/close intent when keeping edits or cancelling the prompt. */
+  onCancelAsk?: () => void;
   /**
    * Moves the card, based on the revision the panel last read. `focusBack` takes the focus when
    * the move (or its confirmation) ends, instead of the panel's move control.
@@ -141,30 +151,11 @@ export function CardPanel({
     }
   }, [state.problemSeq]);
 
-  // Tab goes round: from the last control reachable (the panel's, and the notices') to the first,
-  // and back. The board is inert, so without this the focus would leave the page's own controls
-  // for the browser's, and on the way be on nothing. Two guards at the panel's edges catch the
-  // focus and put it at the other end, whatever the browser's rules for Tab are.
   const panelBox = useRef<HTMLDivElement>(null);
-  const reachable = () =>
-    [...document.querySelectorAll<HTMLElement>(TABBABLE)].filter(
-      (element) =>
-        element.closest("[inert]") === null &&
-        !element.hasAttribute("disabled") &&
-        element.getAttribute("data-trap") === null,
-    );
-  const leaveByGuard = (edge: "start" | "end", from: EventTarget | null) => {
-    const all = reachable();
-    const inside =
-      panelBox.current !== null && from instanceof Node && panelBox.current.contains(from);
-    const target =
-      edge === "end"
-        ? all[0]
-        : inside
-          ? all.at(-1)
-          : all.find((element) => panelBox.current?.contains(element) === true);
-    target?.focus();
-  };
+  const askingRef = useRef(asking);
+  useEffect(() => {
+    askingRef.current = asking;
+  }, [asking]);
 
   // `Save` is disabled while it waits and once it is done; the focus it had must not be left on a
   // control that takes no keys, so Escape and the rest keep working.
@@ -180,14 +171,13 @@ export function CardPanel({
     }
   }, [panel.canSave, moveDisabled]);
 
-  // Escape with the focus on a notice's control, outside the panel, still means the panel.
+  // Escape anywhere on the page (board, top bar, notices) closes the panel unless a higher-priority
+  // overlay or inner control already handled it.
   const escapeRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      // The access token dialog lies above the panel: Escape is that dialog's while it is open.
-      if (tokenDialogOpen()) return;
-      if (!(event.target instanceof Element) || event.target.closest(".notices") === null) return;
+      if (higherOverlayOpen()) return;
       event.preventDefault();
       escapeRef.current();
     };
@@ -198,12 +188,17 @@ export function CardPanel({
   }, []);
 
   const ask = () => {
-    const active = document.activeElement;
-    askedFrom.current = active instanceof HTMLElement ? active : null;
+    if (!askingRef.current) {
+      const active = document.activeElement;
+      askedFrom.current =
+        active instanceof HTMLElement && panelBox.current?.contains(active) === true
+          ? active
+          : null;
+    }
     setAsking(true);
   };
 
-  // Going back with unsaved changes comes here as a request to ask.
+  // External close/switch/back requests with unsaved changes come here as a request to ask.
   const seen = useRef(askSeq);
   useEffect(() => {
     if (askSeq !== seen.current) {
@@ -214,17 +209,19 @@ export function CardPanel({
 
   useEffect(() => {
     if (asking) keepButton.current?.focus();
-  }, [asking]);
+  }, [asking, askSeq]);
 
   const keepEditing = () => {
     setAsking(false);
+    onCancelAsk?.();
     const back = askedFrom.current;
     askedFrom.current = null;
-    if (back?.isConnected === true) back.focus();
+    if (back?.isConnected === true && panelBox.current?.contains(back) === true) back.focus();
     else heading.current?.focus();
   };
 
   const requestClose = () => {
+    onCancelAsk?.();
     if (closeAsks) ask();
     else onClose();
   };
@@ -237,7 +234,7 @@ export function CardPanel({
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented || tokenDialogOpen()) return;
+    if (event.key !== "Escape" || event.defaultPrevented || higherOverlayOpen()) return;
     event.preventDefault();
     event.stopPropagation();
     if (asking) keepEditing();
@@ -379,15 +376,20 @@ export function CardPanel({
                 }
               }}
             >
-              <p id={askId}>You have unsaved changes. Discard them and close this card?</p>
+              <p id={askId}>
+                {askTargetLabel !== null
+                  ? `You have unsaved changes. Discard them and open ${askTargetLabel}?`
+                  : "You have unsaved changes. Discard them and close this card?"}
+              </p>
               <div className="pn-acts">
-                <button type="button" className="btn" onClick={onClose}>
+                <button type="button" className="btn" onClick={onConfirmDiscard ?? onClose}>
                   Discard
                 </button>
                 <button
                   type="button"
                   className="btn primary"
                   ref={keepButton}
+                  aria-describedby={askId}
                   onClick={keepEditing}
                 >
                   Keep editing
@@ -451,21 +453,11 @@ export function CardPanel({
       className="panel"
       ref={panelBox}
       role="dialog"
-      aria-modal="true"
       aria-labelledby={headingId}
       tabIndex={-1}
       data-card-panel={id}
       onKeyDown={onKeyDown}
     >
-      <span
-        className="pn-trap"
-        tabIndex={0}
-        aria-hidden="true"
-        data-trap="start"
-        onFocus={(event) => {
-          leaveByGuard("start", event.relatedTarget);
-        }}
-      />
       <header className="pn-head">
         <h2 id={headingId} ref={heading} tabIndex={-1} data-panel-heading="">
           <span className="mono pn-id">{id}</span>
@@ -476,15 +468,6 @@ export function CardPanel({
         </button>
       </header>
       {body}
-      <span
-        className="pn-trap"
-        tabIndex={0}
-        aria-hidden="true"
-        data-trap="end"
-        onFocus={(event) => {
-          leaveByGuard("end", event.relatedTarget);
-        }}
-      />
     </div>,
     root,
   );

@@ -56,8 +56,11 @@ export function Board({
   stamp,
   openCardId,
   askSeq,
+  askTargetLabel = null,
   onOpenCard,
   onCloseCard,
+  onConfirmDiscard,
+  onCancelAsk,
   onDirtyChange,
   panelOnly = false,
 }: {
@@ -82,10 +85,14 @@ export function Board({
   stamp: () => number;
   /** The card whose panel is open, if any. */
   openCardId: string | null;
-  /** Counts up when going back asked to close a panel with unsaved changes. */
+  /** Counts up when a close, switch, or back navigation asks before discarding unsaved changes. */
   askSeq: number;
+  /** Target label shown in `.pn-ask` when switching away from a dirty card, or null when closing. */
+  askTargetLabel?: string | null;
   onOpenCard: (id: string) => void;
   onCloseCard: () => void;
+  onConfirmDiscard?: () => void;
+  onCancelAsk?: () => void;
   onDirtyChange: (dirty: boolean) => void;
   /**
    * Over the overview: the board draws no lanes, only the open card's panel and its gate
@@ -571,6 +578,7 @@ export function Board({
     dnd,
     flashId,
     confirmingId: state.confirm?.id ?? null,
+    openCardId,
     requestMove,
     openCard: onOpenCard,
     jumpTo,
@@ -643,7 +651,8 @@ export function Board({
       dispatch({ type: "cardRead", card: listCardOf(card), now: clockSource.mono() });
     },
   };
-  // The panel lies over the board, drawn outside the part of the page made inert while it is open.
+  // The panel lies over the board in `#panel-root`, outside `.app` so shell modals can mark
+  // both `.app` and `#panel-root` inert independently.
   const panel =
     openCardId === null ? null : (
       <PanelHost
@@ -657,10 +666,13 @@ export function Board({
         locked={locked}
         moving={state.pending[openCardId] !== undefined}
         askSeq={askSeq}
+        askTargetLabel={askTargetLabel}
         sync={sync}
         movedRef={panelMoved}
         requestMove={requestMoveLatest}
         onClose={onCloseCard}
+        onConfirmDiscard={onConfirmDiscard ?? onCloseCard}
+        onCancelAsk={onCancelAsk ?? (() => undefined)}
         onDirtyChange={onDirtyChange}
         root={panelRoot}
         bus={bus}

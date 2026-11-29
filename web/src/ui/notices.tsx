@@ -76,17 +76,23 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
               aria-label="Close notice"
               title="Close"
               onClick={() => {
-                // The close button is about to go: put the focus back where it was, on the same
-                // card if its element was replaced meanwhile.
+                // The close button is about to go: put the focus back where it was, on the open
+                // panel's heading for the same card when its trigger unmounted, or on the card tile.
                 const { element, cardId } = notice;
+                const panelHeading =
+                  cardId === null
+                    ? null
+                    : (document
+                        .querySelector(`[data-card-panel="${cardId.replace(/["\\]/g, "\\$&")}"]`)
+                        ?.querySelector<HTMLElement>("[data-panel-heading]") ?? null);
                 const target =
                   element?.isConnected === true
                     ? element
-                    : cardId === null
-                      ? null
-                      : document.querySelector<HTMLElement>(cardSelector(cardId));
-                // A card of the board is out of reach while a card panel is open (the board is
-                // inert then): the panel's heading takes the focus instead.
+                    : (panelHeading ??
+                      (cardId === null
+                        ? null
+                        : document.querySelector<HTMLElement>(cardSelector(cardId))));
+                // A card of the board may be inert while a modal is open: fall back to the panel's heading.
                 const reachable = target !== null && target.closest("[inert]") === null;
                 (reachable
                   ? target

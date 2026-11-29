@@ -32,14 +32,17 @@ const goBack = async () => {
 };
 
 describe("opening a card", () => {
-  test("a click on the title opens a dialog named by the id and the title", async () => {
+  test("a click on the title opens a non-modal dialog named by the id and the title", async () => {
     const { user } = await open();
     await user.click(within(card(A)).getByText("Pick a store"));
     await settle();
     const dialog = screen.getByRole("dialog");
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.getAttribute("aria-modal")).toBeNull();
     const name = screen.getByRole("dialog", { name: /^task-0001 Pick a store/ });
     expect(name).toBe(dialog);
+    expect(card(A).getAttribute("data-open")).toBe("true");
+    expect(card(A).classList.contains("is-open")).toBe(true);
+    expect(card(B).getAttribute("data-open")).toBeNull();
   });
 
   test("a click on the move control opens its list of lanes and no dialog", async () => {
@@ -117,38 +120,139 @@ describe("opening a card", () => {
   });
 });
 
-describe("the panel is modal", () => {
-  test("the board behind is inert, the panel and the notices are not", async () => {
+describe("the panel is non-modal", () => {
+  test("the board behind stays interactive (not inert), and .app.has-panel is set", async () => {
     const { user } = await open();
     await user.click(within(card(A)).getByText("Pick a store"));
     await settle();
     const app = document.querySelector(".app");
-    expect(app?.hasAttribute("inert")).toBe(true);
+    expect(app?.hasAttribute("inert")).toBe(false);
+    expect(app?.classList.contains("has-panel")).toBe(true);
     expect(panel()?.closest("[inert]")).toBeNull();
     expect(screen.getByRole("region", { name: "Notices" }).closest("[inert]")).toBeNull();
     expect(document.querySelector("[role=status]")?.closest("[inert]")).toBeNull();
-    // The panel is not inside the app, so it is not made inert with it.
     expect(app?.contains(panel())).toBe(false);
   });
 
-  test("N does not open the composer while a panel is open", async () => {
+  test("N and / stay suppressed while a panel is open", async () => {
     const { user } = await open();
     card(A).focus();
     await user.keyboard("{Enter}");
     await settle();
     await user.keyboard("n");
     expect(screen.queryByRole("form", { name: "New card" })).toBeNull();
+    await user.keyboard("/");
+    expect(document.activeElement).not.toBe(
+      screen.getByRole("searchbox", { name: "Search cards" }),
+    );
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  test("the board is not inert again once the panel is closed", async () => {
+  test("clicking the open card again hides the panel, restores focus, and leaves no history entry", async () => {
     const { user } = await open();
     await user.click(within(card(A)).getByText("Pick a store"));
     await settle();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(window.location.pathname).toBe(`/boards/alpha/cards/${A}`);
+    await user.click(within(card(A)).getByText("Pick a store"));
     await waitFor(() => {
-      expect(document.querySelector(".app")?.hasAttribute("inert")).toBe(false);
+      expect(dialogs()).toEqual([]);
     });
+    expect(window.location.pathname).toBe("/boards/alpha");
+    expect(document.querySelector(".app")?.classList.contains("has-panel")).toBe(false);
+    expect(card(A).getAttribute("data-open")).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(card(A));
+    });
+    await goBack();
+    expect(dialogs()).toEqual([]);
+    expect(window.location.pathname).not.toContain("/cards/");
+  });
+
+  test("Enter on the already-open card closes its panel", async () => {
+    const { user } = await open();
+    card(A).focus();
+    await user.keyboard("{Enter}");
+    await settle();
+    expect(screen.getByRole("dialog", { name: /^task-0001/ })).toBeTruthy();
+    card(A).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(dialogs()).toEqual([]);
+    });
+    expect(window.location.pathname).toBe("/boards/alpha");
+    expect(document.activeElement).toBe(card(A));
+  });
+
+  test("clicking a different card switches the panel directly and replaces the card history entry", async () => {
+    const { user } = await open();
+    await user.click(within(card(A)).getByText("Pick a store"));
+    await settle();
+    expect(screen.getByRole("dialog", { name: /^task-0001/ })).toBeTruthy();
+    expect(card(A).getAttribute("data-open")).toBe("true");
+
+    await user.click(within(card(B)).getByText("Other"));
+    await settle();
+    const dialogB = screen.getByRole("dialog", { name: /^task-0002 Other/ });
+    expect(dialogB).toBeTruthy();
+    expect(dialogs()).toHaveLength(1);
+    expect(window.location.pathname).toBe(`/boards/alpha/cards/${B}`);
+    expect(card(A).getAttribute("data-open")).toBeNull();
+    expect(card(B).getAttribute("data-open")).toBe("true");
+    expect(document.activeElement).toBe(within(dialogB).getByRole("heading", { level: 2 }));
+
+    // Going back returns directly to the board with no stale history entry for A.
+    await goBack();
+    await waitFor(() => {
+      expect(dialogs()).toEqual([]);
+    });
+    expect(window.location.pathname).toBe("/boards/alpha");
+  });
+
+  test("switching from A to B then re-clicking B returns to the board with no stale history entry", async () => {
+    const { user } = await open();
+    await user.click(within(card(A)).getByText("Pick a store"));
+    await settle();
+    await user.click(within(card(B)).getByText("Other"));
+    await settle();
+    await user.click(within(card(B)).getByText("Other"));
+    await waitFor(() => {
+      expect(dialogs()).toEqual([]);
+    });
+    expect(window.location.pathname).toBe("/boards/alpha");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(card(B));
+    });
+    await goBack();
+    expect(dialogs()).toEqual([]);
+    expect(window.location.pathname).not.toContain("/cards/");
+  });
+
+  test("deep link -> switch to B -> re-click B replaces paths with unchanged history length", async () => {
+    const { user } = await open(undefined, `/boards/alpha/cards/${A}`);
+    const before = window.history.length;
+    await user.click(within(card(B)).getByText("Other"));
+    await settle();
+    expect(window.location.pathname).toBe(`/boards/alpha/cards/${B}`);
+    expect(window.history.length).toBe(before);
+    await user.click(within(card(B)).getByText("Other"));
+    await settle();
+    expect(dialogs()).toEqual([]);
+    expect(window.location.pathname).toBe("/boards/alpha");
+    expect(window.history.length).toBe(before);
+  });
+
+  test("WorkflowModal still marks both .app and #panel-root inert while a card panel is open", async () => {
+    const { user } = await open();
+    await user.click(within(card(A)).getByText("Pick a store"));
+    await settle();
+    await user.click(screen.getByRole("button", { name: "View workflow" }));
+    expect(document.querySelector(".app")?.hasAttribute("inert")).toBe(true);
+    expect(document.getElementById("panel-root")?.hasAttribute("inert")).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(document.querySelector(".app")?.hasAttribute("inert")).toBe(false);
+    expect(document.getElementById("panel-root")?.hasAttribute("inert")).toBe(false);
+    // Card panel stayed open when Escape closed WorkflowModal.
+    expect(screen.getByRole("dialog", { name: /^task-0001/ })).toBeTruthy();
   });
 });
 

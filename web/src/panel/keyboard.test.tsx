@@ -62,48 +62,59 @@ describe("the panel by keyboard alone", () => {
   });
 });
 
-describe("Tab goes round inside the panel", () => {
-  test("from the last control to the first, and back with Shift", async () => {
+describe("Tab is not trapped inside the non-modal panel", () => {
+  test("no Tab-trap guards exist and Shift+Tab from Close reaches the board", async () => {
     const server = new FakeServer([board("alpha")], [makeCard({ id: A })]);
     await renderApp(server, { path: `/boards/alpha/cards/${A}` });
     await settle(8);
     const user = userEvent.setup();
     const dialog = screen.getByRole("dialog");
+    expect(dialog.querySelectorAll(".pn-trap")).toHaveLength(0);
     await user.type(within(dialog).getByLabelText("Goal"), "g2");
-    const save = within(dialog).getByRole("button", { name: "Save" });
     const close = within(dialog).getByRole("button", { name: "Close" });
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    close.focus();
+    await user.tab({ shift: true });
+    // Focus leaves the panel into the non-inert board instead of wrapping to Save.
+    expect(dialog.contains(document.activeElement)).toBe(false);
+    expect(document.querySelector(".app")?.contains(document.activeElement)).toBe(true);
+
     save.focus();
     await user.tab();
-    expect(document.activeElement).toBe(close);
-    await user.tab({ shift: true });
-    expect(document.activeElement).toBe(save);
+    expect(document.activeElement).not.toBe(close);
   });
 
-  test("the notices' controls are on the way round, and nothing of the board is", async () => {
+  test("the notices' controls remain reachable with Tab while a panel is open", async () => {
     const server = new FakeServer([board("alpha")], [makeCard({ id: A })]);
     await renderApp(server, { path: `/boards/alpha/cards/${A}` });
     await settle(8);
     const user = userEvent.setup();
     const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Goal"), "g2");
     server.failNext("moveCard", { ok: false, kind: "refused", status: 400, error: "nope" });
     await user.click(within(dialog).getByRole("button", { name: `Move ${A}` }));
     await user.click(within(dialog).getByRole("menuitem", { name: "Propose" }));
     await settle(8);
     const noticeClose = screen.getByRole("button", { name: "Close notice" });
-    within(dialog).getByRole("button", { name: "Save" }).focus();
-    await user.tab();
+    expect(noticeClose.closest("[inert]")).toBeNull();
+    noticeClose.focus();
     expect(document.activeElement).toBe(noticeClose);
   });
 });
 
 describe("the card's description on the board", () => {
-  test("says that Enter opens the card and names the keys that move it", async () => {
+  test("says Enter opens when closed and Panel open / Enter closes when open", async () => {
     const server = new FakeServer([board("alpha")], [makeCard({ id: A })]);
     await renderApp(server, { path: "/boards/alpha" });
-    const description = document.getElementById(tile().getAttribute("aria-describedby") ?? "");
-    expect(description?.textContent).toContain("Enter opens the card");
-    expect(description?.textContent).toContain("Shift");
-    expect(description?.textContent).not.toContain("move menu");
+    const user = userEvent.setup();
+    const description = () =>
+      document.getElementById(tile().getAttribute("aria-describedby") ?? "");
+    expect(description()?.textContent).toContain("Enter opens the card");
+    expect(description()?.textContent).toContain("Shift");
+    expect(description()?.textContent).not.toContain("move menu");
+
+    tile().focus();
+    await user.keyboard("{Enter}");
+    await settle(8);
+    expect(description()?.textContent).toContain("Panel open. Enter closes the card.");
   });
 });

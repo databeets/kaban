@@ -7,12 +7,23 @@ Lets the owner open any card of the shown board in a panel over the board, read 
 ## Requirements
 
 ### Requirement: Open a card with a click
-Clicking a card on the board anywhere except on one of its own controls (its move control, a dependency marker or a blocker) SHALL open the panel for that card. Dragging a card SHALL NOT open the panel.
+Clicking a card on the board anywhere except on one of its own controls (its move control, a dependency marker or a blocker) SHALL open the panel for that card when it is closed, close the panel when that same card is already open, or switch the open panel directly to the newly clicked card when a different card is open. Dragging a card SHALL NOT open, close, or switch the panel.
 
 #### Scenario: Click opens the panel
 - **GIVEN** card `<a>` titled `Pick a store` is in `Inbox`
 - **WHEN** the user clicks the title of `<a>`
 - **THEN** a dialog whose accessible name starts with `<a>` and contains `Pick a store` is shown
+- **AND** `<a>`'s tile is marked open
+
+#### Scenario: Clicking the open card again hides the panel
+- **GIVEN** the panel for `<a>` is open with no unsaved changes
+- **WHEN** the user clicks `<a>` again on the board
+- **THEN** the dialog is gone, the path is `/boards/alpha`, and focus returns to `<a>`
+
+#### Scenario: Clicking a different card switches the panel directly
+- **GIVEN** the panel for `<a>` is open with no unsaved changes and card `<b>` is shown on the board
+- **WHEN** the user clicks `<b>`
+- **THEN** the dialog for `<a>` is gone, a dialog whose accessible name starts with `<b>` is shown, the path is `/boards/alpha/cards/<b>`, and focus moves to `<b>`'s panel heading
 
 #### Scenario: Click on the move control does not open the panel
 - **GIVEN** card `<a>` is in `Inbox`
@@ -25,33 +36,39 @@ Clicking a card on the board anywhere except on one of its own controls (its mov
 - **THEN** `<a>` is moved as in `web-card-moves` and no dialog for `<a>` is shown
 
 ### Requirement: Open a card with the keyboard
-With keyboard focus on a card, Enter SHALL open the panel for that card. The card's move control SHALL still open its list of lanes with the keyboard.
+With keyboard focus on a card, Enter SHALL open the panel for that card when it is closed, close the panel when that same card is already open, or switch the panel to that card when a different card is open. The card's move control SHALL still open its list of lanes with the keyboard.
 
 #### Scenario: Enter opens the panel
 - **GIVEN** card `<a>` has keyboard focus
 - **WHEN** the user presses Enter
 - **THEN** a dialog whose accessible name starts with `<a>` is shown
 
+#### Scenario: Enter on the open card closes the panel
+- **GIVEN** the panel for `<a>` is open with no unsaved changes and card `<a>` has keyboard focus
+- **WHEN** the user presses Enter
+- **THEN** the dialog is gone and `<a>` keeps keyboard focus
+
 #### Scenario: The move control still works by keyboard
 - **GIVEN** card `<a>`'s control `Move <a>` has keyboard focus
 - **WHEN** the user presses Enter
 - **THEN** the list of lanes is shown and no dialog for `<a>` is shown
 
-### Requirement: The panel is a modal dialog
-The panel SHALL be exposed as a modal dialog whose accessible name starts with the card's id followed by its title. While it is open, the top bar, the lanes and their cards SHALL NOT be reachable with Tab or operable with the mouse, and the Notices region and the status region SHALL stay available.
+### Requirement: The panel is a non-modal side panel
+The panel SHALL be exposed as a non-modal dialog (`role="dialog"`, without `aria-modal="true"`) whose accessible name starts with the card's id followed by its title. While it is open, the top bar, the lanes, their cards, the Notices region, and the status region SHALL remain interactive and reachable with Tab (not marked `inert`). Single-key shortcuts `N` (new card) and `/` (search focus) SHALL stay suppressed while a card panel is open. Shell modal dialogs (`AccessTokenDialog` and `WorkflowModal`) SHALL still mark both the app shell and the card panel `inert` while open.
 
-#### Scenario: Tab stays in the panel
+#### Scenario: Board and panel stay interactive together
+- **GIVEN** the panel for `<a>` is open and card `<b>` is shown on the board
+- **WHEN** the user inspects the page and presses `N`
+- **THEN** the dialog for `<a>` does not have `aria-modal="true"`, the app shell is not `inert`, and no composer opens
+- **AND** clicking `<b>` replaces `<a>`'s panel with `<b>`'s panel
+
+#### Scenario: Tab reaches controls across the panel and the board
 - **GIVEN** the panel for `<a>` is open
-- **WHEN** the user presses Tab 40 times
-- **THEN** keyboard focus is at every step inside the dialog or inside the Notices region, and never on a card, a lane or a control of the top bar
-
-#### Scenario: The board behind does not react
-- **GIVEN** the panel for `<a>` is open and card `<b>` is shown behind it
-- **WHEN** the user clicks where `<b>` is shown, and then presses `N`
-- **THEN** the dialog for `<a>` is still the only dialog shown, the panel for `<b>` is not opened, and no composer opens
+- **WHEN** the user moves focus with Tab
+- **THEN** every control of the panel is reachable and keyboard focus is not trapped inside the panel
 
 ### Requirement: Focus when the panel opens and closes
-On opening, keyboard focus SHALL move to the panel's heading. When the panel closes, focus SHALL return to the card's tile if the board shows it, and otherwise to the control `New card`.
+On opening or switching to another card, keyboard focus SHALL move to the panel's heading. When the panel closes, focus SHALL return to the closed card's tile if the board shows it, and otherwise to the control `New card`.
 
 #### Scenario: Focus on opening
 - **GIVEN** card `<a>` has keyboard focus
@@ -69,7 +86,7 @@ On opening, keyboard focus SHALL move to the panel's heading. When the panel clo
 - **THEN** the control `New card` has keyboard focus
 
 ### Requirement: The open card is in the address
-While the panel is open, the path SHALL be `/boards/<key>/cards/<id>`, and opening the panel from the board SHALL add a history entry. Opening or reloading that path SHALL show board `<key>` with the panel open for card `<id>`. When board `<key>` does not exist, the page SHALL show `Board <key> not found` as for an unknown board, and no panel.
+While the panel is open, the path SHALL be `/boards/<key>/cards/<id>`, opening the panel from the board SHALL add one history entry, and switching directly from one open card to another SHALL replace that entry without adding another. Opening or reloading that path SHALL show board `<key>` with the panel open for card `<id>`. When board `<key>` does not exist, the page SHALL show `Board <key> not found` as for an unknown board, and no panel.
 
 #### Scenario: Path of an open card
 - **GIVEN** the user is on `/boards/alpha`
@@ -93,10 +110,15 @@ While the panel is open, the path SHALL be `/boards/<key>/cards/<id>`, and openi
 - **THEN** the page shows `Board nosuch not found`, no lane and no dialog
 
 ### Requirement: Back closes the panel
-Going back in the browser history while the panel is open and holds no unsaved changes SHALL close it and show `/boards/<key>`. Closing the panel in any way SHALL leave no history entry that opens it again: going back afterwards SHALL NOT show the panel.
+Going back in the browser history while the panel is open and holds no unsaved changes SHALL close it and show `/boards/<key>`, even after switching between multiple cards. Closing the panel in any way (re-clicking the open card, `Close`, Escape, or Back) SHALL leave no history entry that opens it or any previously switched card again: going back afterwards SHALL NOT show a panel.
 
 #### Scenario: Back closes the panel
 - **GIVEN** the user is on `/boards/alpha` and opened the panel for `<a>` with a click
+- **WHEN** the user goes back in the browser history
+- **THEN** no dialog is shown and the path is `/boards/alpha`
+
+#### Scenario: Back after switching cards returns directly to the board
+- **GIVEN** the user is on `/boards/alpha`, clicked `<a>`, and then clicked `<b>`
 - **WHEN** the user goes back in the browser history
 - **THEN** no dialog is shown and the path is `/boards/alpha`
 
@@ -106,7 +128,7 @@ Going back in the browser history while the panel is open and holds no unsaved c
 - **THEN** no dialog for `<a>` is shown
 
 ### Requirement: Close the panel
-The panel SHALL have a control named `Close`. `Close` and Escape SHALL close the panel without sending any request while it holds no unsaved changes. Escape SHALL first close whatever is open inside the panel (a list of suggestions, the move control's list of lanes, or a confirmation) and only then the panel.
+The panel SHALL have a control named `Close`. `Close`, re-clicking the open card, and Escape (whether focus is inside the panel, on the board, or in the Notices region) SHALL close the panel without sending any request while it holds no unsaved changes. Escape SHALL first close whatever higher-priority overlay or popup is open (shell modals, gate confirmation, move control menu, suggestion list, search input text, or unsaved-changes confirmation) and only then the panel.
 
 #### Scenario: Close without changes
 - **GIVEN** the panel for `<a>` is open and nothing was changed
@@ -120,12 +142,18 @@ The panel SHALL have a control named `Close`. `Close` and Escape SHALL close the
 - **AND** after a second Escape the dialog is gone
 
 ### Requirement: Closing with unsaved changes asks first
-Closing the panel by `Close`, Escape or going back while it holds unsaved changes SHALL instead show, within the page, a question containing `unsaved changes` with the controls `Discard` and `Keep editing`. `Discard` SHALL close the panel without sending anything. `Keep editing`, or Escape, SHALL keep the panel open with every field as typed and the card's path.
+Closing or switching away from the panel by `Close`, Escape, going back, clicking the open card again, clicking a different card, or navigating to another board or Overview while it holds unsaved changes SHALL instead show, within the page, a question containing `unsaved changes` with the controls `Discard` and `Keep editing`. `Discard` SHALL discard the edits without sending anything and complete the requested close or switch. `Keep editing`, or Escape, SHALL keep the current panel open with every field as typed and the card's path.
 
 #### Scenario: Close asks in the page
 - **GIVEN** the panel for `<a>` is open and the user typed `Draft` into `Goal`
 - **WHEN** the user activates `Close`
 - **THEN** the page shows text containing `unsaved changes` and controls `Discard` and `Keep editing`, and no browser dialog opens
+
+#### Scenario: Switching cards with unsaved changes asks first
+- **GIVEN** the panel for `<a>` is open and the user typed `Draft` into `Goal`
+- **WHEN** the user clicks card `<b>`
+- **THEN** the page shows text containing `unsaved changes` and `<b>` with controls `Discard` and `Keep editing`, and `<a>` remains open
+- **AND** activating `Discard` closes `<a>` without sending a `PATCH` and opens the panel for `<b>` at `/boards/alpha/cards/<b>`
 
 #### Scenario: Keep editing
 - **GIVEN** the question about unsaved changes is shown for `<a>` after the user typed `Draft` into `Goal`

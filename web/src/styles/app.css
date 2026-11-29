@@ -1049,6 +1049,10 @@ ul.cards:empty {
   border-style: dashed;
   box-shadow: none;
 }
+.card.is-open {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
 
 /* The card's move control */
 .move-btn {
@@ -1689,8 +1693,8 @@ dialog.token-dialog {
 }
 
 /* ---------- Card panel ---------- */
-/* A modal column over the right of the board, after the mock-up's drawer. It is drawn into
-   #panel-root, outside .app, which is inert while it is open. */
+/* A non-modal drawer over the right of the board, drawn into #panel-root outside .app so shell
+   modals can mark both .app and #panel-root inert independently. */
 .panel {
   position: fixed;
   top: 52px;
@@ -1949,6 +1953,12 @@ dialog.token-dialog {
 .pn-ask p {
   margin: 0;
 }
+@media (min-width: 761px) {
+  .app.has-panel .board,
+  .app.has-panel .overview-page {
+    padding-right: 504px;
+  }
+}
 @media (max-width: 760px) {
   .panel {
     left: 12px;
@@ -1959,13 +1969,6 @@ dialog.token-dialog {
   .panel .cf-field.half {
     grid-column: 1 / -1;
   }
-}
-.pn-trap {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 /* Comments in the card panel (add-card-comments) */
@@ -2458,6 +2461,10 @@ dialog.token-dialog {
 }
 .ov-entry:hover {
   background: var(--card-hover);
+}
+.ov-entry.is-open {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-soft);
 }
 .ov-top {
   display: flex;
