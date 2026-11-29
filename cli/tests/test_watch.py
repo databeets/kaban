@@ -233,8 +233,10 @@ UPDATED: dict[str, object] = {
     "actor": "agent:orchestrator",
     "fields": ["body", "goal"],
 }
-COMMENTED: dict[str, object] = {
-    "kind": "card.commented",
+# A kind this client does not know. It was `card.commented` until the
+# add-card-comments change made that one known (and printed).
+UNKNOWN: dict[str, object] = {
+    "kind": "card.archived",
     "board": "factory",
     "card": "task-0042",
 }
@@ -244,7 +246,7 @@ def mixed_stream(stand_in: MakeStandIn) -> StandIn:
     def script(write: Writer) -> None:
         write(b": open\n\n")
         write(message("card.moved", MOVED))
-        write(message("card.commented", COMMENTED))
+        write(message("card.archived", UNKNOWN))
         write(message("card.updated", UPDATED))
 
     return stand_in(Reply(200, content_type="text/event-stream", stream=script))
@@ -263,7 +265,7 @@ def test_an_edit_is_a_line_with_updated_where_a_move_has_its_old_lane(
         "2026-11-28T10:13:40Z", "factory", "task-0042", "updated", "propose",
         "agent:orchestrator", "body,goal",
     ]  # fmt: skip
-    assert result.out.count("\n") == 2  # nothing for the comment message
+    assert result.out.count("\n") == 2  # nothing for the unknown kind
 
 
 def test_json_lines_are_the_events_as_received_in_stream_order(

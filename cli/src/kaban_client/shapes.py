@@ -48,6 +48,9 @@ CARD = ("id", "lane", "title")
 EVENT = ("at", "board", "card", "lane", "actor")
 MOVED = "card.moved"
 UPDATED = "card.updated"
+COMMENTED = "card.commented"
+COMMENT = ("id", "kind", "author", "created", "text")
+COMMENT_EVENT = ("at", "board", "card", "comment", "comment_kind", "actor")
 
 
 def check_boards(body: JsonObject) -> JsonObject:
@@ -101,14 +104,19 @@ def check_card_with_body(body: JsonObject) -> JsonObject:
 
 
 def check_event(event_type: str, body: JsonObject) -> JsonObject:
-    """Check the data of a stream message of type `event_type` (`card.moved`
-    or `card.updated`): the keys that kind has, and that the data says the same
+    """Check the data of a stream message of type `event_type` (`card.moved`,
+    `card.updated` or `card.commented`): the keys that kind has (for a
+    comment, those its text line prints), and that the data says the same
     kind as the message, so a message cannot claim one kind and carry another."""
     # A move without `kind` is accepted, as before the key was relied on; an
     # edit has no such past, so a missing `kind` fails there.
     if body.get("kind", MOVED) != event_type:
         raise UnexpectedAnswer("a stream message is not the event it says it is")
-    if event_type == UPDATED:
+    if event_type == COMMENTED:
+        valid = _record(body, COMMENT_EVENT) and (
+            body["comment_kind"] != "answer" or isinstance(body.get("answers"), str)
+        )
+    elif event_type == UPDATED:
         fields = body.get("fields")
         valid = (
             _record(body, EVENT)
@@ -119,4 +127,27 @@ def check_event(event_type: str, body: JsonObject) -> JsonObject:
         valid = _record(body, EVENT, ("from",))
     if not valid:
         raise UnexpectedAnswer("a stream message is not a card event")
+    return body
+
+
+# Comments (add-card-comments)
+
+
+def check_comment(body: JsonObject) -> JsonObject:
+    """A comment: the keys the text output prints, and `answers` for an answer."""
+    if not _record(body, COMMENT, ("answers",)):
+        raise UnexpectedAnswer("the answer is not a comment")
+    if body["kind"] == "answer" and not isinstance(body["answers"], str):
+        raise UnexpectedAnswer("the answer is not a comment")
+    return body
+
+
+def check_comments(body: JsonObject) -> JsonObject:
+    comments = body.get("comments")
+    if not isinstance(comments, list):
+        raise UnexpectedAnswer("the answer has no list of comments")
+    for comment in comments:
+        if not isinstance(comment, dict):
+            raise UnexpectedAnswer("the answer has no list of comments")
+        check_comment(comment)
     return body

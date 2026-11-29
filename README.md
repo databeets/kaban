@@ -11,7 +11,8 @@ Stack: Python managed with `uv` (for now).
 - The backend, and a web board in `web/` (the app is described under "Web app" below).
 - Cards stored as Markdown files with YAML frontmatter.
 - An HTTP API over those cards.
-- A stream of `card.moved` events (create and move), `card.updated` events (edits) and `workflow.replaced` events, available live and by polling.
+- A stream of `card.moved` events (create and move), `card.updated` events (edits), `card.commented` events (comments) and `workflow.replaced` events, available live and by polling.
+- Comments on each card, with questions and their answers, kept in a file beside the card's file.
 - Lanes come from each board's workflow. A board without one has the default: seven lanes (Inbox, Propose, Approve, Implement, Verify, Needs input, Archive) and every move allowed to everyone.
 
 ## Planned layout
@@ -62,7 +63,7 @@ Create the `factory` board:
 curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"factory","name":"Factory","actor":"owner"}'
 ```
 
-Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST, PATCH or PUT with an `Origin` header needs a loopback origin (403); with actor identity on, a POST, PATCH or PUT in the API space needs a valid access token (401, or 503 when the tokens file cannot be used); a POST, PATCH or PUT must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400). With identity on, an `actor` in the body that is not the token's actor is refused next (403). After that come the board workflow's rules (see "Board workflows": for a move, 409 when no transition allows it, then 403 for the wrong kind of actor; for a replacement, 403 for an actor who is not an owner, then 409 for lanes that hold cards), and last the other conflicts (409 for a stale `revision` or a file changed by hand).
+Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST, PATCH or PUT with an `Origin` header needs a loopback origin (403); with actor identity on, a POST, PATCH or PUT in the API space needs a valid access token (401, or 503 when the tokens file cannot be used); a POST, PATCH or PUT must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400; for a comment, that includes an answer naming no question of the card). With identity on, an `actor` in the body that is not the token's actor is refused next (403). After that come the board workflow's rules (see "Board workflows": for a move, 409 when no transition allows it, then 403 for the wrong kind of actor; for a replacement, 403 for an actor who is not an owner, then 409 for lanes that hold cards), and last the other conflicts (409 for a stale `revision`, a file changed by hand, or for a comment a question already answered or a card whose comments are full).
 
 The generated API description is at `http://127.0.0.1:4100/api/openapi.json` and a page to try it at `http://127.0.0.1:4100/api/docs`.
 
@@ -94,6 +95,41 @@ An edit that changes nothing answers 200 and writes nothing. An edit that change
 If someone edits a card's file by hand while the server runs (or deletes it, or it stops being a readable regular file), a move or edit of that card answers `409` with an error and leaves the file alone. The server does not pick the change up while it runs. A restart loads it, but only if the file is still a valid card file: if the edit made it invalid, for example by adding a frontmatter key the server does not know (such as `colour: red`), the server refuses to start and names the file. Fix or remove that file, then start again. Reading a tolerant file is a later change.
 
 A card file made by hand for the id the server would use next is never overwritten: a create skips every id whose file exists in any board's `cards` folder, leaves that file unchanged, and does not use the skipped id later.
+
+### Comments, questions and answers
+
+Every card has a thread of comments, kept apart from the card's own fields. A comment is only ever added: it is never edited or removed. A question is a comment of kind `question`; an answer is a comment of kind `answer` that names the one question it answers. Comments are allowed on a card in any lane and from any actor; nothing is checked against the board's workflow, and asking a question moves nothing.
+
+Ask a question on `task-0001`, answer it, and list the card's comments:
+
+```
+curl -X POST localhost:4100/api/v1/boards/factory/cards/task-0001/comments -H 'Content-Type: application/json' -d '{"actor":"agent:writer","kind":"question","text":"Which store should it use?"}'
+curl -X POST localhost:4100/api/v1/boards/factory/cards/task-0001/comments -H 'Content-Type: application/json' -d '{"actor":"owner","kind":"answer","answers":"c1","text":"Use files."}'
+curl localhost:4100/api/v1/boards/factory/cards/task-0001/comments
+```
+
+Each answer is `201` with the comment, and the list is `{"comments": [...]}`, oldest first:
+
+```
+{"id":"c1","kind":"question","answers":null,"author":"agent:writer","created":"2026-11-28T10:00:00Z","text":"Which store should it use?"}
+```
+
+A comment without `kind` is a plain `comment`. Ids are `c1`, `c2`, ... per card, in the order added. `author` is the request's `actor` (with identity on, the token's actor) and `text` is kept exactly, with the card body's rules: tabs and line breaks are allowed, other control characters are not, and it must hold something other than white space. A comment does not change the card: its fields, `revision`, `updated` and its file stay as they were, so a comment never makes someone's edit stale.
+
+Every card the API returns carries `comment_count` and `open_questions`, the ids of its questions that have no answer yet, in the order they were asked:
+
+```
+curl localhost:4100/api/v1/boards/factory/cards/task-0001
+{"id":"task-0001", ..., "comment_count":2,"open_questions":[],"body":"..."}
+```
+
+Each added comment emits one `card.commented` event naming the card, its lane, the new comment's id and kind (`comment_kind`), the question it `answers`, the card's new `comment_count` and `open_questions`, and the actor. It carries no text: read the comments for that.
+
+Refusals: `404` for an unknown board or card; `400` for an invalid body or an answer that names no question of the card; `409` for a question that already has an answer, a card whose comments are full (500 comments, or 10,485,760 bytes of text in all), or a comments file changed by hand. A refused comment writes nothing and emits nothing.
+
+A card's comments live in `boards/<board>/cards/<id>.comments.jsonl`, beside the card's file, created with its first comment. It holds one JSON object per line, each exactly the comment as the API returns it, with the keys in the order `id`, `kind`, `answers`, `author`, `created`, `text`, and a line feed after each line. The server writes the whole file anew in one step for each comment and never touches the card's file for one.
+
+The same rule as for card files protects a comments file edited by hand: while the server runs, a comment on a card whose comments file was changed, deleted, replaced, or created by hand is refused with `409` and the file is left alone, and reads answer the comments the server already holds. The change is read at the next start. An invalid comments file (a line that is not a valid comment, ids that do not increase, a second answer to a question, more than 500 lines, a last line without its line feed), or a comments file for a card id that has no card file in the same folder, stops the server from starting with a message naming the file and the line; fix or remove it, then start again. An empty comments file is valid and holds no comments. A comments file larger than 33,554,432 bytes (32 MiB) also stops the start, without being read whole, and so does any visible file among a board's cards whose name ends in `.comments.jsonl` but does not begin with a card id. A comment on a card whose own card file was changed or deleted by hand while the server runs is refused with `409`, as an edit or a move of that card is, and nothing is written. Lines a person wrote are kept byte for byte when the server adds a line.
 
 ### The event stream and its ping
 
@@ -267,7 +303,7 @@ export KABAN_TOKEN_FILE=~/.config/kaban/owner-cli-token
 
 Prefer `KABAN_TOKEN_FILE`. Do not type a real token into an `export KABAN_TOKEN=...` line: the shell keeps it in its history file. `KABAN_TOKEN` is meant for a harness that sets the environment itself.
 
-The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`, `workflow replace`); reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
+The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`, `card comment`, `workflow replace`); reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
 
 Commands, with the board and actor taken from the settings above (examples are for a server on port 4100):
 
@@ -286,7 +322,11 @@ kaban card edit task-0001 --clear goal --clear depends-on --revision 2
 kaban card move task-0001 needs_input          # id, lane and revision
 kaban card move task-0001 approve --revision 3 # refused (exit 5) if the card has changed since
 kaban card wait task-0001 approve --timeout 600  # returns once the card is in the lane
-kaban watch                                    # one line per card move or edit, as they happen
+kaban card comment task-0001 --question --text "Which store should it use?"
+kaban card comment task-0001 --answers c1 --text "Use files."
+kaban card comment task-0001 --text-file - < notes.md
+kaban card comments task-0001                  # every comment, oldest first
+kaban watch                                    # one line per card move, edit or comment, as they happen
 kaban board create docs "Design reviews" --example document-review   # a board with a workflow
 kaban workflow show --board docs > docs.yaml   # the board's workflow as an editable file
 kaban workflow replace --board docs --workflow-file docs.yaml   # board and lane slugs
@@ -317,6 +357,16 @@ updated: 2026-11-28T10:12:03Z
 The button does nothing.
 ```
 
+`card comment` adds a comment to a card: a plain one, a question with `--question`, or with `--answers <comment id>` the answer to that question of the same card (not both). The text comes from exactly one of `--text` and `--text-file` (a path, or `-` for standard input), and is sent as it is; empty contents from `--text-file` are refused. It prints one line: the card's id, the new comment's id and its kind (such as `task-0001`, `c2` and `answer`, separated by tabs); with `--json`, the comment as the server answered it. Exit code 4 means no such card, 5 a question that already has its answer or a card whose comments are full, 1 any other refusal (such as an answer naming no question of the card). `card comments` needs no actor and prints each comment, oldest first: a header line with its id, time, author and kind, then `answers <id>` for an answer or `open` for a question without an answer, separated by tabs, then its whole text with each line indented by two spaces (line feeds and tabs kept, other control characters escaped as elsewhere), and an empty line between comments (the tabs are shown as spaces here):
+
+```
+c1  2026-11-28T10:00:00Z  agent:writer  question
+  Which store should it use?
+
+c2  2026-11-28T10:12:03Z  owner  answer  answers c1
+  Use files.
+```
+
 `card edit` changes only the fields it is given: `--title`, the field options of `card add`, `--body` or `--body-file` (a path, or `-` for standard input), and `--clear <field>`, repeatable, which empties an optional field (`goal`, `depends-on`, `ai-budget-usd`, `external-ref`, and the others of the field options; `_` may stand for `-`). Title and body cannot be cleared, and a field cannot be set and cleared in one command. Empty contents from `--body-file` are refused (an empty pipe would otherwise wipe a card's text); to empty a body on purpose, use `--body ""`. Every edit must say what it is based on, with exactly one of `--revision N` (refused with exit code 5 if the card is no longer at revision N) and `--latest` (the client reads the card and then writes). **`--latest` is checked only against a change between the client's own read and its write**, so an agent that read a card, decided, and then edits passes the revision it read with `--revision`, never `--latest`. An edit that changes nothing succeeds and says `unchanged`; the text line otherwise is the id, the lane and `revision <n>`. `card move` takes an optional `--revision N` in the same way.
 
 A conflict (exit code 5) from a stale revision carries the card as it is now: with `--json` the error object on standard error has a third key, `card`, holding the card as the server sent it, so a script can merge and retry; in text the line ends with `(the card is now at revision 4)`. A 409 without a `card` key means the card's file was changed by hand on the server, and no retry with a newer revision will help until that is sorted out.
@@ -326,7 +376,7 @@ $ kaban card edit task-0001 --title "Late" --revision 1 --json
 {"error":"...","status":409,"card":{"id":"task-0001","title":"Fix the login form","revision":4, ...}}
 ```
 
-`card add` also takes `--goal`, `--source`, `--repo`, `--change`, `--external-ref`, `--ai-budget-usd` and a repeatable `--depends-on`. Lane names are accepted in any letter case with `_` or a space for `-`, so `needs_input` and `"Needs input"` both mean `needs-input`; the server judges the result. `watch` prints a line for each edit too: the same first three columns as a move (time, board, card), then `updated` where a move has its old lane, then the lane, the actor and the changed field names joined by `,`; `cut -f5` is the lane for both. With `--json` it prints each event as received, so a script that read only moves must now branch on `kind` (`card.moved` or `card.updated`). `card wait` still ends only on a move. `watch` follows one board (`--board` or `KABAN_BOARD`) unless `--all-boards` is given, and ends with exit code 3 when the connection is lost, because the stream has no replay: restart it and read the card list again.
+`card add` also takes `--goal`, `--source`, `--repo`, `--change`, `--external-ref`, `--ai-budget-usd` and a repeatable `--depends-on`. Lane names are accepted in any letter case with `_` or a space for `-`, so `needs_input` and `"Needs input"` both mean `needs-input`; the server judges the result. `watch` prints a line for each edit too: the same first three columns as a move (time, board, card), then `updated` where a move has its old lane, then the lane, the actor and the changed field names joined by `,`; `cut -f5` is the lane for both. With `--json` it prints each event as received, so a script that read only moves must now branch on `kind` (`card.moved` or `card.updated`). `watch` prints a comment as the time, board and card, `commented` where a move has its old lane, the comment's id and kind, `answers <id>` for an answer (`-` otherwise) and the actor; with `--json`, `kind` is `card.commented`. `card wait` still ends only on a move. `watch` follows one board (`--board` or `KABAN_BOARD`) unless `--all-boards` is given, and ends with exit code 3 when the connection is lost, because the stream has no replay: restart it and read the card list again.
 
 #### Workflows from the command line
 
@@ -379,6 +429,8 @@ The board is a single-page app in `web/` (React, TypeScript and Vite). Node 26 a
 The board draws the lanes of each board's own workflow, read from `GET /api/v1/boards/<key>/workflow`, in the workflow's order and with its names. A board is drawn only once its workflow and its cards have been read; a failed read says so and offers `Retry`. A lane whose display is `rail` shows as a narrow rail with its name and card count, closed each time the board is shown, and opens on demand; a lane of kind `done` counts `<recent>/<total>` and hides cards older than a week. Such a lane lists its cards newest first by `updated` (highest card number first for equal times), also the older cards once shown; every other lane lists by card number. This order is the page's only: the API still lists cards by ascending card number. The app acts as the actor name `owner` and counts as the kind its workflow gives that name (`actors.owner` and `actors.dispatcher`; any other name is an agent), and it offers only the moves the workflow allows that kind: in each card's move control, as drop targets, and for Shift with an arrow key. A card with no allowed move has its move control disabled. Moving a card out of a `gate` lane asks first, except out of the lane `needs-input`. The waiting count on other boards counts each board's own `gate` lanes. When a board's workflow is replaced while it is open (the `workflow.replaced` event), the board redraws without a reload and keeps an open card panel, the composer's text (a start lane drawn as a rail is opened for it) and open rails. New cards land in the workflow's start lane. A server without `add-board-workflows` is not drawn.
 
 A card opens in a panel over the board: click it, or press Enter while it has keyboard focus. The panel shows all of the card, including its text, as plain text, and edits and saves it (`Save`, or Control or Command with Enter). The open card is part of the address, `/boards/<key>/cards/<id>`, so a reload or a pasted address shows the same card, and the browser's back button closes the panel. The panel needs a server with the change `add-card-read-and-edit` (reading and editing one card, the `revision` of a move, and `card.updated` events); an older server cannot read a card for it.
+
+Under the card's fields the panel shows its comments, oldest first, as plain text, and lets you add one (`Add comment`, or Control or Command with Enter in `New comment`). Each open question has an `Answer <id>` control; when the card is in a lane of kind `gate` and the board lets you move it back to the lane it came from, the answer can be sent together with that move (`Send answer and send back to <lane>`): the answer is saved first, then the move follows the panel's usual rules, including the confirmation for leaving a gate. A card with an open question shows `Question` on the board. Comments need a server with the change `add-card-comments`.
 
 ```
 npm ci

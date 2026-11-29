@@ -68,6 +68,8 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
   const blockers = view.blockersOf(card);
   const showBlockers = inBlocked && blockers.length > 0;
   const deps = view.dependenciesOf(card);
+  // A card that waits on an answer says so, from the list's `open_questions` (absent: none).
+  const openQuestions = card.open_questions?.length ?? 0;
   const sideways = card.goal === "sideways";
   const classes = [
     "card",
@@ -160,6 +162,8 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
   const description = [
     moving ? "This card is moving." : "",
     marker !== undefined ? `Marked ${marker.kind}.` : "",
+    openQuestions === 1 ? "Has an open question." : "",
+    openQuestions > 1 ? `Has ${String(openQuestions)} open questions.` : "",
     showBlockers
       ? `blocked by ${blockers
           .map((blocker) =>
@@ -196,6 +200,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
         </span>
         {!comfortable && card.goal !== null ? <span className="goal">{card.goal}</span> : null}
         {marker !== undefined ? <span className="fresh">{marker.kind}</span> : null}
+        {openQuestions > 0 ? <span className="question-tag">Question</span> : null}
         {moving ? <span className="moving-tag">moving</span> : null}
         <span className="sp" />
         <span className="pri">

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from kaban.comments import Comment, CommentThread
 from kaban.markdown_store import MarkdownStore
 from kaban.models import Board, Card
 from kaban.workflow import Workflow
@@ -70,6 +71,22 @@ class Store(Protocol):
         """Write the card. Raises `CardFileChanged` rather than overwrite a file
         that was changed from outside, and `CardIdTaken` rather than overwrite a
         file that exists for a new card's id; nothing is written then."""
+        ...
+
+    # Comments: a card's thread is kept apart from the card, and adding to it
+    # never changes the card or its file.
+
+    def comment_thread(self, board: str, card_id: str) -> CommentThread:
+        """The card's comments, oldest first; an empty thread when it has none."""
+        ...
+
+    def add_comment(self, board: str, card_id: str, comment: Comment) -> CommentThread:
+        """Add a comment to an existing card and return the new thread.
+
+        Applies the thread's rules (`UnknownQuestion`, `QuestionAnswered`,
+        `CommentsFull`), and raises `CommentsFileChanged` rather than overwrite
+        a comments file changed from outside; nothing is written then.
+        """
         ...
 
 

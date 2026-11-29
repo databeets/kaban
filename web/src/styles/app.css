@@ -974,6 +974,23 @@ ul.cards:empty {
   border-radius: 50%;
   background: var(--focus);
 }
+/* A card that waits on an answer to one of its questions (add-card-comments) */
+.question-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ask);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.question-tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: 2px solid var(--ask);
+  border-radius: 50%;
+}
 .moving-tag {
   font-size: 12px;
   font-weight: 600;
@@ -1835,4 +1852,138 @@ dialog.token-dialog {
   height: 1px;
   opacity: 0;
   pointer-events: none;
+}
+
+/* Comments in the card panel (add-card-comments) */
+.pn-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.pn-comments h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.pn-comments .pn-msg {
+  padding: 0;
+}
+.cm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cm-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  min-width: 0;
+}
+.cm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cm-head .sp {
+  flex: 1;
+}
+.cm-id {
+  color: var(--ink3);
+}
+.cm-author {
+  color: var(--ink2);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.cm-kind {
+  color: var(--ink2);
+}
+.cm-text {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cm-open-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cm-open {
+  color: var(--ask);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cm-none,
+.cm-note {
+  margin: 0;
+  color: var(--ink2);
+  font-size: 12px;
+}
+.cm-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--ink2);
+  overflow-wrap: anywhere;
+}
+.cm-failed p,
+.cm-notice {
+  margin: 0;
+}
+.cm-notice {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-left: 4px solid var(--bad);
+  background: color-mix(in srgb, var(--bad) 10%, var(--card));
+  color: var(--ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cm-new,
+.cm-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  min-width: 0;
+}
+.cm-new label,
+.cm-answer label {
+  color: var(--ink3);
+}
+.pn-comments textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--ink);
+  font: 13px/1.45 var(--sans);
+  padding: 6px 8px;
+}
+.pn-comments textarea[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.pn-comments textarea[readonly] {
+  background: var(--chip);
 }

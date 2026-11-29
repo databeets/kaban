@@ -130,8 +130,11 @@ def event_line(event: JsonObject) -> str:
     no `from`, shown as `-`. A `card.updated` event has the same first three
     columns, then `updated` where a move has its old lane (no lane is called
     that, so the column cannot be mistaken), the lane, who, and the names of
-    the changed fields joined by `,`. `cut -f5` is the lane for both."""
+    the changed fields joined by `,`. `cut -f5` is the lane for both. A
+    `card.commented` event: see `comment_event_columns`."""
     head = [_field(event, "at"), _field(event, "board"), _field(event, "card")]
+    if event.get("kind") == "card.commented":
+        return "\t".join(head + comment_event_columns(event))
     if event.get("kind") == "card.updated":
         names = ",".join(safe(name) for name in event["fields"])
         columns = ["updated", _field(event, "lane"), _field(event, "actor"), names]
@@ -143,6 +146,63 @@ def event_line(event: JsonObject) -> str:
             _field(event, "actor"),
         ]
     return "\t".join(head + columns)
+
+
+# Comments (add-card-comments)
+
+
+def comment_event_columns(event: JsonObject) -> list[str]:
+    """After the time, board and card of a `card.commented` event: `commented`
+    where a move has its old lane, the comment's id and kind, `answers <id>`
+    for an answer (`-` otherwise, so the columns stay put), and who."""
+    answers = "-"
+    if event.get("comment_kind") == "answer":
+        answers = f"answers {_field(event, 'answers')}"
+    return [
+        "commented",
+        _field(event, "comment"),
+        _field(event, "comment_kind"),
+        answers,
+        _field(event, "actor"),
+    ]
+
+
+def comment_added_line(card_id: str, comment: JsonObject) -> str:
+    """The card's id, the new comment's id and its kind."""
+    return f"{safe(card_id)}\t{_field(comment, 'id')}\t{_field(comment, 'kind')}"
+
+
+def comments_text(body: JsonObject) -> str:
+    """Each comment, oldest first: a header line, then its whole text with two
+    spaces before each line, and one empty line between comments. Line feeds
+    and tabs in a text are kept; every other unsafe character is escaped. No
+    comments print nothing."""
+    comments: list[JsonObject] = body["comments"]
+    answered = {c.get("answers") for c in comments if c.get("kind") == "answer"}
+    blocks = []
+    for comment in comments:
+        header = [
+            _field(comment, "id"),
+            _field(comment, "created"),
+            _field(comment, "author"),
+            _field(comment, "kind"),
+        ]
+        if comment.get("kind") == "answer":
+            header.append(f"answers {_field(comment, 'answers')}")
+        elif comment.get("kind") == "question" and comment.get("id") not in answered:
+            header.append("open")
+        text = safe(_field_text(comment), keep="\n\t").removesuffix("\n")
+        # The header is tab-separated, like every other text line; the text is indented.
+        lines = ["\t".join(header), *("  " + line for line in text.split("\n"))]
+        blocks.append("\n".join(lines) + "\n")
+    return "\n".join(blocks)
+
+
+def _field_text(comment: JsonObject) -> str:
+    text = comment.get("text")
+    if not isinstance(text, str):
+        raise UnexpectedAnswer("an answer lacks the field 'text'")
+    return text
 
 
 def sorted_boards(body: JsonObject) -> list[JsonObject]:

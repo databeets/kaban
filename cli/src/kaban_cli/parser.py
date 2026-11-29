@@ -25,7 +25,9 @@ commands:
   card edit ID                change a card (needs --revision N or --latest)
   card move ID LANE           move a card to a lane
   card wait ID LANE           wait until a card is in a lane
-  watch                       print card moves and edits as they happen
+  card comments ID            list a card's comments, questions and answers
+  card comment ID             add a comment (--question, or --answers C)
+  watch                       print card moves, edits and comments as they happen
   workflow show               print a board's workflow as YAML
   workflow replace            replace a board's workflow from a file or example
 
@@ -418,7 +420,9 @@ def build_parser() -> Parser:
     )
     card_wait.set_defaults(run=commands.card_wait)
 
-    watch = leaf(groups, "watch", "print card moves and edits as they happen")
+    _add_comment_commands(card_commands, leaf)
+
+    watch = leaf(groups, "watch", "print card moves, edits and comments as they happen")
     watch.add_argument(
         "--all-boards",
         action="store_true",
@@ -429,6 +433,49 @@ def build_parser() -> Parser:
     _add_workflow_commands(groups, leaf)
 
     return root
+
+
+# Comments (add-card-comments)
+
+COMMENT_DESCRIPTION = """\
+Add a comment to a card. With --question it is a question; with --answers C it
+is the answer to the question C of the same card. A question has at most one
+answer.
+
+The text comes from exactly one of --text and --text-file (- is stdin). Empty
+contents from --text-file are refused.
+"""
+
+
+def _add_comment_commands(
+    card_commands: argparse._SubParsersAction[Parser],
+    leaf: Callable[..., Parser],
+) -> None:
+    card_comments = leaf(
+        card_commands, "comments", "list a card's comments, oldest first"
+    )
+    card_comments.add_argument("id", help="card id")
+    card_comments.set_defaults(run=commands.card_comments)
+
+    card_comment = leaf(
+        card_commands,
+        "comment",
+        "add a comment, a question or an answer to a card",
+        description=COMMENT_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    card_comment.add_argument("id", help="card id")
+    card_comment.add_argument("--text", metavar="TEXT", help="the comment's text")
+    card_comment.add_argument(
+        "--text-file", metavar="PATH", help="read the text from a file; - is stdin"
+    )
+    card_comment.add_argument(
+        "--question", action="store_true", help="the comment is a question"
+    )
+    card_comment.add_argument(
+        "--answers", metavar="COMMENT", help="the id of the question this answers"
+    )
+    card_comment.set_defaults(run=commands.card_comment)
 
 
 def _add_workflow_commands(

@@ -96,7 +96,9 @@ def test_edits_and_moves_come_out_in_order_and_other_messages_do_not() -> None:
     raw = (
         message(moved, "card.moved")
         + b": a comment\n\n"
-        + message({"kind": "card.commented", "card": "task-1"}, "card.commented")
+        # Since add-card-comments `card.commented` is a known kind, so the
+        # message of a kind this client does not know is another one.
+        + message({"kind": "card.archived", "card": "task-1"}, "card.archived")
         + message(edited, "card.updated")
     )
     assert list(parse_events(lines(raw))) == [moved, edited]

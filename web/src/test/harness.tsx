@@ -7,7 +7,10 @@ import type {
   CardDetail,
   CardEdit,
   CardMovedEvent,
+  CardCommentedEvent,
   CardUpdatedEvent,
+  Comment,
+  CommentKind,
   StreamEvent,
   WorkflowReplacedEvent,
 } from "../api/types";
@@ -61,7 +64,9 @@ type Kind =
   | "moveCard"
   | "getCard"
   | "editCard"
-  | "getWorkflow";
+  | "getWorkflow"
+  | "listComments"
+  | "addComment";
 
 export interface Call {
   kind: Kind;
@@ -333,6 +338,9 @@ export class FakeServer {
         return { ok: true, value: this.detail(id) };
       });
     },
+    listComments: (board, id) => this.commentCalls.listComments(board, id),
+    addComment: (board, id, text, answers) =>
+      this.commentCalls.addComment(board, id, text, answers),
     editCard: (board, id, fields) => {
       this.calls.push({ kind: "editCard", board, id, revision: fields.revision, body: fields });
       return this.answer("editCard", () => {
@@ -362,6 +370,134 @@ export class FakeServer {
 
   /** The `card.updated` event of the latest edit made through `editCard`. */
   lastEvent: CardUpdatedEvent | null = null;
+
+  // Comments (add-card-comments)
+
+  /** The comments of each card by id, oldest first. */
+  comments: Record<string, Comment[]> = {};
+  /** The `card.commented` event of the latest comment added through `addComment`. */
+  lastCommentEvent: CardCommentedEvent | null = null;
+
+  commentsOf(id: string): Comment[] {
+    return this.comments[id] ?? [];
+  }
+
+  /** The ids of a card's questions without an answer, oldest first. */
+  openQuestionsOf(id: string): string[] {
+    const comments = this.commentsOf(id);
+    const answered = new Set(comments.map((comment) => comment.answers));
+    return comments
+      .filter((comment) => comment.kind === "question" && !answered.has(comment.id))
+      .map((comment) => comment.id);
+  }
+
+  /**
+   * Adds a comment as another client would, returning the event the stream would carry. The card
+   * in the list gets its comment keys as the server's would.
+   */
+  commentElsewhere(
+    id: string,
+    text: string,
+    options: { kind?: CommentKind; answers?: string; author?: string } = {},
+  ): CardCommentedEvent {
+    return this.addCommentTo(id, text, options.kind ?? "comment", options.answers ?? null, {
+      author: options.author ?? "agent:writer",
+    });
+  }
+
+  private addCommentTo(
+    id: string,
+    text: string,
+    kind: CommentKind,
+    answers: string | null,
+    { author }: { author: string },
+  ): CardCommentedEvent {
+    const card = this.cards.find((candidate) => candidate.id === id);
+    if (card === undefined) throw new Error(`no card ${id}`);
+    const list = this.commentsOf(id);
+    const last = list.at(-1);
+    const number = last === undefined ? 1 : Number(last.id.slice(1)) + 1;
+    const comment: Comment = {
+      id: `c${String(number)}`,
+      kind,
+      answers,
+      author,
+      created: `2026-01-02T00:00:${String(number % 60).padStart(2, "0")}Z`,
+      text,
+    };
+    this.comments[id] = [...list, comment];
+    card.comment_count = this.comments[id].length;
+    card.open_questions = this.openQuestionsOf(id);
+    return {
+      id: `evt-${id}-comment-${comment.id}`,
+      at: comment.created,
+      source: "board",
+      kind: "card.commented",
+      board: card.board,
+      card: id,
+      lane: card.lane,
+      comment: comment.id,
+      comment_kind: kind,
+      answers,
+      comment_count: card.comment_count,
+      open_questions: [...card.open_questions],
+      key: `${id}:comment:${comment.id}`,
+      actor: author,
+    };
+  }
+
+  private commentCalls: Pick<Client, "listComments" | "addComment"> = {
+    listComments: (board, id) => {
+      this.calls.push({ kind: "listComments", board, id });
+      return this.answer("listComments", () => {
+        if (!this.cards.some((card) => card.id === id && card.board === board)) {
+          return { ok: false, kind: "refused", status: 404, error: "card not found" };
+        }
+        return { ok: true, value: this.commentsOf(id).map((comment) => ({ ...comment })) };
+      });
+    },
+    addComment: (board, id, text, answers) => {
+      const body =
+        answers === undefined
+          ? { actor: "owner", text }
+          : { actor: "owner", kind: "answer", answers, text };
+      this.calls.push({ kind: "addComment", board, id, body });
+      return this.answer<Comment>("addComment", () => {
+        if (!this.cards.some((card) => card.id === id && card.board === board)) {
+          return { ok: false, kind: "refused", status: 404, error: "card not found" };
+        }
+        if (answers !== undefined) {
+          const question = this.commentsOf(id).find((comment) => comment.id === answers);
+          if (question === undefined || question.kind !== "question") {
+            return {
+              ok: false,
+              kind: "refused",
+              status: 400,
+              error: "answers: no such question on this card",
+            };
+          }
+          if (!this.openQuestionsOf(id).includes(answers)) {
+            return {
+              ok: false,
+              kind: "refused",
+              status: 409,
+              error: `question ${answers} already has an answer`,
+            };
+          }
+        }
+        this.lastCommentEvent = this.addCommentTo(
+          id,
+          text,
+          answers === undefined ? "comment" : "answer",
+          answers ?? null,
+          { author: "owner" },
+        );
+        const added = this.commentsOf(id).at(-1);
+        if (added === undefined) throw new Error("the comment was not added");
+        return { ok: true, value: { ...added } };
+      });
+    },
+  };
 }
 
 export const board = (key: string, name = key): Board => ({

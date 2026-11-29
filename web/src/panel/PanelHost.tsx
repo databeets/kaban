@@ -2,8 +2,10 @@ import { useEffect, useRef } from "react";
 import type { MutableRefObject } from "react";
 import type { Card } from "../api/types";
 import type { BoardView } from "../board/derive";
+import type { EventBus } from "../live/bus";
 import type { LaneSlug } from "../workflow/types";
 import { CardPanel } from "./CardPanel";
+import { useComments } from "./useComments";
 import { usePanelCard } from "./usePanelCard";
 import type { PanelSync } from "./usePanelCard";
 
@@ -27,6 +29,7 @@ export function PanelHost({
   onClose,
   onDirtyChange,
   root,
+  bus,
 }: {
   board: string;
   id: string;
@@ -41,10 +44,18 @@ export function PanelHost({
   askSeq: number;
   sync: PanelSync;
   movedRef: MutableRefObject<((card: Card) => void) | null>;
-  requestMove: (id: string, to: LaneSlug, keyboard: boolean, revision?: number) => void;
+  requestMove: (
+    id: string,
+    to: LaneSlug,
+    keyboard: boolean,
+    revision?: number,
+    focusBack?: HTMLElement,
+  ) => string | null;
   onClose: () => void;
   onDirtyChange: (dirty: boolean) => void;
   root: HTMLElement;
+  /** The page's events: the panel follows `card.commented` for its card. */
+  bus: EventBus;
 }) {
   const panel = usePanelCard({
     board,
@@ -56,7 +67,15 @@ export function PanelHost({
     sync,
     movedRef,
   });
-  const { dirty } = panel;
+  const comments = useComments({
+    board,
+    id,
+    bus,
+    locked,
+    cardGone: panel.state.phase === "gone",
+  });
+  // Typed comment or answer text asks before closing too, without counting as unsaved fields.
+  const dirty = panel.dirty || comments.typed;
   useEffect(() => {
     onDirtyChange(dirty);
     return () => {
@@ -93,10 +112,10 @@ export function PanelHost({
       canMove={boardCard !== undefined && !moving}
       askSeq={askSeq}
       onClose={onClose}
-      onMove={(lane, revision) => {
-        requestMove(id, lane, true, revision);
-      }}
+      onMove={(lane, revision, focusBack) => requestMove(id, lane, true, revision, focusBack)}
       root={root}
+      comments={comments}
+      closeAsks={dirty}
     />
   );
 }

@@ -115,26 +115,31 @@ def _body_text(args: argparse.Namespace) -> str | None:
     if args.body_file is None:
         text: str | None = args.body
         return text
+    return _read_text_file(args.body_file, "a body")
+
+
+def _read_text_file(path: str, what: str) -> str:
+    """The UTF-8 text of a file, `-` being standard input, as it is. Anything
+    unreadable, too long or not UTF-8 is a usage error, before a request."""
     try:
         # One byte more than the limit is read, to tell "at" from "over"
         # without ever holding more than that: a runaway pipe or a device file
         # must not grow the process until it dies.
-        if args.body_file == "-":
+        if path == "-":
             raw = sys.stdin.buffer.read(MAX_BODY_BYTES + 1)
         else:
-            with open(args.body_file, "rb") as file:
+            with open(path, "rb") as file:
                 raw = file.read(MAX_BODY_BYTES + 1)
     except OSError as error:
-        raise UsageError(f"cannot read {args.body_file}: {error.strerror}") from None
+        raise UsageError(f"cannot read {path}: {error.strerror}") from None
     if len(raw) > MAX_BODY_BYTES:
         raise UsageError(
-            f"{args.body_file} is longer than {MAX_BODY_BYTES} bytes, "
-            "the most a body can hold"
+            f"{path} is longer than {MAX_BODY_BYTES} bytes, the most {what} can hold"
         )
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
-        raise UsageError(f"{args.body_file} is not valid UTF-8 text") from None
+        raise UsageError(f"{path} is not valid UTF-8 text") from None
 
 
 # The optional card fields, named as the option's `args` attribute and as the
@@ -270,8 +275,8 @@ def card_wait(args: argparse.Namespace, env: Environment) -> None:
 
 
 def watch(args: argparse.Namespace, env: Environment) -> None:
-    """Print each `card.moved` and `card.updated` event as it arrives, until
-    interrupted.
+    """Print each `card.moved`, `card.updated` and `card.commented` event as it
+    arrives, until interrupted.
 
     It does not reconnect: the stream has no replay, so a quiet reconnect would
     hide a gap. A lost connection ends it with exit 3, and the caller starts it
@@ -286,6 +291,57 @@ def watch(args: argparse.Namespace, env: Environment) -> None:
                 output.print_result(event, args.json, output.event_line)
     except KeyboardInterrupt:
         return
+
+
+# Comments (add-card-comments)
+
+
+def card_comments(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    body = _client(args, env).list_comments(board, args.id)
+    if args.json:
+        output.print_json(body)
+    else:
+        output.print_text(output.comments_text(body))
+
+
+def _comment_kind(args: argparse.Namespace) -> tuple[str | None, str | None]:
+    """`kind` and `answers` to send: none for a plain comment."""
+    if args.question and args.answers is not None:
+        raise UsageError("a comment is a --question or --answers, not both")
+    if args.question:
+        return "question", None
+    if args.answers is not None:
+        return "answer", args.answers
+    return None, None
+
+
+def _comment_text(args: argparse.Namespace) -> str:
+    """The text from exactly one of `--text` and `--text-file`, as given."""
+    if (args.text is None) == (args.text_file is None):
+        raise UsageError("a comment needs exactly one of --text and --text-file")
+    if args.text_file is None:
+        text: str = args.text
+        return text
+    text = _read_text_file(args.text_file, "a comment")
+    if text == "":
+        # An agent harness whose pipe is empty would otherwise send nothing.
+        raise UsageError("--text-file gave no text")
+    return text
+
+
+def card_comment(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    kind, answers = _comment_kind(args)
+    text = _comment_text(args)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        comment = client.add_comment(board, args.id, actor, text, kind, answers)
+    output.print_result(
+        comment, args.json, lambda c: output.comment_added_line(args.id, c)
+    )
 
 
 # The workflow commands. A workflow is passed through whole: the client reads

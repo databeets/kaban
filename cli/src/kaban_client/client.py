@@ -24,6 +24,8 @@ from kaban_client.shapes import (
     check_card,
     check_card_with_body,
     check_cards,
+    check_comment,
+    check_comments,
     check_workflow,
     parse_json,
 )
@@ -147,6 +149,33 @@ class Client:
         if revision is not None:
             body["revision"] = revision
         return self._call("POST", path, body, check_card)
+
+    # Comments
+
+    def list_comments(self, board: str, card_id: str) -> JsonObject:
+        """A card's comments, oldest first."""
+        path = f"{self._card_path(board, card_id)}/comments"
+        return self._call("GET", path, None, check_comments)
+
+    def add_comment(
+        self,
+        board: str,
+        card_id: str,
+        actor: str | None,
+        text: str,
+        kind: str | None = None,
+        answers: str | None = None,
+    ) -> JsonObject:
+        """Add a comment; `kind` and `answers` are sent only when given, so a
+        plain comment is exactly `actor` and `text`."""
+        body: JsonObject = {**_actor(actor)}
+        if kind is not None:
+            body["kind"] = kind
+        if answers is not None:
+            body["answers"] = answers
+        body["text"] = text
+        path = f"{self._card_path(board, card_id)}/comments"
+        return self._call("POST", path, body, check_comment)
 
     # Events
 
