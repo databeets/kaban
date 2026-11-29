@@ -992,7 +992,8 @@ def test_a_write_answered_too_late_may_have_been_made(
     found = structured(one_call(stand, tool, arguments))
     assert found["status"] is None and len(stand.seen) == 1
     assert "may have been made" in found["hint"] and read in found["hint"]
-    assert "Try again" not in found["hint"]
+    lowered = found["hint"].lower()
+    assert "again" not in lowered and "retry" not in lowered
 
 
 def test_a_read_answered_too_late_keeps_its_hint(

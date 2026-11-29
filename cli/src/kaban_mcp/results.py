@@ -213,7 +213,7 @@ def refusal(tool: str, error: ApiRefused, all_boards: bool) -> JsonObject:
 # For a write whose request may have reached the server: what to read before
 # trying again, since the change may have been made.
 WRITE_CHECKS = {
-    "create_card": "list_cards, to see whether the card was created",
+    "create_card": "list_cards, then show_card, to see whether the card was created",
     "edit_card": "show_card, to see whether the card holds the change",
     "move_card": "show_card, to see the card's lane",
     "add_comment": "list_comments, to see whether the comment was added",
@@ -228,7 +228,7 @@ def unanswered_write_hint(tool: str) -> str:
     return (
         "The Kaban server did not answer in time, but it may have received "
         f"the request, so the change may have been made. Call {WRITE_CHECKS[tool]}"
-        " before deciding whether to make it again."
+        ", and decide from what it shows."
     )
 
 
