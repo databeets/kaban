@@ -53,7 +53,7 @@ interface BodyProps {
 
 /** The body of a lane of any kind that has no section of its own. */
 export function PlainBody({ lane, top, boardEmpty, target }: BodyProps) {
-  const { view } = useBoardApi();
+  const { view, filtering } = useBoardApi();
   const cards = view.lanes[lane.slug] ?? [];
   return (
     <div className="lane-b">
@@ -65,7 +65,11 @@ export function PlainBody({ lane, top, boardEmpty, target }: BodyProps) {
       ) : null}
       <CardList cards={cards} inBlocked={false} />
       {cards.length === 0 ? (
-        <EmptyNote lane={lane} first={lane.slug === view.workflow.start && boardEmpty} />
+        filtering ? (
+          <div className="empty slim">No matching cards</div>
+        ) : (
+          <EmptyNote lane={lane} first={lane.slug === view.workflow.start && boardEmpty} />
+        )
       ) : null}
     </div>
   );
@@ -77,7 +81,7 @@ export function PlainBody({ lane, top, boardEmpty, target }: BodyProps) {
  * blocked card or a blocked card is dragged over it.
  */
 export function AgentBody({ lane, top, boardEmpty, target }: BodyProps) {
-  const { view, dnd } = useBoardApi();
+  const { view, dnd, filtering } = useBoardApi();
   const [folded, setFolded] = useState(false);
   const work = view.work[lane.slug] ?? [];
   const blocked = view.blocked[lane.slug] ?? [];
@@ -104,7 +108,11 @@ export function AgentBody({ lane, top, boardEmpty, target }: BodyProps) {
         ) : null}
         <CardList cards={work} inBlocked={false} />
         {total === 0 ? (
-          <EmptyNote lane={lane} first={lane.slug === view.workflow.start && boardEmpty} />
+          filtering ? (
+            <div className="empty slim">No matching cards</div>
+          ) : (
+            <EmptyNote lane={lane} first={lane.slug === view.workflow.start && boardEmpty} />
+          )
         ) : null}
         {total > 0 && work.length === 0 ? (
           <div className="empty slim">Nothing workable: every card here waits on another card.</div>
@@ -172,7 +180,7 @@ export function AgentBody({ lane, top, boardEmpty, target }: BodyProps) {
 
 /** A lane of kind `done`: cards older than a week are hidden behind a toggle. */
 export function DoneBody({ lane, top, target }: BodyProps) {
-  const { view, olderShown, toggleOlder } = useBoardApi();
+  const { view, olderShown, toggleOlder, filtering } = useBoardApi();
   const recent = view.recent[lane.slug] ?? [];
   const older = view.older[lane.slug] ?? [];
   const showOlder = olderShown.has(lane.slug);
@@ -187,7 +195,11 @@ export function DoneBody({ lane, top, target }: BodyProps) {
         </div>
       ) : null}
       <CardList cards={shown} inBlocked={false} />
-      {shown.length === 0 ? <div className="empty slim">{wordingFor(lane).quiet}</div> : null}
+      {shown.length === 0 ? (
+        <div className="empty slim">
+          {filtering && older.length === 0 ? "No matching cards" : wordingFor(lane).quiet}
+        </div>
+      ) : null}
       {older.length > 0 ? (
         <button
           type="button"

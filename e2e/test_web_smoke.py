@@ -3,10 +3,63 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from playwright.sync_api import Locator, Page, expect
 
 from conftest import ServerHandle
+
+FACTORY_WORKFLOW: dict[str, Any] = {
+    "start": "inbox",
+    "lanes": [
+        {"slug": "backlog", "name": "Backlog", "kind": "queue", "display": "rail"},
+        {"slug": "inbox", "name": "Inbox", "kind": "queue"},
+        {
+            "slug": "propose",
+            "name": "Propose",
+            "kind": "agent",
+            "skill": "openspec-propose",
+            "runner": "planner",
+        },
+        {"slug": "approve", "name": "Approve", "kind": "gate"},
+        {
+            "slug": "implement",
+            "name": "Implement",
+            "kind": "agent",
+            "skill": "openspec-apply",
+            "runner": "sandboxed-builder",
+        },
+        {"slug": "verify", "name": "Verify", "kind": "gate"},
+        {"slug": "needs-input", "name": "Needs input", "kind": "gate"},
+        {"slug": "archive", "name": "Archive", "kind": "done", "display": "rail"},
+    ],
+    "transitions": [
+        {"from": "inbox", "to": "backlog", "by": ["owner"]},
+        {"from": "backlog", "to": "inbox", "by": ["owner"]},
+        {"from": "inbox", "to": "propose", "by": ["owner"]},
+        {"from": "propose", "to": "approve", "by": ["dispatcher"]},
+        {"from": "propose", "to": "needs-input", "by": ["dispatcher"]},
+        {"from": "approve", "to": "implement", "by": ["owner"]},
+        {"from": "implement", "to": "verify", "by": ["dispatcher"]},
+        {"from": "implement", "to": "needs-input", "by": ["dispatcher"]},
+        {"from": "verify", "to": "archive", "by": ["owner"]},
+        {"from": "needs-input", "to": "@previous", "by": ["owner"]},
+        {"from": "*", "to": "archive", "by": ["owner"]},
+    ],
+    "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},
+    "outcomes": {
+        "propose": {
+            "done": "approve",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "implement": {
+            "done": "verify",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+    },
+}
 
 DEFAULT_COLUMN_LANES = (
     ("inbox", "Inbox"),
@@ -334,4 +387,100 @@ def test_backlog_rail_collapse_expand_and_moves(
     backlog_lane.get_by_role("button", name="Close Backlog").click()
     collapsed_box = backlog_lane.bounding_box()
     assert collapsed_box is not None and 40 <= collapsed_box["width"] <= 48
+
+
+def test_search_and_filter_bar(kaban_server: ServerHandle, page: Page) -> None:
+    """`/` focuses search, typing filters cards and shows count, Clear resets all."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    c_backend: str = kaban_server.create_card(
+        "alpha", "Fix memory leak", repo="backend"
+    )["id"]
+    c_frontend: str = kaban_server.create_card(
+        "alpha", "Update button styles", repo="frontend"
+    )["id"]
+
+    _open_board(page, kaban_server)
+    expect(_card_in_lane(page, "inbox", c_backend)).to_be_visible()
+    expect(_card_in_lane(page, "inbox", c_frontend)).to_be_visible()
+
+    search_input = page.get_by_placeholder("Search cards…")
+    page.keyboard.press("/")
+    expect(search_input).to_be_focused()
+
+    search_input.fill("memory")
+    expect(_card_in_lane(page, "inbox", c_backend)).to_be_visible()
+    expect(_card_in_lane(page, "inbox", c_frontend)).to_have_count(0)
+    expect(page.locator(".fb-count")).to_have_text("Showing 1 of 2")
+
+    page.get_by_role("button", name="Clear filters", exact=True).click()
+    expect(_card_in_lane(page, "inbox", c_backend)).to_be_visible()
+    expect(_card_in_lane(page, "inbox", c_frontend)).to_be_visible()
+    expect(page.locator(".fb-count")).to_have_count(0)
+
+    page.get_by_label("Filter by repo").select_option("frontend")
+    expect(_card_in_lane(page, "inbox", c_frontend)).to_be_visible()
+    expect(_card_in_lane(page, "inbox", c_backend)).to_have_count(0)
+    expect(page.locator(".fb-count")).to_have_text("Showing 1 of 2")
+
+    page.get_by_role("button", name="Clear filters", exact=True).click()
+    expect(_card_in_lane(page, "inbox", c_backend)).to_be_visible()
+    expect(_card_in_lane(page, "inbox", c_frontend)).to_be_visible()
+
+
+def test_workflow_viewer_modal(kaban_server: ServerHandle, page: Page) -> None:
+    """Clicking `View workflow` opens modal with lanes/transitions; Esc closes it."""
+    kaban_server.create_board("alpha", name="Alpha project")
+    _open_board(page, kaban_server)
+
+    workflow_btn = page.get_by_role("button", name="View workflow", exact=True)
+    workflow_btn.click()
+
+    dialog = page.get_by_role("dialog", name="Workflow · Alpha project")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_have_attribute("aria-modal", "true")
+    expect(page.locator(".app[inert]")).to_have_count(1)
+
+    lanes_table = dialog.locator(".wf-table")
+    expect(lanes_table).to_contain_text("Backlog")
+    expect(lanes_table).to_contain_text("Inbox")
+    expect(lanes_table).to_contain_text("Archive")
+
+    expect(dialog.get_by_role("heading", name="Allowed transitions")).to_be_visible()
+    expect(dialog.locator(".wf-tr").first).to_be_visible()
+
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(page.locator(".app[inert]")).to_have_count(0)
+    expect(workflow_btn).to_be_focused()
+
+
+def test_open_run_live_elapsed_timer(kaban_server: ServerHandle, page: Page) -> None:
+    """An open run on a factory board displays `Claimed · <n>s` and ticks live."""
+    kaban_server.create_board("factory", name="Factory", workflow=FACTORY_WORKFLOW)
+    card_id: str = kaban_server.create_card("factory", "Implement elapsed counter")[
+        "id"
+    ]
+    kaban_server.move_card("factory", card_id, "propose", actor="owner")
+    kaban_server.move_card("factory", card_id, "approve", actor="dispatcher")
+    moved = kaban_server.move_card("factory", card_id, "implement", actor="owner")
+    kaban_server.claim_run(
+        "factory", card_id, lane_revision=moved["lane_revision"], actor="dispatcher"
+    )
+
+    _open_board(page, kaban_server, board="factory")
+    page.locator(f"[data-card-id='{card_id}'] .c-title").click()
+
+    panel = page.locator(f"[data-card-panel='{card_id}']")
+    expect(panel).to_be_visible()
+
+    runs_list = panel.get_by_role("list", name=f"Runs on {card_id}")
+    expect(runs_list).to_be_visible()
+    pill = runs_list.locator(".rn-pill").first
+    expect(pill).to_contain_text("Claimed")
+    expect(pill).to_contain_text("·")
+
+    elapsed = runs_list.locator("[data-run-elapsed]").first
+    expect(elapsed).to_have_text(re.compile(r"^\d+s$"))
+    first_reading = elapsed.inner_text()
+    expect(elapsed).not_to_have_text(first_reading, timeout=4_000)
 

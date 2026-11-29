@@ -1,6 +1,6 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Run } from "../api/types";
 import { makeCard } from "../test/factory";
 import { FakeServer, board, renderApp, settle } from "../test/harness";
@@ -165,6 +165,135 @@ describe("runs inside the card panel", () => {
     await settle(8);
     expect(server.count("listRuns")).toBe(2);
     expect(runsRegion().textContent).toContain("$1.25");
+  });
+});
+
+describe("live elapsed timer on open runs", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-02T10:01:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("ticks every second for running and claimed runs and stops when ended or unmounted", async () => {
+    const clearSpy = vi.spyOn(globalThis, "clearInterval");
+    const server = new FakeServer([board("alpha")], [makeCard({ id: A, lane: "implement" })]);
+    server.runs[A] = [
+      makeRun({
+        id: "r-running",
+        state: "running",
+        runner: "worker-1",
+        claimed: "2026-01-02T10:00:00Z",
+        started: "2026-01-02T10:00:18Z",
+        ended: null,
+        end_reason: null,
+        ended_by: null,
+        cost_usd: null,
+      }),
+      makeRun({
+        id: "r-claimed",
+        state: "claimed",
+        runner: null,
+        claimed: "2026-01-02T10:00:45Z",
+        started: null,
+        ended: null,
+        end_reason: null,
+        ended_by: null,
+        cost_usd: null,
+      }),
+      makeRun({
+        id: "r-done",
+        state: "done",
+        started: "2026-01-02T09:00:00Z",
+        ended: "2026-01-02T09:01:12Z",
+      }),
+    ];
+
+    const page = await renderApp(server, { path: `/boards/alpha/cards/${A}` });
+    await settle(8);
+
+    const runningItem = runsRegion().querySelector('[data-run="r-running"]') as HTMLElement;
+    const claimedItem = runsRegion().querySelector('[data-run="r-claimed"]') as HTMLElement;
+    const doneItem = runsRegion().querySelector('[data-run="r-done"]') as HTMLElement;
+
+    expect(runningItem.querySelector(".rn-pill")?.textContent).toBe("Running · 42s");
+    expect(claimedItem.querySelector(".rn-pill")?.textContent).toBe("Claimed · 15s");
+    expect(doneItem.querySelector("[data-run-elapsed]")).toBeNull();
+    expect(doneItem.querySelector(".rn-pill")?.textContent).toBe("Done");
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(runningItem.querySelector(".rn-pill")?.textContent).toBe("Running · 43s");
+    expect(claimedItem.querySelector(".rn-pill")?.textContent).toBe("Claimed · 16s");
+
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(runningItem.querySelector(".rn-pill")?.textContent).toBe("Running · 1m 3s");
+    expect(claimedItem.querySelector(".rn-pill")?.textContent).toBe("Claimed · 36s");
+
+    // When open runs finish, live timers unmount and clearInterval is called cleanly.
+    const clearsBefore = clearSpy.mock.calls.length;
+    server.runs[A] = [
+      makeRun({
+        id: "r-running",
+        state: "done",
+        runner: "worker-1",
+        claimed: "2026-01-02T10:00:00Z",
+        started: "2026-01-02T10:00:18Z",
+        ended: "2026-01-02T10:01:21Z",
+        end_reason: "reported",
+      }),
+    ];
+    await page.deliver(
+      server.runElsewhere(A, {
+        id: "r-running",
+        state: "done",
+        runner: "worker-1",
+        claimed_by: "dispatcher",
+        claimed: "2026-01-02T10:00:00Z",
+        started: "2026-01-02T10:00:18Z",
+        ended: "2026-01-02T10:01:21Z",
+      }),
+    );
+    await settle(8);
+    expect(clearSpy.mock.calls.length).toBeGreaterThanOrEqual(clearsBefore + 2);
+    expect(runsRegion().querySelector("[data-run-elapsed]")).toBeNull();
+    expect(runsRegion().textContent).toContain("1m 3s");
+  });
+
+  test("clears live timer on panel close / unmount with zero leaked timers", async () => {
+    const clearSpy = vi.spyOn(globalThis, "clearInterval");
+    const server = new FakeServer([board("alpha")], [makeCard({ id: A, lane: "implement" })]);
+    server.runs[A] = [
+      makeRun({
+        id: "r-open",
+        state: "running",
+        started: "2026-01-02T10:00:30Z",
+        ended: null,
+        end_reason: null,
+        ended_by: null,
+        cost_usd: null,
+      }),
+    ];
+
+    await renderApp(server, { path: `/boards/alpha/cards/${A}` });
+    await settle(8);
+    expect(runsRegion().querySelector("[data-run-elapsed]")?.textContent).toBe("30s");
+
+    const clearsBefore = clearSpy.mock.calls.length;
+    const closeBtn = within(dialog()).getByRole("button", { name: "Close" });
+    act(() => {
+      closeBtn.click();
+    });
+    await settle(6);
+
+    expect(screen.queryByRole("dialog", { name: /^task-/ })).toBeNull();
+    expect(clearSpy.mock.calls.length).toBeGreaterThan(clearsBefore);
   });
 });
 

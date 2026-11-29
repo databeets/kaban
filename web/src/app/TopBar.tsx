@@ -62,6 +62,8 @@ export function TopBar({
   canAdd,
   addDisabled,
   onNewCard,
+  canViewWorkflow = false,
+  onWorkflowOpen,
   onSelectBoard,
   onMoreOpen,
   onBoardCreated,
@@ -81,6 +83,9 @@ export function TopBar({
   /** The live connection is down: `New card` does nothing. */
   addDisabled: boolean;
   onNewCard: () => void;
+  /** The shown board's workflow is loaded, so the read-only Workflow viewer can open. */
+  canViewWorkflow?: boolean;
+  onWorkflowOpen?: () => void;
   onSelectBoard: (key: string) => void;
   onMoreOpen: () => void;
   onBoardCreated: (board: Board) => void;
@@ -158,6 +163,18 @@ export function TopBar({
             <span className="kbd wide" aria-hidden="true">
               N
             </span>
+          </button>
+        ) : null}
+        {canViewWorkflow && onWorkflowOpen !== undefined ? (
+          <button
+            type="button"
+            className="btn"
+            aria-label="View workflow"
+            title="View workflow"
+            onClick={onWorkflowOpen}
+          >
+            <Icon name="workflow" />
+            <span className="wide">Workflow</span>
           </button>
         ) : null}
         {showTokenControl ? (

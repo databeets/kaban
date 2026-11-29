@@ -24,6 +24,8 @@ const PATHS = {
   dark: "M13 9.5A5.5 5.5 0 0 1 6.5 3 5.5 5.5 0 1 0 13 9.5z",
   more: "M3 8h.01M8 8h.01M13 8h.01",
   move: "M8 2v12M2 8h12M8 2l-2 2M8 2l2 2M8 14l-2-2M8 14l2-2M2 8l2-2M2 8l2 2M14 8l-2-2M14 8l-2 2",
+  search: "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 1 0 0-9M10.5 10.5L14 14",
+  workflow: "M2.5 3.5h3v3h-3zM10.5 3.5h3v3h-3zM6.5 10h3v3h-3zM5.5 5h5M8 5v5",
 } as const;
 
 export type IconName = keyof typeof PATHS;

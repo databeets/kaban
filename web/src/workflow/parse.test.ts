@@ -73,4 +73,26 @@ describe("parseWorkflow", () => {
     const workflow = parseWorkflow({ ...DEFAULT_JSON, colour: "red" });
     expect(workflow).toEqual(defaultWorkflow);
   });
+
+  test("preserves optional lane skill/runner and workflow outcomes/aging when configured", () => {
+    const workflow = parseWorkflow({
+      ...FACTORY_JSON,
+      aging: {
+        propose: { stuck_after: "2d", run_stuck_after: "30m" },
+        inbox: { stuck_after: null, run_stuck_after: null },
+      },
+    });
+    expect(workflow?.lanes.find((lane) => lane.slug === "propose")).toMatchObject({
+      skill: "openspec-propose",
+      runner: "planner",
+    });
+    expect(workflow?.outcomes?.["propose"]).toEqual({
+      done: "approve",
+      "needs-input": "needs-input",
+      failed: "needs-input",
+    });
+    expect(workflow?.aging).toEqual({
+      propose: { stuck_after: "2d", run_stuck_after: "30m" },
+    });
+  });
 });

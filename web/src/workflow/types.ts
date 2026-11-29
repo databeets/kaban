@@ -16,12 +16,14 @@ export type LaneDisplay = (typeof LANE_DISPLAYS)[number];
 /** The kinds of actor a transition names. */
 export type ActorKind = "owner" | "dispatcher" | "agent";
 
-/** A lane as the page uses it; the server's `skill` and `runner` are read and ignored. */
+/** A lane as the page uses it, including optional `skill` and `runner` metadata. */
 export interface Lane {
   slug: LaneSlug;
   name: string;
   kind: LaneKind;
   display: LaneDisplay;
+  skill?: string | null;
+  runner?: string | null;
 }
 
 /** `from` and `to` are slugs, or `"*"`; `to` may also be `"@previous"`. */
@@ -39,7 +41,6 @@ export interface Actors {
 
 /**
  * For one `agent` lane, the lane a card goes to after each outcome of a run (`null` where unset).
- * The server returns them as the workflow's `outcomes`; this page reads and ignores them.
  */
 export interface LaneOutcomes {
   done: LaneSlug | null;
@@ -49,22 +50,34 @@ export interface LaneOutcomes {
 /** Keyed by the slug of an `agent` lane; `{}` when the workflow names none. */
 export type WorkflowOutcomes = Record<LaneSlug, LaneOutcomes>;
 
+/** Aging limits configured for one lane (`null` where unset). */
+export interface LaneAging {
+  stuck_after: string | null;
+  run_stuck_after: string | null;
+}
+/** Keyed by lane slug; `{}` when the workflow names none. */
+export type WorkflowAging = Record<LaneSlug, LaneAging>;
+
 export interface Workflow {
   start: LaneSlug;
   lanes: Lane[];
   transitions: Transition[];
   actors: Actors;
+  outcomes?: WorkflowOutcomes;
+  aging?: WorkflowAging;
 }
 
 /** The type of every key the page reads, for the contract test against the server's schema. */
-export const laneFields: Record<keyof Lane, "string"> = {
+export const laneFields: Record<keyof Lane, "string" | readonly ("string" | "null")[]> = {
   slug: "string",
   name: "string",
   kind: "string",
   display: "string",
+  skill: ["string", "null"],
+  runner: ["string", "null"],
 };
 /** Keys of the server's lane schema that this page reads and ignores. */
-export const laneUnused: readonly string[] = ["skill", "runner"];
+export const laneUnused: readonly string[] = [];
 
 export const transitionFields: Record<keyof Transition, "string" | "array"> = {
   from: "string",
@@ -82,9 +95,8 @@ export const workflowFields: Record<keyof Workflow, "string" | "array" | "object
   lanes: "array",
   transitions: "array",
   actors: "object",
+  outcomes: "object",
+  aging: "object",
 };
-/**
- * Keys of the server's workflow schemas that this page reads and ignores: `WorkflowOutcomes`, and
- * `aging` (the lanes' aging limits, used only by the overview).
- */
-export const workflowUnused: readonly string[] = ["outcomes", "aging"];
+/** Keys of the server's workflow schemas that this page reads and ignores. */
+export const workflowUnused: readonly string[] = [];

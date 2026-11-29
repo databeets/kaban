@@ -33,12 +33,15 @@ function readExample(text: string): Workflow {
   };
   let section = "";
   let lane: Record<string, string> | null = null;
+  let outcomeSlug: string | null = null;
   const lanes: Record<string, string>[] = [];
+  const outcomes: Record<string, Record<string, string>> = {};
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     const top = /^([a-z]+):\s*(.*)$/.exec(line);
     if (top?.[1] !== undefined) {
       section = top[1];
+      outcomeSlug = null;
       if (section === "start") workflow.start = (top[2] ?? "").trim();
       continue;
     }
@@ -64,6 +67,18 @@ function readExample(text: string): Workflow {
       if (match?.[1] === "dispatcher" && match[2] !== undefined) {
         workflow.actors.dispatcher = list(match[2]);
       }
+    } else if (section === "outcomes") {
+      const header = /^ {2}([a-z0-9-]+):\s*$/.exec(line);
+      if (header?.[1] !== undefined) {
+        outcomeSlug = header[1];
+        outcomes[outcomeSlug] = {};
+        continue;
+      }
+      const entry = /^ {4}(done|needs-input|failed):\s*(.+)$/.exec(line);
+      if (outcomeSlug !== null && entry?.[1] !== undefined && entry[2] !== undefined) {
+        const target = outcomes[outcomeSlug];
+        if (target !== undefined) target[entry[1]] = entry[2].trim();
+      }
     }
   }
   workflow.lanes = lanes.map((entry) => ({
@@ -71,7 +86,22 @@ function readExample(text: string): Workflow {
     name: entry["name"] ?? "",
     kind: entry["kind"] as Workflow["lanes"][number]["kind"],
     display: entry["display"] === "rail" ? "rail" : "column",
+    ...(entry["skill"] !== undefined ? { skill: entry["skill"] } : {}),
+    ...(entry["runner"] !== undefined ? { runner: entry["runner"] } : {}),
   }));
+  const outcomeKeys = Object.keys(outcomes);
+  if (outcomeKeys.length > 0) {
+    workflow.outcomes = Object.fromEntries(
+      outcomeKeys.map((slug) => [
+        slug,
+        {
+          done: outcomes[slug]?.["done"] ?? null,
+          "needs-input": outcomes[slug]?.["needs-input"] ?? null,
+          failed: outcomes[slug]?.["failed"] ?? null,
+        },
+      ]),
+    );
+  }
   return workflow;
 }
 

@@ -316,6 +316,18 @@ export const FACTORY_JSON: RawWorkflow = {
     owner: ["owner"],
     dispatcher: ["dispatcher"],
   },
+  outcomes: {
+    propose: {
+      done: "approve",
+      "needs-input": "needs-input",
+      failed: "needs-input",
+    },
+    implement: {
+      done: "verify",
+      "needs-input": "needs-input",
+      failed: "needs-input",
+    },
+  },
 };
 
 function parsed(json: RawWorkflow): Workflow {

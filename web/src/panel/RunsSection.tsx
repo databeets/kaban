@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { failureText } from "../api/client";
 import type { Run } from "../api/types";
 import { addressAdvice } from "../app/deps";
@@ -13,12 +13,8 @@ export function formatCostUsd(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
-/** Formats the elapsed duration between two ISO timestamps (`12s`, `3m 15s`, `1h 4m`). */
-export function formatDuration(startIso: string, endIso: string): string | null {
-  const start = Date.parse(startIso);
-  const end = Date.parse(endIso);
-  if (Number.isNaN(start) || Number.isNaN(end)) return null;
-  const seconds = Math.max(0, Math.round((end - start) / 1000));
+function formatSeconds(totalSeconds: number): string {
+  const seconds = Math.max(0, totalSeconds);
   if (seconds < 60) return `${String(seconds)}s`;
   const minutes = Math.floor(seconds / 60);
   const remSeconds = seconds % 60;
@@ -28,6 +24,48 @@ export function formatDuration(startIso: string, endIso: string): string | null 
   const hours = Math.floor(minutes / 60);
   const remMinutes = minutes % 60;
   return remMinutes === 0 ? `${String(hours)}h` : `${String(hours)}h ${String(remMinutes)}m`;
+}
+
+/** Formats the elapsed duration between two ISO timestamps (`12s`, `3m 15s`, `1h 4m`). */
+export function formatDuration(startIso: string, endIso: string): string | null {
+  const start = Date.parse(startIso);
+  const end = Date.parse(endIso);
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  return formatSeconds(Math.round((end - start) / 1000));
+}
+
+/** Formats the live elapsed duration since an ISO start timestamp (`0s`, `42s`, `1m 24s`, `1h 4m`). */
+export function formatElapsed(startIso: string, nowMs: number): string | null {
+  const start = Date.parse(startIso);
+  if (Number.isNaN(start)) return null;
+  return formatSeconds(Math.floor((nowMs - start) / 1000));
+}
+
+function isOpenRun(run: Pick<Run, "state">): boolean {
+  return run.state === "claimed" || run.state === "running";
+}
+
+/** Live ticking elapsed counter, mounted only while a run is open (`claimed` or `running`). */
+function LiveElapsed({ startIso }: { startIso: string }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, []);
+  const text = formatElapsed(startIso, nowMs);
+  if (text === null) return null;
+  return (
+    <>
+      <span aria-hidden="true"> · </span>
+      <span className="mono rn-elapsed" data-run-elapsed="">
+        {text}
+      </span>
+    </>
+  );
 }
 
 function stateLabel(state: Run["state"]): string {
@@ -103,13 +141,17 @@ export function RunsSection({
         <ul className="rn-list" aria-label={`Runs on ${id}`}>
           {list.map((run) => {
             const stamp = run.ended ?? run.started ?? run.claimed;
+            const open = isOpenRun(run);
             const duration =
-              run.ended !== null ? formatDuration(run.started ?? run.claimed, run.ended) : null;
+              !open && run.ended !== null
+                ? formatDuration(run.started ?? run.claimed, run.ended)
+                : null;
             return (
               <li key={run.id} className="rn-item" data-run={run.id} data-run-state={run.state}>
                 <div className="rn-head">
                   <span className={`rn-pill rn-${stateTone(run.state)}`}>
                     {stateLabel(run.state)}
+                    {open ? <LiveElapsed startIso={run.started ?? run.claimed} /> : null}
                   </span>
                   <span className="mono rn-id">{run.id}</span>
                   <span className="rn-lane">{view.nameOf(run.lane)}</span>

@@ -24,6 +24,8 @@ import { useFeedback } from "../ui/notices";
 import { useSettings } from "../ui/settings";
 import { wordingFor } from "../workflow/wording";
 import type { LaneSlug, Workflow } from "../workflow/types";
+import { EMPTY_FILTER, FilterBar, filterBoardView, isFilterActive } from "./FilterBar";
+import type { BoardFilter } from "./FilterBar";
 import { GateConfirm } from "./GateConfirm";
 import { LaneView, railSideOf } from "./Lane";
 import { BoardContext } from "./context";
@@ -105,6 +107,7 @@ export function Board({
     if (!composerOpen) composerFocus.current = 0;
   }, [composerOpen]);
   const [flashId, setFlashId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER);
   const [navigatorShown, setNavigatorShown] = useState(false);
   const [, setLayoutTick] = useState(0);
   const boardRef = useRef<HTMLElement>(null);
@@ -158,6 +161,8 @@ export function Board({
   // A mark ends when its two minutes are up, not at the next periodic tick: a timer wakes the page
   // at the earliest expiry and brings the clock up to date.
   const view = useMemo(() => deriveBoard(state, now, mono), [state, now, mono]);
+  const filtering = isFilterActive(filter);
+  const displayView = useMemo(() => filterBoardView(view, filter), [view, filter]);
   const drawn = state.loaded && state.workflow !== null;
   const laneKey = view.workflow.lanes.map((lane) => lane.slug).join(",");
   useEffect(() => {
@@ -524,6 +529,9 @@ export function Board({
   const jumpTo = (id: string) => {
     const lane = view.laneOf(id);
     if (view.cardOf(id) === undefined || lane === undefined) return;
+    if (filtering && !(displayView.lanes[lane]?.some((card) => card.id === id) === true)) {
+      setFilter(EMPTY_FILTER);
+    }
     if (isRail(lane)) folds.openRail(lane);
     if (view.older[lane]?.some((card) => card.id === id) === true) folds.showOlder(lane);
     setFlashId(id);
@@ -556,7 +564,8 @@ export function Board({
   const api: BoardApi = {
     density,
     now,
-    view,
+    view: displayView,
+    filtering,
     pending: state.pending,
     locked,
     dnd,
@@ -583,14 +592,37 @@ export function Board({
   const confirmCard = state.confirm === null ? undefined : state.cards[state.confirm.id];
   const confirm = state.confirm;
   const cards = Object.values(state.cards);
+  const repos = useMemo(
+    () =>
+      [
+        ...new Set(
+          Object.values(state.cards)
+            .map((card) => card.repo)
+            .filter((repo): repo is string => repo !== null && repo !== ""),
+        ),
+      ].sort(),
+    [state.cards],
+  );
+  const totalCount = useMemo(
+    () => view.workflow.lanes.reduce((sum, lane) => sum + (view.lanes[lane.slug]?.length ?? 0), 0),
+    [view],
+  );
+  const shownCount = useMemo(
+    () =>
+      displayView.workflow.lanes.reduce(
+        (sum, lane) => sum + (displayView.lanes[lane.slug]?.length ?? 0),
+        0,
+      ),
+    [displayView],
+  );
 
-  const entries: NavigatorEntry[] = view.workflow.lanes.map((lane) => ({
+  const entries: NavigatorEntry[] = displayView.workflow.lanes.map((lane) => ({
     slug: lane.slug,
     name: lane.name,
     short: wordingFor(lane).short,
     tone: wordingFor(lane).tone,
-    count: countText(view, lane.slug),
-    blocked: view.blocked[lane.slug]?.length ?? 0,
+    count: countText(displayView, lane.slug),
+    blocked: displayView.blocked[lane.slug]?.length ?? 0,
   }));
 
   const sync: PanelSync = {
@@ -730,6 +762,16 @@ export function Board({
     <>
       <BoardContext.Provider value={api}>
         {navigatorShown ? <LaneNavigator entries={entries} onGo={goToLane} /> : null}
+        <FilterBar
+          filter={filter}
+          repos={repos}
+          shownCount={shownCount}
+          totalCount={totalCount}
+          onChange={setFilter}
+          onClear={() => {
+            setFilter(EMPTY_FILTER);
+          }}
+        />
         <main className="board" ref={boardRef} aria-label={`${board.name} board`}>
           {view.workflow.lanes.map((lane, index) => (
             <LaneView

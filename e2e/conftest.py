@@ -72,13 +72,19 @@ class ServerHandle:
     client: httpx.Client
 
     def create_board(
-        self, key: str, name: str | None = None, actor: str = "owner"
+        self,
+        key: str,
+        name: str | None = None,
+        actor: str = "owner",
+        workflow: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "key": key,
             "name": name or f"{key.capitalize()} project",
             "actor": actor,
         }
+        if workflow is not None:
+            payload["workflow"] = workflow
         resp = self.client.post("/api/v1/boards", json=payload)
         assert resp.status_code == 201, (
             f"create_board({key!r}) failed: {resp.status_code} {resp.text}"
@@ -127,6 +133,23 @@ class ServerHandle:
         )
         cards: list[dict[str, Any]] = resp.json()["cards"]
         return cards
+
+    def claim_run(
+        self,
+        board: str,
+        card_id: str,
+        lane_revision: int,
+        actor: str = "dispatcher",
+    ) -> dict[str, Any]:
+        resp = self.client.post(
+            f"/api/v1/boards/{board}/cards/{card_id}/runs",
+            json={"actor": actor, "lane_revision": lane_revision},
+        )
+        assert resp.status_code == 201, (
+            f"claim_run({board!r}, {card_id!r}) failed: {resp.status_code} {resp.text}"
+        )
+        data: dict[str, Any] = resp.json()
+        return data
 
 
 def _terminate_process(proc: subprocess.Popen[bytes]) -> None:

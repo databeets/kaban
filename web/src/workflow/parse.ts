@@ -1,5 +1,14 @@
 import { LANE_DISPLAYS, LANE_KINDS, LANE_SLUG_PATTERN } from "./types";
-import type { Actors, Lane, LaneDisplay, LaneKind, Transition, Workflow } from "./types";
+import type {
+  Actors,
+  Lane,
+  LaneDisplay,
+  LaneKind,
+  Transition,
+  Workflow,
+  WorkflowAging,
+  WorkflowOutcomes,
+} from "./types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -7,6 +16,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function optionalText(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
 }
 
 /** A kind this page does not know (a newer server) is drawn as a queue. */
@@ -24,7 +37,16 @@ function parseLane(value: unknown): Lane | null {
   const { slug, name } = value;
   if (typeof slug !== "string" || !LANE_SLUG_PATTERN.test(slug)) return null;
   if (typeof name !== "string" || name === "") return null;
-  return { slug, name, kind: kindOf(value["kind"]), display: displayOf(value["display"]) };
+  const skill = optionalText(value["skill"]);
+  const runner = optionalText(value["runner"]);
+  return {
+    slug,
+    name,
+    kind: kindOf(value["kind"]),
+    display: displayOf(value["display"]),
+    ...(skill !== null ? { skill } : {}),
+    ...(runner !== null ? { runner } : {}),
+  };
 }
 
 function parseTransition(value: unknown): Transition | null {
@@ -41,6 +63,35 @@ function parseActors(value: unknown): Actors | null {
   const dispatcher = value["dispatcher"] ?? [];
   if (!isStringList(owner) || !isStringList(dispatcher)) return null;
   return { owner, dispatcher };
+}
+
+function parseOutcomes(value: unknown): WorkflowOutcomes | undefined {
+  if (!isRecord(value)) return undefined;
+  const outcomes: WorkflowOutcomes = {};
+  for (const [slug, raw] of Object.entries(value)) {
+    if (!isRecord(raw)) continue;
+    const done = optionalText(raw["done"]);
+    const needsInput = optionalText(raw["needs-input"]);
+    const failed = optionalText(raw["failed"]);
+    if (done !== null || needsInput !== null || failed !== null) {
+      outcomes[slug] = { done, "needs-input": needsInput, failed };
+    }
+  }
+  return Object.keys(outcomes).length > 0 ? outcomes : undefined;
+}
+
+function parseAging(value: unknown): WorkflowAging | undefined {
+  if (!isRecord(value)) return undefined;
+  const aging: WorkflowAging = {};
+  for (const [slug, raw] of Object.entries(value)) {
+    if (!isRecord(raw)) continue;
+    const stuckAfter = optionalText(raw["stuck_after"]);
+    const runStuckAfter = optionalText(raw["run_stuck_after"]);
+    if (stuckAfter !== null || runStuckAfter !== null) {
+      aging[slug] = { stuck_after: stuckAfter, run_stuck_after: runStuckAfter };
+    }
+  }
+  return Object.keys(aging).length > 0 ? aging : undefined;
 }
 
 /**
@@ -70,5 +121,14 @@ export function parseWorkflow(value: unknown): Workflow | null {
   }
   const actors = parseActors(value["actors"]);
   if (actors === null) return null;
-  return { start, lanes, transitions, actors };
+  const outcomes = parseOutcomes(value["outcomes"]);
+  const aging = parseAging(value["aging"]);
+  return {
+    start,
+    lanes,
+    transitions,
+    actors,
+    ...(outcomes !== undefined ? { outcomes } : {}),
+    ...(aging !== undefined ? { aging } : {}),
+  };
 }

@@ -9,6 +9,8 @@ export interface BoardApi {
   density: Density;
   now: number;
   view: BoardView;
+  /** True while a search query or filter chip is narrowing the visible cards. */
+  filtering: boolean;
   /** Cards being moved: id to target lane. */
   pending: Record<string, LaneSlug>;
   /** Writes are disabled: the live connection is not up. */

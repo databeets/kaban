@@ -26,6 +26,7 @@ import { SettingsProvider } from "../ui/settings";
 import { lanesOfKind } from "../workflow/rules";
 import { createWorkflowStore } from "../workflow/store";
 import type { LaneSlug } from "../workflow/types";
+import { WorkflowModal } from "../workflow/WorkflowModal";
 import { AccessTokenDialog } from "./AccessTokenDialog";
 import { TopBar } from "./TopBar";
 import { DepsContext, addressAdvice, defaultDeps, useDeps } from "./deps";
@@ -76,18 +77,19 @@ function Shell() {
   const [hasToken, setHasToken] = useState(() => getToken() !== null);
   const [askedForToken, setAskedForToken] = useState(false);
   const [tokenDialog, setTokenDialog] = useState(false);
-  // While the token dialog is open, everything behind it is inert: the board (through `.app`)
+  const [workflowDialog, setWorkflowDialog] = useState(false);
+  // While a shell modal is open, everything behind it is inert: the board (through `.app`)
   // and the card panel, which is drawn into its own root outside `.app`. A layout effect, so the
   // panel is usable again before the dialog's own clean-up gives the focus back to it.
   useLayoutEffect(() => {
     const panelRoot = document.getElementById("panel-root");
     if (panelRoot === null) return;
-    if (!tokenDialog) return;
+    if (!tokenDialog && !workflowDialog) return;
     panelRoot.setAttribute("inert", "");
     return () => {
       panelRoot.removeAttribute("inert");
     };
-  }, [tokenDialog]);
+  }, [tokenDialog, workflowDialog]);
   const onTokenRefused = useCallback(
     (refusal: AccessTokenRefused) => {
       notify(refusal.hadToken ? TOKEN_REFUSED : TOKEN_NEEDED);
@@ -463,7 +465,11 @@ function Shell() {
       // Not while a card panel is open, nor while a confirmation, the token dialog or a move menu
       // is: Escape would then close both.
       if (routeRef.current.kind === "card" || routeRef.current.kind === "overviewCard") return;
-      if (document.querySelector("dialog.confirm, dialog.token-dialog, .move-menu") !== null) {
+      if (
+        document.querySelector(
+          "dialog.confirm, dialog.token-dialog, dialog.workflow-dialog, .move-menu",
+        ) !== null
+      ) {
         return;
       }
       event.preventDefault();
@@ -647,18 +653,24 @@ function Shell() {
   }
 
   const showingBoard = load === "ready" && currentBoard !== undefined;
+  const currentWorkflow =
+    currentBoard === undefined ? null : (workflowEntries[currentBoard.key]?.workflow ?? null);
+  const workflowShown = workflowDialog && showingBoard && currentWorkflow !== null;
   const panelShown =
     (openCardId !== null && currentBoard !== undefined) ||
     (route.kind === "overviewCard" && overviewBoard !== undefined);
   return (
     <DepsContext.Provider value={watchedDeps}>
-      <div className="app" inert={panelShown || tokenDialog}>
+      <div className="app" inert={panelShown || tokenDialog || workflowShown}>
         <TopBar
           boards={load === "ready" ? boards : []}
           recent={recent}
           current={currentKey}
           overviewCurrent={onOverview}
-          onOverview={showOverview}
+          onOverview={() => {
+            setWorkflowDialog(false);
+            showOverview();
+          }}
           waiting={waiting}
           connection={load === "ready" && streamEnabled ? live.info : null}
           canAdd={showingBoard}
@@ -666,7 +678,12 @@ function Shell() {
           onNewCard={() => {
             setComposer((value) => ({ board: currentKey, seq: value.seq + 1 }));
           }}
+          canViewWorkflow={showingBoard && currentWorkflow !== null}
+          onWorkflowOpen={() => {
+            setWorkflowDialog(true);
+          }}
           onSelectBoard={(key) => {
+            setWorkflowDialog(false);
             show(key, "push");
           }}
           onMoreOpen={() => {
@@ -689,6 +706,15 @@ function Shell() {
         ) : null}
         {content}
       </div>
+      {workflowShown && currentBoard !== undefined && currentWorkflow !== null ? (
+        <WorkflowModal
+          boardName={currentBoard.name}
+          workflow={currentWorkflow}
+          onClose={() => {
+            setWorkflowDialog(false);
+          }}
+        />
+      ) : null}
       {/* Outside the part of the page made inert while a card panel is open: the dialog may
           open over the panel, when the panel's save is refused for want of a token. */}
       {tokenDialog ? (
