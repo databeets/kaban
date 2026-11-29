@@ -80,20 +80,20 @@ Hand-edited card, comments, runs or workflow files are not checked: nothing is o
 
 `MarkdownStore.delete_board(key, at) -> str`:
 
-1. `deleted = data_dir / "deleted-boards"`; `deleted.mkdir(exist_ok=True)` (fails when a file has that name: `OSError`, decision 2 step 6).
-2. `name = f"{key}-{at:%Y%m%dT%H%M%SZ}"`; while `deleted / name` exists (or is a link), try `-2`, `-3`, ...
-3. `os.rename(boards_dir / key, deleted / name)`.
+1. `deleted = data_dir / "deleted-boards"`: when it exists, `os.lstat` must show a real folder; a symbolic link (also to a folder) or any other entry fails the delete with `DeleteFailedError` (500) before anything is touched (proposal, item 34). When it is missing, `deleted.mkdir()`.
+2. `name = f"{key}-{at:%Y%m%dT%H%M%SZ}"`; `os.mkdir(deleted / name)`, which fails when the name exists (as anything, a link included); on `FileExistsError` try `-2`, `-3`, ... The folder is the server's own, made exclusively (item 35).
+3. `os.rename(boards_dir / key, deleted / name)`, which replaces only that empty folder. If something appeared in it since step 2, the rename fails (`ENOTEMPTY` or `EEXIST`): the delete answers 500, the board stays whole, and the server leaves the new folder and what is in it as they are.
 4. `fsync` both parent folders (`boards/` and `deleted-boards/`) so that the rename survives a power cut; a failure here is logged and ignored, since the rename already happened.
 5. Return `"deleted-boards/" + name`.
 
 Why this is safe:
 
 - `rename` of a folder within one file system is atomic: after a crash at any point the folder is either at `boards/<key>` (the board is whole at the next start) or at `deleted-boards/<name>` (the board is gone). No file inside is opened, copied or rewritten.
-- When `deleted-boards` is on another file system (a person replaced it with a link to another disk), `rename` fails with `EXDEV` and the delete answers 500 with the board whole. The server never falls back to copying, which could not be atomic.
-- On POSIX, `rename` onto an existing empty folder replaces it. Step 2 checks first, under the writer lock; only a person writing into the deleted place at that very moment could race it, and the worst outcome is an empty folder of theirs replaced.
+- A `deleted-boards` that is a link is refused in step 1. When it is a real folder on another file system (a mount point), `rename` fails with `EXDEV` and the delete answers 500 with the board whole. The server never falls back to copying, which could not be atomic.
+- On POSIX, `rename` onto an existing empty folder replaces it. That is why step 2 makes the folder itself, exclusively: the only folder a rename can replace is one the server has just made, and a non-empty one makes the rename fail, so nothing a person put there is lost.
 - The time is the same `at` the event will carry (decision 6), taken once from the service's clock.
 
-**At start:** `_load` reads `boards/` as today and does not look at `deleted-boards/` as boards. After all boards are loaded it lists `deleted-boards/*/cards/*.md` names only (`os.scandir`, no file opened), and raises `_last_number` to the highest number among names that are card ids. Entries that are not folders, unreadable folders and names that are not card ids are skipped silently; an error listing the deleted place is ignored, so it never stops the start. Leftover temporary files are only looked for under `boards/`, so nothing in the deleted place is ever removed.
+**At start:** `_load` reads `boards/` as today and does not look at `deleted-boards/` as boards. After all boards are loaded it lists `deleted-boards/*/cards/*.md` names only (`os.scandir`, no file opened), and raises `_last_number` to the highest number among names that are card ids. A `deleted-boards` that is itself a symbolic link is not read at all; a board folder or a `cards` folder inside it that is a symbolic link is followed, names only, so a board whose folder was a link keeps its numbers apart (proposal, item 36). Entries that are not folders, unreadable folders and names that are not card ids are skipped silently; an error listing the deleted place is ignored, so it never stops the start. Leftover temporary files are only looked for under `boards/`, so nothing in the deleted place is ever removed.
 
 **Serving:** nothing serves the data directory; the web app folder must not overlap it (standing `server-config`).
 
@@ -151,7 +151,7 @@ The contract test against `cli/tests/openapi.snapshot.json` gains the delete pat
 - `src/live/stream.ts`: listen to SSE type `board.deleted` and parse it defensively (`board` a string, `kind` `"board.deleted"`); it counts as activity for the silence rule of `add-stream-ping`.
 - `src/boards/MoreMenu.tsx`: `Delete this board` after `New board`, behind a separator, only when a board is shown.
 - `src/boards/DeleteBoardDialog.tsx` (new): `role="dialog"`, `aria-modal`, the background made inert as the card panel does (`web-card-panel` design, decision 6), the heading `Delete board <name>` as its accessible name, the texts of the spec, the field `Type <key> to confirm`, `Delete board` and `Cancel`, Escape, focus back to `More`, the in-dialog error line, and `until the connection is back` while not live.
-- `src/app/App.tsx`: one `forgetBoard(key)` that removes the board from the board list, its cards, its workflow, its waiting count and the recency list in storage; used after the page's own successful delete (then `replacePath` to the default board, as at `/`, or the `No boards yet` view) and on a `board.deleted` event (then, for the shown board, the `Board <key> not found` view, closing the panel, the gate confirmation and the delete dialog without sending). An event for a board the page has already forgotten, its own delete included, changes nothing. A board later listed under the same key is read afresh.
+- `src/app/App.tsx`: one `forgetBoard(key)` that removes the board from the board list, its cards, its workflow, its waiting count and the recency list in storage; used after the page's own successful delete (then `replacePath` to the default board, as at `/`, or the `No boards yet` view) and on a `board.deleted` event (then, for the shown board, the `Board <key> not found` view, closing the panel, the gate confirmation and the delete dialog without sending). An event for a board the page has already forgotten, its own delete included, changes nothing. A board later listed under the same key is read afresh. The page keeps the keys it has forgotten, each with the moment it learned of the delete: an answer to a board-list read, or to that board's card read, started before that moment does not add the board or its cards back (proposal, item 37); a read started after it (a board created again with the same key) is taken as usual. Focus after the page's own delete, and when the shown board is deleted elsewhere while a dialog or the card panel is open, goes to `More`, or to the create-board form's field `Key` when no board is left (item 38).
 
 The page's card count for the dialog is the number of cards it holds for the shown board, all lanes and rails, older archived cards included.
 
@@ -181,7 +181,7 @@ Each requirement in the deltas has at least one scenario a verifier can run from
 - [Someone deletes a board while the dispatcher is about to claim on it] → The claim answers 404; nothing is left half-claimed, because the delete is refused while any run is open, and a claim after the delete finds no board.
 - [A board whose workflow names no owner] → It cannot be deleted through the API, and its workflow cannot be replaced either. Mitigation: documented in the README; a person can move its folder into the deleted place by hand while the server is stopped.
 - [The deleted place grows without bound] → Nothing empties it, by decision of the orchestrator. Its folders are plain files a person can remove; the README says so.
-- [`rename` replaces an empty folder a person made at the exact name at the exact moment] → Only an empty folder can be lost, and only in a race with a person writing into the deleted place.
+- [`rename` onto a folder replaces it when it is empty] → The target is made by the server itself, exclusively, just before the rename; a person's folder at that name only moves the delete to the next suffix, and anything put into the new folder makes the delete fail with nothing lost.
 - [`deleted-boards` on another disk] → The rename fails and the delete answers 500 with the board whole; the README says the folder must be on the same disk as `boards/`.
 - [Card numbers from names only] → A file in the deleted place named like a card but holding anything counts; at worst a number is skipped, which the never-reused rule allows.
 - [A card panel with unsaved changes on a page where the board is deleted elsewhere] → The changes are lost with the board; the card no longer exists anywhere the server serves. Showing them would invite a save that can only fail.

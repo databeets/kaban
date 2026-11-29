@@ -36,13 +36,15 @@ Anything else under `/overview/` is `other` (Page not found). `routeBoardKey` re
 
 `TopBar` gains a link `<a href="/overview">` named `Overview`, placed before the board tabs, with `aria-current="page"` on the overview routes. Activating it is intercepted like the board tabs (no full reload) and pushes `/overview`. On the overview, `current` is `null`: `shownBoards(recent, null)` gives the three most recent boards topped up by key, and every board shows its badge, since the badge rule excludes only the current board.
 
+The top bar wraps rather than overlaps: from 360 px up, no control covers another and the brand `Kaban` stays in the first row (the controls go on further rows when they do not fit), checked at 360, 800 and 1280 px with four boards (proposal, item 27).
+
 ### 3. The overview reader
 
 A hook `overview/useOverview.ts`, used only while an overview route is shown:
 
 - **State:** the shown answer, its read status (`loading`, `shown`, `unreachable`, `refused`), and `pending`: whether an event newer than the shown `last_event` has arrived.
 - **First read:** once the stream reports connected (at once if it already is). Reading before the stream connects could miss an event between the two; reading after it lets `last_event` say which events are already in the answer.
-- **On each event** from the bus (any kind with an `id`, so not `stream.ping`): if there is no answer yet, or `last_event` is `null`, or `event.id > last_event` as strings, mark `pending` and schedule a read.
+- **On each message with an `id`**, of any kind, one the page listens to or not (only `stream.ping` carries no `id`): if there is no answer yet, or `last_event` is `null`, or `event.id > last_event` as strings, mark `pending` and schedule a read.
 - **Scheduling:** one read at a time; the next starts no sooner than 1,000 ms after the previous started, by the page's monotonic clock (`ui/clock.ts`). Events during a read only keep `pending` set; when the read returns, if an event newer than its `last_event` arrived meanwhile, another read is scheduled.
 - **Accepting an answer:** a well-formed answer replaces the shown one unless both have a non-null `last_event` and the new one sorts before the shown one. Equal ids are accepted (the newer read may carry later aging). A `null` new `last_event` is accepted only when the shown one is `null` too, or after a reconnect (the server may have restarted).
 - **Aging timer:** on the app's existing 5-second tick, if the page is visible, the stream is `Live` and 60 seconds have passed since the last read started, schedule a read. A hidden page does nothing; becoming visible schedules a read (the shell already opens a fresh stream then, whose connect also schedules one; the 1-second spacing merges them).
@@ -51,6 +53,8 @@ A hook `overview/useOverview.ts`, used only while an overview route is shown:
 - **Failures:** as the workflow read of `add-web-board-lanes`: no usable answer (network error, 10-second timeout, 502, 504, or a success body that fails `isOverview`) is `unreachable`; any other non-success is `refused` with the `error` text or the status. With an answer already shown, it is kept and the message is shown above it. `Retry` schedules a read.
 
 `api/client.ts` gains `getOverview()` and `isOverview` (the shape of `add-overview`'s answer, as far as the page uses it); `api/types.ts` gains `Overview`, `OverviewGroup`, `OverviewEntry`, and `run` on `Card` (`CardRun | null`, the seven keys above).
+
+The stream reader therefore must see every message with an `id`, not only the kinds it has listeners for. A platform `EventSource` delivers a named event only to a listener for that name, so the reader either keeps a list of every kind the server sends or reads the stream itself (`fetch` and a line parser); no checker can produce an unknown kind through today's server (`board.deleted` comes with `add-board-delete`), so this is a clause without its own scenario (proposal, item 26).
 
 Alternative considered: re-reading on every event without `last_event`. It would double-read on the first event after every read and could not tell a late answer from a new one.
 
@@ -74,6 +78,8 @@ The names come from one table keyed by group id. An answer holding an unknown id
 - **Stuck:** the reasons in words, with `In <lane_name> too long` and, for `run-failed` (`Run failed`) and `outcome-not-moved` (`Waiting to be moved`), a `<time>` of `card.run.ended`.
 - **Recently done:** `Done` and a `<time>` of `lane_entered`.
 
+Every name from the server in an entry's text (title, board name, lane name), the text its `aria-describedby` points to included, is wrapped in `<bdi>` as the board does (`web-board-view`, "Names isolated for text direction"); `aria-label` stays plain (proposal, item 28).
+
 The visible form of a time is the board's existing `formatStamp` and `relativeTime`. A click on the item outside its buttons, or Enter while the item itself has focus, opens the panel.
 
 ### 5. Decisions in the list
@@ -90,7 +96,9 @@ The visible form of a time is the board's existing `formatStamp` and `relativeTi
 
   The board-specific parts of that path (putting the tile back, re-reading the board's cards) are passed in as callbacks. On the overview they become "schedule an overview read" and, for 403 and 409, "read that board's workflow".
 - **The confirmation** applies to the entry's card as it was: a newer answer in which the card's revision or lane differs, or in which it is gone, closes it with the `not sent` notice, as on a board. A `workflow.replaced` for its board closes it the same way.
-- **Disabled** while the stream is not connected, or while that card's move waits.
+- **Disabled** while the stream is not connected, while that card's move waits, and after it has succeeded until an overview answer shows the card with another `revision` or `lane`, or without it (proposal, item 24).
+- **A blocked card's confirmation** uses the board's sentence (`decisionParts` with the open dependencies): a move into an `agent` lane of a card with open dependencies says it waits in `Blocked` until they reach a done lane, naming each id. Which dependencies are open needs their lanes, which the entry does not carry, so the page reads that board's cards (once per board, as for the workflow, and again on its `card.moved` events) before it shows that confirmation (proposal, item 25).
+- **Focus when an entry goes away:** the page moves focus only when the element that had it was removed while it had it. The entry that leaves its group hands focus to the next entry of that group, or the previous one, or the group's `<h2>` (made focusable with `tabIndex={-1}`) when the group is empty. A removal while focus is elsewhere, or on the page body, moves nothing. Closing the panel keeps decision 6 (proposal, item 29).
 
 To make this possible without copying, the move logic in `board/` is split into a pure part (targets, gate, body, outcome handling) and the board's own effects; the board keeps behaving exactly as its specs say. The split is the main refactoring risk of this change (risk 1).
 
@@ -108,7 +116,7 @@ After any successful write in the panel, the overview reader schedules a read (d
 
 ### 7. Runs on the board
 
-- `board/state.ts` keeps `run` from the card list, the card read, and the answers to the page's own moves and saves.
+- `board/state.ts` keeps `run` from the card list, the card read, and the answers to the page's own moves and saves. One merge rule serves every path that replaces a held card: the higher `revision` wins; at equal `revision` and equal `lane_revision`, the copy whose `run` is further along wins (none, `claimed`, `running`, ended), so a move answer that left before a claim does not hide the claim the card read showed (proposal, item 23).
 - `live/stream.ts` parses `run.changed` (it carries `board` and `card`). For a card of a board whose cards the page holds, the board reads that one card, through the existing "edits made elsewhere" read, without the `updated` mark. A `run.changed` for another board does nothing on a board page; on the overview it counts as an event (decision 3).
 - `board/CardTile.tsx` shows, when `run` is not `null`:
   - `Claimed` or `Running`;

@@ -80,7 +80,7 @@ When a group's `count` is larger than the number of its entries in the answer, a
 - **THEN** standard output is 102 lines: the header holding `waiting-on-me` and `103`, 100 entry lines, and a last line holding `and 3 more`
 
 ### Requirement: Refused or unusable overview
-`kaban overview` SHALL exit as "Exit codes" in `cli-basics` says for its one request, and SHALL exit 6 with nothing on standard output when a success answer is not an overview: a JSON object with `at`, `last_event` and a `groups` list whose elements each have a `group`, a `count` and an `entries` list of objects with a `card` object.
+`kaban overview` SHALL exit as "Exit codes" in `cli-basics` says for its one request, and SHALL exit 6 with nothing on standard output when a success answer is not an overview: a JSON object with `at`, `last_event` and a `groups` list whose elements each have a `group`, a `count` and an `entries` list of objects with a `card` object. Without `--json`, an answer that lacks a key the text output prints, such as the `runner` of a run in `agents-working`, SHALL also count as not an overview.
 
 #### Scenario: A server without the overview
 - **GIVEN** a stand-in on port `Q` answers `GET /api/v1/overview` with 404 and `{"error": "not found"}`
@@ -91,6 +91,11 @@ When a group's `count` is larger than the number of its entries in the answer, a
 - **GIVEN** a stand-in on port `Q` answers `GET /api/v1/overview` with 200 and `{"boards": []}`
 - **WHEN** the checker runs `kaban overview --url http://127.0.0.1:Q`, and again with `--json`
 - **THEN** each run exits 6 with standard output empty, and the second run's standard error is one JSON object with `status` 200
+
+#### Scenario: A run without its runner
+- **GIVEN** a stand-in on port `Q` answers `GET /api/v1/overview` with 200 and an overview whose group `agents-working` has `count` 1 and one entry for card `task-0007` on board `alpha` in `propose`, titled `Slow`, whose `card.run` has `state` `"running"` and `claimed` but no key `runner`
+- **WHEN** the checker runs `kaban overview agents-working --url http://127.0.0.1:Q`
+- **THEN** the exit code is 6 and standard output is empty
 
 #### Scenario: Nothing listens
 - **GIVEN** nothing listens on port `Z`

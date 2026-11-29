@@ -51,7 +51,7 @@ Each create and each move that changes a card's lane SHALL emit exactly one `car
 - **THEN** the subscriber receives no further event for that card within 2 seconds
 
 ### Requirement: Live stream
-`GET /api/v1/events/stream` SHALL answer 200 with a server-sent events stream (`Content-Type: text/event-stream`) carrying the events of every board. Each event SHALL be sent as one message with event type equal to the event's `kind` (`card.moved`, `card.updated` or `workflow.replaced`), SSE id equal to the event's `id`, and the event JSON object as its data. The stream SHALL send an opening comment line (see "Stream opens at once") and MAY send further SSE comment lines, which carry no event.
+`GET /api/v1/events/stream` SHALL answer 200 with a server-sent events stream (`Content-Type: text/event-stream`) carrying the events of every board. Each event SHALL be sent as one message with event type equal to the event's `kind`, SSE id equal to the event's `id`, and the event JSON object as its data. The stream SHALL send an opening comment line (see "Stream opens at once") and MAY send further SSE comment lines, which carry no event.
 
 #### Scenario: Stream message format
 - **GIVEN** a client is connected to `GET /api/v1/events/stream`
@@ -67,6 +67,11 @@ Each create and each move that changes a card's lane SHALL emit exactly one `car
 - **GIVEN** a client is connected to `GET /api/v1/events/stream` and board `alpha` has the default workflow
 - **WHEN** a client replaces the workflow of `alpha` with the `factory` example
 - **THEN** the stream client receives a message whose event type is `workflow.replaced`, whose data parses as the event JSON object with `kind` `"workflow.replaced"`, and whose SSE id equals that object's `id`
+
+#### Scenario: Comment message format
+- **GIVEN** a client is connected to `GET /api/v1/events/stream` and a card `<id>` exists on `alpha`
+- **WHEN** a client adds a comment to the card
+- **THEN** the stream client receives a message whose event type is `card.commented`, whose data parses as the event JSON object with `kind` `"card.commented"`, and whose SSE id equals that object's `id`
 
 ### Requirement: Stream opens at once
 Immediately after the response headers of `GET /api/v1/events/stream`, before any event, the server SHALL write at least one SSE comment line (a line starting with `:`). This lets clients that see a stream as open only once body bytes arrive see it open at once. The text of the comment is not part of the contract.
@@ -253,3 +258,105 @@ A ping SHALL NOT be a card event: it SHALL take no event id, and card events SHA
 - **GIVEN** a subscriber is connected to `GET /api/v1/events/stream` and a card is created, so its last received event id is that event's `id`
 - **WHEN** the subscriber then reads for 12 seconds with no change on the server
 - **THEN** it has received at least 2 `stream.ping` messages, and the last `id` field it has received is still that event's `id`
+
+### Requirement: Comment emits card.commented
+Each added comment, question or answer SHALL emit exactly one event of kind `card.commented`, and no `card.moved` or `card.updated` event. A refused add SHALL emit no event.
+
+#### Scenario: One comment, one event
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` exists
+- **WHEN** a client adds a comment to it
+- **THEN** the subscriber receives exactly one further event for that card within one second of the response, of kind `card.commented`
+
+#### Scenario: One answer, one event
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` has the question `c1`
+- **WHEN** a client answers `c1`
+- **THEN** the subscriber receives exactly one further event for that card within one second of the response, of kind `card.commented`
+
+#### Scenario: Refused comment emits nothing
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` exists
+- **WHEN** a client adds a comment with an empty `text` and gets 400
+- **THEN** the subscriber receives no event for that card within 2 seconds
+
+### Requirement: card.commented shape
+A `card.commented` event SHALL be a JSON object with exactly the keys `id`, `at`, `source` (`"board"`), `kind` (`"card.commented"`), `board`, `card`, `lane` (the card's current lane), `comment` (the new comment's id), `comment_kind`, `answers`, `comment_count` and `open_questions` (the card's values after the comment), `key` (`<card>:comment:<comment id>`) and `actor`. It SHALL NOT carry the comment's text.
+
+#### Scenario: Event for a question
+- **GIVEN** a subscriber is connected and card `<id>` in `propose` on `alpha` has one comment, `c1`
+- **WHEN** a client adds `{"actor": "agent:writer", "kind": "question", "text": "Which store?"}` to it
+- **THEN** the subscriber receives an event with exactly those fourteen keys, `at` in the timestamp form, `kind` `"card.commented"`, `source` `"board"`, `board` `"alpha"`, `card` `"<id>"`, `lane` `"propose"`, `comment` `"c2"`, `comment_kind` `"question"`, `answers` `null`, `comment_count` 2, `open_questions` `["c2"]`, `key` `"<id>:comment:c2"` and `actor` `"agent:writer"`
+- **AND** no value in the event contains `Which store?`
+
+#### Scenario: Event for an answer
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` has the question `c1` and no other comment
+- **WHEN** a client adds `{"actor": "owner", "kind": "answer", "answers": "c1", "text": "Files."}` to it
+- **THEN** the event has `comment` `"c2"`, `comment_kind` `"answer"`, `answers` `"c1"`, `comment_count` 2, `open_questions` `[]` and `actor` `"owner"`
+
+### Requirement: Comments on the board filter
+`GET /api/v1/events/stream?board=<key>` SHALL carry the `card.commented` events of that board and no others, like `card.moved` events.
+
+#### Scenario: Filtered comment events
+- **GIVEN** boards `alpha` and `beta` each have a card, and a client is connected to `GET /api/v1/events/stream?board=alpha`
+- **WHEN** a client adds a comment to the `beta` card and then to the `alpha` card
+- **THEN** the client receives the `alpha` card's `card.commented` event and no event for the `beta` card
+
+### Requirement: Comments share the one order
+`card.commented` events SHALL share the one sequence of event ids with every other kind: distinct, sorting as strings in emission order, and received by every subscriber in that order.
+
+#### Scenario: Move, comment, edit
+- **GIVEN** two subscribers are connected and card `<id>` on `alpha` is in `inbox`
+- **WHEN** a client moves it to `propose`, then adds a comment, then edits its title, each after the previous response
+- **THEN** each subscriber receives `card.moved`, `card.commented` and `card.updated`, in that order, each `id` sorting after the one before, and both receive the same three ids
+
+### Requirement: Run changes emit run.changed
+Each claim, each report that changes a run, and each move that ends a run (the `card-runs` spec) SHALL emit exactly one event of kind `run.changed`. A refused claim or report, and a `running` report on a run that is already running, SHALL emit none.
+
+#### Scenario: Claim, start and outcome
+- **GIVEN** a subscriber is connected to the stream and card `<id>` on `alpha` is in `propose` at `lane_revision` 2
+- **WHEN** a client claims it with actor `dispatcher`, reports `running` on `r1`, and reports `done` on `r1`, each after the previous response
+- **THEN** within one second of the last response the subscriber has received exactly three `run.changed` events for `<id>`, with `state` `claimed`, `running` and `done`, in that order, and no `card.moved` or `card.updated` event for it
+
+#### Scenario: Refused claim emits nothing
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` is in `inbox`
+- **WHEN** a client claims it with actor `dispatcher` and gets 409
+- **THEN** the subscriber receives no event for that card within 2 seconds
+
+### Requirement: run.changed shape
+A `run.changed` event SHALL be a JSON object with exactly the keys `id`, `at`, `source` (`"board"`), `kind` (`"run.changed"`), `board`, `card`, `run` (the run's id), `lane` and `lane_revision` (the run's), `state`, `skill`, `runner`, `claimed_by`, `reporter`, `end_reason`, `cost_usd` and `question` (the run's values after the change), `key` (`<card>:run:<run id>:<state>`) and `actor`. It SHALL NOT carry the note.
+
+#### Scenario: Event for an outcome
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` is in `propose` with run `r1`, claimed by `dispatcher` with `"reporter": "agent:planner"`
+- **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/runs/r1/report` with `{"actor": "agent:planner", "state": "done", "note": "Wrote the proposal.", "cost_usd": 1.5}`
+- **THEN** the subscriber receives an event with exactly those nineteen keys, `at` in the timestamp form, `source` `"board"`, `kind` `"run.changed"`, `board` `"alpha"`, `card` `"<id>"`, `run` `"r1"`, `lane` `"propose"`, `lane_revision` 2, `state` `"done"`, `skill` `null`, `runner` `null`, `claimed_by` `"dispatcher"`, `reporter` `"agent:planner"`, `end_reason` `"reported"`, `cost_usd` 1.5, `question` `null`, `key` `"<id>:run:r1:done"` and `actor` `"agent:planner"`
+- **AND** no value in the event contains `Wrote the proposal.`
+
+### Requirement: A move that ends a run emits two events
+A move that ends a card's open run SHALL emit the `run.changed` event of that run, with `state` `failed`, `end_reason` `card-moved` and the move's actor, and then the move's `card.moved` event, with consecutive places in the one order.
+
+#### Scenario: Run ends, then the card moves
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` is in `propose` with the claimed run `r1`
+- **WHEN** a client moves `<id>` to `inbox` with actor `owner`
+- **THEN** the subscriber receives a `run.changed` event with `run` `"r1"`, `lane` `"propose"`, `state` `"failed"`, `end_reason` `"card-moved"` and `actor` `"owner"`, and then the `card.moved` event with `lane` `"inbox"`, with no event between them, and the second's `id` sorts after the first's
+
+### Requirement: Runs on the board filter
+`GET /api/v1/events/stream?board=<key>` SHALL carry the `run.changed` events of that board and no others, like `card.moved` events.
+
+#### Scenario: Filtered run events
+- **GIVEN** boards `alpha` and `beta` each have a card in `propose`, and a client is connected to `GET /api/v1/events/stream?board=alpha`
+- **WHEN** a client claims the `beta` card and then the `alpha` card
+- **THEN** the client receives the `alpha` card's `run.changed` event and no event for the `beta` card
+
+### Requirement: Runs share the one order
+`run.changed` events SHALL share the one sequence of event ids with every other kind: distinct, sorting as strings in emission order, and received by every subscriber in that order.
+
+#### Scenario: Move, claim, comment
+- **GIVEN** a subscriber is connected and card `<id>` on `alpha` is in `inbox`
+- **WHEN** a client moves it to `propose`, then claims it, then adds a comment to it, each after the previous response
+- **THEN** the subscriber receives `card.moved`, `run.changed` and `card.commented`, in that order, each `id` sorting after the one before
+
+### Requirement: Run message format
+On `GET /api/v1/events/stream`, each `run.changed` event SHALL be sent as one message with event type `run.changed`, SSE id equal to the event's `id`, and the event JSON object as its data.
+
+#### Scenario: Run message
+- **GIVEN** a client is connected to `GET /api/v1/events/stream` and card `<id>` on `alpha` is in `propose`
+- **WHEN** a client claims it
+- **THEN** the stream client receives a message whose event type is `run.changed`, whose data parses as the event JSON object with `kind` `"run.changed"`, and whose SSE id equals that object's `id`

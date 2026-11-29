@@ -77,6 +77,7 @@ The change is done when, from outside the server, one can:
   - Added: outcomes per `agent` lane, their validation, outcomes kept in the workflow file, and the server not acting on them.
 - `cli-basics`: added the run commands in the help, their board and actor settings, a run's note in text output, and `whoami` (the command, the token it sends, its refusal).
 - `cli-boards-and-cards`: added `card move --lane-revision`.
+- `cli-workflows`: changed "A workflow file is sent whole", copied in full; its scenario "Keys the client does not know are sent" appends `nudges: {}` instead of `outcomes: {}`, since the `factory` file now holds an `outcomes` block and the key would be given twice.
 - `cli-events`:
   - Changed: "Watch events" (prints `run.changed` too).
   - Added: run events as text and as JSON, and `card wait` ignoring them.
@@ -210,3 +211,4 @@ The independent code review of the build found eight places where the contract w
 57. **Orchestrator (code review): a cost of negative zero** is stored and answered as `0` (`card-runs`, "Cost of a report").
 58. **Orchestrator (code review): the client's message for a move refused for its `--lane-revision`** names the lane revision the card now has, as `lane revision <n>`, besides the revision "A conflict carries the current card" already names (`cli-boards-and-cards`, "Move based on a lane revision").
 59. **Orchestrator (code review): a workflow replacement that turns an agent lane holding an open run into another kind.** "Other writes leave runs alone" already said the runs do not change; it now also says that such a run stays open, is marked running and reported as before, and stays the card's `run`, with one scenario. What a dispatcher does when such a lane names no outcomes belongs to the dispatcher's own specs.
+60. **Orchestrator (acceptance): a standing client scenario that cannot hold with outcomes.** `cli-workflows` "Keys the client does not know are sent" appended `outcomes: {}` to the `factory` file, which with this change already holds `outcomes`; the file would give the key twice and the client rightly refuses it. The scenario now appends `nudges: {}`, a key no change defines (as `add-overview` uses for the server's unknown-key scenario), and asserts the same.

@@ -51,8 +51,8 @@ The change is done when, in a browser pointed at the app and a running Kaban ser
 
 ### Modified Capabilities
 
-- `web-app-shell`: changed "Page not found" (the overview's two addresses are the app's).
-- `web-board-view`: added the agent-working marker on a card, the ended-run marker (`Run failed`, `Waiting to be moved`), their descriptions, and the markers taken from the card list.
+- `web-app-shell`: changed "Page not found" (the overview's two addresses are the app's); added "The top bar at every width" (item 27).
+- `web-board-view`: added the agent-working marker on a card, the ended-run marker (`Run failed`, `Waiting to be moved`), their descriptions, the markers taken from the card list, and "Which copy of a card's run wins" (item 23).
 - `web-live-updates`: added "Run changes made elsewhere" (a `run.changed` event re-reads that card).
 
 `web-boards`, `web-card-panel`, `web-card-comments`, `web-card-moves`, `web-board-workflow`, `web-access-token` and the other `web-*` capabilities keep their texts. The overview uses their rules by reference, and its own spec says where they apply over the overview. No server or client capability changes.
@@ -120,3 +120,15 @@ The owner reviews this change once, at the end. Everything below was settled wit
 19. **The run marker on the board** shows `Claimed` or `Running`, the runner name when set, and since when, in both densities; the card's accessible description contains `agent working`. A `run.changed` event for a card the page holds makes it read that card again, as edits made elsewhere do, and the card is not marked `updated`. Reason: the event carries no times, the card read does, and a run is not a change to the card.
 20. **No overview without boards is different:** with no boards, `/overview` shows the five empty groups and the top bar without boards. Reason: nothing waits anywhere; the create-board form stays at `/`.
 21. **`Nothing here` and `<n> more not shown`** are the texts for an empty group and a cut group. Reason: short, and the same for every group.
+
+### After the code review (2026-11-28)
+
+The independent code review of the build raised the points below; the orchestrator decided them in the owner's place.
+
+23. **Orchestrator (code review): which copy of a card's run wins.** One rule for every path by which the page replaces a card it holds (a list read, a card read, the answer to a move or a save, an event): the higher `revision` wins; at equal `revision`, of two copies with the same `lane_revision`, the one whose `run` is further along wins (no run, then `claimed`, then `running`, then an ended state). Reason: a claim does not raise the card's revision, so a late move answer would otherwise hide it.
+24. **Orchestrator (code review): after a decision, the entry's buttons stay disabled until the list shows the change:** until an overview answer arrives in which the card's revision or lane differs from the entry's, or the entry is gone. Reason: a second click on a stale entry would send a move based on a revision the card no longer has.
+25. **Orchestrator (code review): the confirmation on the overview says what the board's says,** the Blocked sentence included: a card with open dependencies moved into an `agent` lane waits in `Blocked` until they reach a done lane, each open dependency named. No standing requirement gives the exact words (they are the board's own confirmation text), so the scenario pins `Blocked` and the dependency's id. Reason: one decision, one wording, wherever it is made.
+26. **Orchestrator (code review): "Read again after events" means every stream message that carries an id,** of any kind the page knows or not; only `stream.ping` does not count. No checker can produce a kind the page does not know through today's server (`board.deleted` comes with `add-board-delete`), so this is a clause without its own scenario. Reason: a new event kind must never leave the overview stale.
+27. **Orchestrator (code review): the top bar at every width:** from 360 px up, no control of the top bar overlaps another, and the brand `Kaban` stays in the first row. Reason: the overview link added one more control to a bar that already held up to three boards and `More`.
+28. **Orchestrator (code review): names in an entry's text are isolated for text direction,** the text its accessible description is read from included, by the standing rule for sentences that hold names. Reason: the same protection as on the board.
+29. **Orchestrator (code review): focus when an entry goes away.** The page moves keyboard focus only when the element that had it was itself removed while it had it. After a decision or a change removes the focused entry from its group, focus goes to the next entry of that group (the previous one if it was the last), or to the group's heading if the group is now empty. Closing the panel keeps its own rule. Reason: a keyboard user keeps their place, and a change made elsewhere never pulls focus.

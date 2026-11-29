@@ -54,7 +54,7 @@ The overview is a contract for three clients: the web page (`add-web-overview`),
   - `reasons` is computed for every entry in every group, so a client can mark a waiting card as also stuck without matching ids across groups.
 - **Parameters:** `limit` matches `^(0|[1-9][0-9]*)$` and is at most 500, default 100. `group` is one of the five ids. Each at most once (FastAPI's `Query` with a list type, checked to length 1, so a repeat is a 400 and not "last one wins"). Other parameters are ignored, as on the card list.
 - **Errors:** 400 with the JSON error body, from the existing error handlers. No 404 or 409 can arise.
-- **OpenAPI:** the route declares a response model (`OverviewOut`, `GroupOut`, `EntryOut`, with `card` as the existing list-card schema), so the generated document describes the contract and both clients' contract tests can check it.
+- **OpenAPI:** the route declares a response model (`OverviewOut`, `GroupOut`, `EntryOut`, with `card` described as an object, since the API description has no card schema), so the generated document describes the contract and both clients' contract tests can check it.
 
 **For the macOS app,** which shows the badge and lists the cards waiting on the owner, the read is `GET /api/v1/overview?group=waiting-on-me`: `groups[0].count` for the badge and `groups[0].entries` for the list. `limit=0` serves a client that needs counts only. Both are in `README.md`.
 
@@ -115,7 +115,7 @@ Alternative considered: a card field `lane_entered` in the API. Rejected for now
 - `Workflow` gains `aging: tuple[tuple[str, LaneAging], ...]` in the order given, dropping lanes with neither limit, so `parse_workflow(workflow_data(w)) == w` holds and the no-op check of a replacement (which compares full forms) covers aging.
 - `workflow_json` writes the full form: every listed lane with both keys, `null` where unset; `{}` when none. `workflow_data` writes the request form without `null`s and without an empty block, so a file for a workflow without limits is byte-for-byte what is written today.
 - `workflow_file.py` needs no change: `may_be_plain("2d")` is false (it starts with a digit), so the writer quotes it, and the reader refuses an unquoted `2d` with the existing message that names the path and `workflow.yaml`.
-- `requests.py` gains `AgingIn` for the OpenAPI document; correctness stays with `parse_workflow`, as for the rest of the definition.
+- The request models validate nothing for `aging`: as for the rest of the definition, the workflow in a request is taken as an object and judged by `parse_workflow` alone.
 - A workflow replacement already rewrites only `workflow.yaml` and emits `workflow.replaced`; limits ride on it with no new path.
 
 Alternative considered: ISO 8601 durations (`P2D`), which would be safe plain scalars. Rejected: the brief writes `2d`, it is easier to read and type, and quoting is done by the server; only a hand-written file needs the quotes (risk 2).
@@ -150,6 +150,7 @@ Alternatives considered: a new `overview.changed` event, rejected by the orchest
 
 - Each group is sorted with a key tuple: `(time, board key, card number)`, `time` being `lane_entered` or `run.claimed`, descending for `recently-done` (sort ascending on `-seconds`, with board and number still ascending).
 - The cap is applied after sorting; `count` is `len` before the cap.
+- **Only what is returned is built.** Every card is classified (cheap: lane kind, `run`, limits), but entries are built, sorted and capped only for the groups the request returns, and none when `limit=0`. So the badge read `?group=waiting-on-me&limit=0` costs a classification pass and a count; the spec's one-second bound holds for it too.
 - Cost: one pass over all held cards (a dictionary lookup each for the workflow lane, the card's run and the limits), five filters and five sorts. With 2,000 cards this is a few milliseconds in the event loop, blocking writes for that long, which the writer lock already does for any write. No file is read. The answer at the default cap is at most 500 entries of about one kilobyte. The spec's one-second bound for 2,000 cards leaves a wide margin.
 
 ### 8. Where it sits on the server

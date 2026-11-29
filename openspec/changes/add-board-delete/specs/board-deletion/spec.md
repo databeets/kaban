@@ -145,7 +145,7 @@ When the folder name for a delete already exists in the deleted place, the delet
 - **AND** the folder without the `-2` still holds exactly the one file `keep.txt` with the text `Mine`, and the folder `moved_to` names holds `board.md`
 
 ### Requirement: The folder is moved whole
-The folder in the deleted place SHALL hold exactly the entries that `boards/<key>/` held before the delete, at the same relative paths, each file byte-for-byte as it was, whether the server wrote it or not, hidden entries included. Afterwards the data directory SHALL hold no `boards/<key>`.
+The folder in the deleted place SHALL hold exactly the entries that `boards/<key>/` held before the delete, at the same relative paths, each file byte-for-byte as it was, whether the server wrote it or not, hidden entries included, and no `boards/<key>` SHALL remain. The move SHALL replace nothing: the server SHALL make the target folder itself under a free name, then move the board onto it; if anything appears in it first, the delete SHALL fail as "A move that fails changes nothing" says.
 
 #### Scenario: Every file goes with the board
 - **GIVEN** board `docs` was created with the `document-review` example; it holds card `<c>`, with a comment and a run that ended `done`; a person wrote `boards/docs/notes.txt` and `boards/docs/cards/.draft.md` while the server ran; and the checker recorded every path and content under `boards/docs/`
@@ -210,6 +210,15 @@ When the board's folder cannot be moved into the deleted place, the delete SHALL
 - **GIVEN** a delete of `alpha` answered 500 as in the scenario above
 - **WHEN** a client moves `<a>` to `propose` with actor `owner`, the person removes the file `deleted-boards`, and a client deletes `alpha` again with `{"actor": "owner", "confirm": "alpha"}`
 - **THEN** the move answers 200 and the second delete 200
+
+### Requirement: The deleted place stays inside the data directory
+When `deleted-boards` in the data directory exists and is not a folder, a symbolic link to a folder included, a delete SHALL be refused with 500 and the JSON `{"error": ...}` body, SHALL move and change nothing, and the board SHALL stay whole and served. At start the server SHALL NOT read through a `deleted-boards` that is a symbolic link.
+
+#### Scenario: The deleted place is a link to a folder outside
+- **GIVEN** a folder `P` outside the data directory is empty, and a person made `deleted-boards` in the data directory a symbolic link to `P`
+- **WHEN** a client deletes `alpha` with `{"actor": "owner", "confirm": "alpha"}`
+- **THEN** the response status is 500 with a JSON `error` body
+- **AND** `GET /api/v1/boards` still lists `alpha`, `GET /api/v1/boards/alpha/cards` lists `<a>` and `<b>`, every file under `boards/alpha/` is byte-for-byte unchanged, and `P` is still empty
 
 ### Requirement: The key is free again
 After a delete, a board create with the same key SHALL succeed as for a key never used: the new board SHALL have no cards and the default workflow unless the create gives one, and the folder in the deleted place SHALL stay unchanged.

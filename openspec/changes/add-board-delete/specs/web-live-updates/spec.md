@@ -28,6 +28,14 @@ When the stream delivers a `board.deleted` event for a board that is not shown, 
 - **WHEN** a client deletes `beta` through the API
 - **THEN** within two seconds of the API's response the top bar shows exactly `alpha`, `delta` and `gamma`, and `More`, when opened, does not list `beta`
 
+### Requirement: A late answer never brings a deleted board back
+Once the page has learned that a board was deleted, by its `board.deleted` event or by its own delete, an answer to a read of the board list or of that board's cards that was started before then SHALL NOT add the board or its cards again.
+
+#### Scenario: A held board list lists the deleted board
+- **GIVEN** boards `alpha`, `beta`, `gamma` and `delta` exist, the user is on `/boards/alpha` with the live connection up, and `More` lists `delta`
+- **WHEN** the page's stream is cut and allowed again, the API holds the page's next `GET /api/v1/boards`, a client deletes `delta` through the API, the page shows `More` without `delta`, and the held answer, which lists `delta`, is then released
+- **THEN** two seconds after the release, `More`, when opened, does not list `delta`
+
 ### Requirement: A deleted board's key used again
 After a `board.deleted` event, the app SHALL keep nothing of that board: a board later created with the same key SHALL be shown with its own name, cards and workflow only.
 
