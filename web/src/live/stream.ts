@@ -33,7 +33,7 @@ export interface EventSourceLike {
   onopen: ((event: Event) => void) | null;
   onerror: ((event: Event) => void) | null;
   addEventListener(
-    type: StreamEvent["kind"] | "stream.ping",
+    type: StreamEvent["kind"] | "stream.ping" | "run.changed",
     listener: (event: MessageEvent<string>) => void,
   ): void;
   close: () => void;
@@ -238,6 +238,12 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
         if (event !== null) handlers.onEvent(event);
       });
     }
+    // The page does not show runs, but a run event is a message like any other: the
+    // stream is alive.
+    current.addEventListener("run.changed", () => {
+      if (source !== current) return;
+      noteMessage();
+    });
     // A ping says nothing the page needs to read: that it arrived is the whole message.
     current.addEventListener("stream.ping", () => {
       if (source !== current) return;
