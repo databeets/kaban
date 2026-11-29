@@ -661,6 +661,45 @@ describe("decisions in the list", () => {
     );
   });
 
+  test.each([403, 421])(
+    "a %i: the notice gives the address advice; 403 reads the workflow again",
+    async (status) => {
+      const server = servers([onBuild(N, "needs-input", { previous_lane: "propose" })]);
+      server.failNext("moveCard", { ok: false, kind: "address", status, error: "wrong address" });
+      await open(server);
+      const before = server.callsOf("getWorkflow").filter((call) => call.board === "build").length;
+      await userEvent.click(screen.getByRole("button", { name: `Move ${N} to Propose` }));
+      await settle(6);
+      const notices = screen.getByRole("region", { name: "Notices" }).textContent;
+      expect(notices).toMatch(/task-0005.*wrong address/);
+      expect(notices).toContain("Open Kaban at http://127.0.0.1");
+      const after = server.callsOf("getWorkflow").filter((call) => call.board === "build").length;
+      expect(after - before).toBe(status === 403 ? 1 : 0);
+    },
+  );
+
+  test("a replaced workflow closes an open confirmation; nothing is sent", async () => {
+    const server = servers([onDocs(F, "awaiting-decision")]);
+    const page = await open(server);
+    await userEvent.click(screen.getByRole("button", { name: `Move ${F} to Decided` }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    const renamed = {
+      ...documentReview,
+      lanes: documentReview.lanes.map((lane) =>
+        lane.slug === "decided" ? { ...lane, name: "Closed" } : lane,
+      ),
+    };
+    await page.deliver(server.replaceWorkflow("docs", renamed));
+    await later(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await settle(4);
+    expect(screen.getByRole("region", { name: "Notices" }).textContent).toMatch(
+      /task-0004.*not sent/,
+    );
+    expect(server.count("moveCard")).toBe(0);
+  });
+
   test("a 502: Could not reach the Kaban server, and the entry stays", async () => {
     const server = servers([onBuild(N, "needs-input", { previous_lane: "propose" })]);
     server.failNext("moveCard", { ok: false, kind: "unreachable" });
@@ -835,6 +874,47 @@ describe("the card panel over the overview", () => {
       true,
     );
     expect(screen.getByRole("heading", { level: 1, name: "Overview", hidden: true })).toBeTruthy();
+  });
+
+  test("an unknown card at a panel address: the panel says so over the overview", async () => {
+    await open(servers([onBuild(A, "approve")]), "/overview/boards/build/cards/task-0404");
+    const dialog = screen.getByRole("dialog", { name: /^task-0404/ });
+    expect(dialog.textContent).toContain("Card task-0404 not found");
+    expect(screen.getByRole("heading", { level: 1, name: "Overview", hidden: true })).toBeTruthy();
+  });
+
+  test("going back with unsaved changes asks first and keeps the card's path", async () => {
+    const server = servers([onBuild(A, "approve")]);
+    await open(server);
+    await userEvent.click(within(entryIn("Waiting on me", A)).getByText(`Card ${A}`, shown));
+    await settle(8);
+    const dialog = dialogOf(A);
+    if (dialog === null) throw new Error("no panel");
+    await userEvent.type(await within(dialog).findByLabelText("Goal"), "Draft");
+    act(() => {
+      window.history.back();
+    });
+    await later(() => {
+      expect(within(dialog).getByRole("alertdialog").textContent).toContain("unsaved changes");
+    });
+    expect(window.location.pathname).toBe(`/overview/boards/build/cards/${A}`);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+    await later(() => {
+      expect(dialogOf(A)).toBeNull();
+    });
+    expect(window.location.pathname).toBe("/overview");
+    expect(server.count("editCard")).toBe(0);
+  });
+
+  test("an unknown board whose extra list read fails is no unreachable server", async () => {
+    const server = servers();
+    await renderApp(server, { path: "/overview/boards/nosuch/cards/task-0001", connect: false });
+    server.failNext("listBoards", { ok: false, kind: "unreachable" });
+    await settle(8);
+    expect(server.count("listBoards")).toBe(2);
+    expect(screen.queryByText(/Cannot reach the Kaban server/)).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("an unknown board in the address: Board <key> not found, and no dialog", async () => {

@@ -2247,6 +2247,22 @@ dialog.token-dialog {
   font-size: 12px;
   color: var(--ink3);
 }
+/* The board tabs never push into the controls beside them: where they do not fit, they scroll
+   within their place (the padding keeps the current tab's underline inside it). */
+.boards {
+  flex: 1 1 auto;
+}
+.btabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding-bottom: 9px;
+  margin-bottom: -9px;
+}
+.boards .more,
+.boards > :not(.btabs) {
+  flex: none;
+}
 @media (max-width: 760px) {
   .ov-link.cur::after,
   .btab.cur::after {
@@ -2265,10 +2281,14 @@ dialog.token-dialog {
   }
   .tools {
     min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-self: start;
   }
-  .btabs {
-    overflow-x: auto;
-    scrollbar-width: none;
+  /* When the tools take two lines, the brand stays level with the first. */
+  .brand {
+    align-self: start;
+    height: 28px;
   }
   .ov-link {
     padding: 0 8px;
