@@ -269,12 +269,17 @@ A report MAY give `note`: a string of 1 to 4,000 code points, holding at least o
 - **THEN** the response status is 400 and the run is still `claimed`
 
 ### Requirement: Cost of a report
-An outcome report MAY give `cost_usd`: a JSON number from 0 to 100,000, not a boolean or string, meaning the run's cost in US dollars. It SHALL be refused with 400 on a `running` report or outside that range. `null` SHALL count as not given.
+An outcome report MAY give `cost_usd`: a JSON number from 0 to 100,000, not a boolean or string, meaning the run's cost in US dollars. It SHALL be refused with 400 on a `running` report or outside that range. `null` SHALL count as not given. A cost of negative zero SHALL be stored and answered as `0`.
 
 #### Scenario: Negative cost
 - **GIVEN** card `<id>` in `propose` has the claimed run `r1`
 - **WHEN** a client reports `failed` on `r1` with `"cost_usd": -0.01`
 - **THEN** the response status is 400 and the run is still `claimed`
+
+#### Scenario: Negative zero is zero
+- **GIVEN** card `<id>` in `propose` has the claimed run `r1`
+- **WHEN** a client reports `failed` on `r1` with the body text `{"actor": "dispatcher", "state": "failed", "cost_usd": -0.0}`
+- **THEN** the response status is 200 and `cost_usd` parses as 0, and neither the response's text nor the runs file holds `-0`
 
 #### Scenario: Cost as a string
 - **GIVEN** card `<id>` in `propose` has the claimed run `r1`
@@ -371,7 +376,7 @@ Every card object the API returns SHALL hold `run`: `null` when the card has no 
 - **THEN** the entry for `<id>` has `run` `null`
 
 ### Requirement: A move out of the lane ends the open run
-A move that changes the lane of a card with an open run SHALL, in the same step, end that run with `state` `failed`, `end_reason` `card-moved`, `ended_by` the move's actor and `ended` the time of the move. A move to the card's current lane SHALL NOT change its runs.
+A move that changes the lane of a card with an open run SHALL, in the same step, end that run as `failed` with `end_reason` `card-moved`, `ended_by` the move's actor and `ended` the move's time, writing the runs file first. If the card's file then cannot be written, the run SHALL stay ended, its `run.changed` SHALL be emitted, the move SHALL answer the error with the card left where it was, and the visit SHALL keep that run, so a claim in it is refused `run-exists`.
 
 #### Scenario: The owner pulls a card back
 - **GIVEN** card `<id>` in `propose` has run `r1`, on which `running` was reported
@@ -379,15 +384,18 @@ A move that changes the lane of a card with an open run SHALL, in the same step,
 - **THEN** the move answers 200 with `lane` `"inbox"` and `run` `null`
 - **AND** the run has `state` `"failed"`, `end_reason` `"card-moved"`, `ended_by` `"owner"` and `ended` equal to the moved card's `updated`
 
-#### Scenario: A move within the lane keeps the run
-- **GIVEN** card `<id>` in `propose` has the claimed run `r1`
-- **WHEN** a client moves `<id>` to `propose`
-- **THEN** the response status is 200 and the run is still `claimed`
-
 #### Scenario: A new visit is a new run
 - **GIVEN** card `<id>` in `propose` had run `r1`, which ended `failed` with `end_reason` `card-moved` when the card was moved to `inbox`, and the card was then moved back to `propose`, so its `lane_revision` is 4
 - **WHEN** a client sends `POST /api/v1/boards/alpha/cards/<id>/runs` with `{"actor": "dispatcher", "lane_revision": 4}`
 - **THEN** the response status is 201 with `id` `"r2"`, and `r1` still has `state` `"failed"`
+
+### Requirement: A move within the lane keeps the run
+A move to the card's current lane SHALL NOT change its runs.
+
+#### Scenario: A move within the lane keeps the run
+- **GIVEN** card `<id>` in `propose` has the claimed run `r1`
+- **WHEN** a client moves `<id>` to `propose`
+- **THEN** the response status is 200 and the run is still `claimed`
 
 ### Requirement: Another attempt in a new visit
 A card that has left an `agent` lane and entered it again SHALL be claimable in that new visit, whatever runs it had in earlier visits, and the claim SHALL get the next run id. The way out and back is the board's workflow's: on the `factory` example, the `failed` outcome leads to `needs-input`, and the owner's move to `"@previous"` leads back.
@@ -406,12 +414,18 @@ A card that has left an `agent` lane and entered it again SHALL be claimable in 
 - **AND** the last claim answers 201 with `id` `"r2"` and `lane_revision` 4, and `r1` still has `state` `"failed"`
 
 ### Requirement: Other writes leave runs alone
-An edit of a card, a comment on it, and a replacement of its board's workflow SHALL NOT change its runs, also when they change the lane's kind, skill or runner.
+An edit of a card, a comment on it, and a replacement of its board's workflow SHALL NOT change its runs, also when they change the lane's kind, skill or runner. A run left open in a lane that is no longer of kind `agent` SHALL stay open, SHALL be marked running and reported as before, and SHALL stay the card's `run`.
 
 #### Scenario: Workflow replaced under an open run
 - **GIVEN** card `<id>` in `propose` on `alpha` has run `r1`, on which `running` was reported
 - **WHEN** a client replaces the workflow of `alpha` with the `factory` example with actor `owner`, and then edits the card's title
 - **THEN** both answer 200, `GET /api/v1/boards/alpha/cards/<id>/runs/r1` still has `state` `"running"`, and the card's `run` still has `id` `"r1"`
+
+#### Scenario: An agent lane turned into a queue under an open run
+- **GIVEN** card `<id>` in `propose` on `alpha` has the claimed run `r1`
+- **WHEN** a client replaces the workflow of `alpha` with the default workflow in which the lane `propose` has `kind` `"queue"`, with actor `owner`; reads `GET /api/v1/boards/alpha/cards/<id>`; reports `running` on `r1`; and then reports `done` on `r1`
+- **THEN** the replacement answers 200, the card read shows `lane` `"propose"` and `run` with `id` `"r1"` and `state` `"claimed"`, the first report answers 200 with `state` `"running"` and the second 200 with `state` `"done"`
+- **AND** `GET /api/v1/boards/alpha/cards/<id>` then shows `lane` `"propose"` and `run` with `id` `"r1"` and `state` `"done"`
 
 ### Requirement: Runs do not time out
 The server SHALL NOT end a run, or change it in any way, because of how long it has been open. Only a report or a move that changes the card's lane SHALL end a run.

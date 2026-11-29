@@ -25,7 +25,7 @@ The page SHALL take each card's `run` from the card list it reads, and a card wh
 - **THEN** `<p>` shows `Claimed`, and the page sent no `GET` to `<p>`'s runs
 
 #### Scenario: A list entry without run
-- **GIVEN** the API answers the page's `GET /api/v1/boards/alpha/cards` with card `<p>` in `propose` and no key `run`
+- **GIVEN** card `<p>` is in `propose` on `alpha` with a claim, and the API answers every `GET /api/v1/boards/alpha/cards` (the page reads the list more than once while a board opens) with the cards as they are, except that `<p>`'s entry has no key `run`
 - **WHEN** the user opens `/boards/alpha`
 - **THEN** `<p>` shows none of `Claimed`, `Running`, `Run failed` and `Waiting to be moved`
 

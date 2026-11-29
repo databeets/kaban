@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Overview command
-Besides the commands "Command and help", "Comment commands" and "Run commands" list, the client SHALL have the command `overview`, and `kaban --help` SHALL name it on standard output.
+Besides the commands "Command and help", "Comment commands", "Run commands" and "Who am I command" list, the client SHALL have the command `overview`, and `kaban --help` SHALL name it on standard output.
 
 #### Scenario: Help names the overview
 - **WHEN** the checker runs `kaban --help`

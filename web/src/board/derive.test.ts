@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { makeCard } from "../test/factory";
 import type { Card } from "../api/types";
-import { WEEK_MS, deriveBoard } from "./derive";
+import { compareCardIds } from "../api/ids";
+import { WEEK_MS, countText, deriveBoard } from "./derive";
 import { defaultWorkflow } from "../workflow/fixtures";
 import { MARKER_MS, initialState } from "./state";
 import type { BoardState } from "./state";
@@ -159,6 +160,122 @@ describe("archive age", () => {
     const old = makeCard({ id: "task-0001", lane: "implement", updated: "2020-01-01T00:00:00Z" });
     const view = deriveBoard(stateOf([old], { pending: { "task-0001": "archive" } }), NOW);
     expect(ids(view.recent["archive"] ?? [])).toEqual(["task-0001"]);
+  });
+});
+
+describe("done lane order", () => {
+  const at = (secondsAgo: number) =>
+    new Date(NOW - secondsAgo * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+  const archived = (id: string, secondsAgo: number) =>
+    makeCard({ id, lane: "archive", updated: at(secondsAgo) });
+
+  test("lists the most recently updated card first", () => {
+    const view = deriveBoard(
+      stateOf([archived("task-0001", 30), archived("task-0002", 10), archived("task-0003", 20)]),
+      NOW,
+    );
+    expect(ids(view.lanes["archive"] ?? [])).toEqual(["task-0002", "task-0003", "task-0001"]);
+  });
+
+  test("lists equal times by the highest card number first", () => {
+    const view = deriveBoard(
+      stateOf([archived("task-0002", 60), archived("task-0010", 60), archived("task-0003", 60)]),
+      NOW,
+    );
+    expect(ids(view.lanes["archive"] ?? [])).toEqual(["task-0010", "task-0003", "task-0002"]);
+  });
+
+  test("lists a time that cannot be read last, by card number", () => {
+    const view = deriveBoard(
+      stateOf([
+        makeCard({ id: "task-0001", lane: "archive", updated: "not a time" }),
+        makeCard({ id: "task-0002", lane: "archive", updated: "" }),
+        archived("task-0003", 600),
+      ]),
+      NOW,
+    );
+    expect(ids(view.lanes["archive"] ?? [])).toEqual(["task-0003", "task-0002", "task-0001"]);
+  });
+
+  test("lists a card being moved in first, even when another card is updated after now", () => {
+    const view = deriveBoard(
+      stateOf(
+        [
+          makeCard({ id: "task-0001", lane: "approve", updated: "2020-01-01T00:00:00Z" }),
+          archived("task-0002", -30),
+        ],
+        { pending: { "task-0001": "archive" } },
+      ),
+      NOW,
+    );
+    expect(ids(view.lanes["archive"] ?? [])).toEqual(["task-0001", "task-0002"]);
+    expect(ids(view.recent["archive"] ?? [])).toEqual(["task-0001", "task-0002"]);
+  });
+
+  test("recent and older are each newest first", () => {
+    const day = 24 * 60 * 60;
+    const view = deriveBoard(
+      stateOf([
+        archived("task-0001", 8 * day),
+        archived("task-0002", 9 * day),
+        archived("task-0003", 3600),
+        archived("task-0004", 7200),
+        archived("task-0005", 10 * day),
+      ]),
+      NOW,
+    );
+    expect(ids(view.recent["archive"] ?? [])).toEqual(["task-0003", "task-0004"]);
+    expect(ids(view.older["archive"] ?? [])).toEqual(["task-0001", "task-0002", "task-0005"]);
+  });
+
+  test("a card whose time cannot be read is shown last in the recent part and counted", () => {
+    const view = deriveBoard(
+      stateOf([
+        makeCard({ id: "task-0001", lane: "archive", updated: "not a time" }),
+        archived("task-0002", 600),
+        archived("task-0003", 9 * 24 * 3600),
+      ]),
+      NOW,
+    );
+    expect(ids(view.recent["archive"] ?? [])).toEqual(["task-0002", "task-0001"]);
+    expect(ids(view.older["archive"] ?? [])).toEqual(["task-0003"]);
+    expect(countText(view, "archive")).toBe("2/3");
+  });
+
+  test("a few thousand cards come out as the simple rule orders them", () => {
+    const cards = Array.from({ length: 3000 }, (_, index) =>
+      makeCard({
+        id: `task-${String(index + 1).padStart(4, "0")}`,
+        lane: "archive",
+        updated: at((index * 7919) % 50),
+      }),
+    );
+    const expected = [...cards]
+      .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated) || compareCardIds(b.id, a.id))
+      .map((card) => card.id);
+    const view = deriveBoard(stateOf(cards), NOW);
+    expect(ids(view.lanes["archive"] ?? [])).toEqual(expected);
+  });
+
+  test("a queue lane, an agent lane and its blocked list stay in card number order", () => {
+    const state = (lane: string, extra: Partial<Card> = {}) => [
+      makeCard({ id: "task-0001", lane, updated: at(300), ...extra }),
+      makeCard({ id: "task-0002", lane, updated: at(100), ...extra }),
+      makeCard({ id: "task-0003", lane, updated: at(200), ...extra }),
+    ];
+    const view = deriveBoard(
+      stateOf([
+        ...state("inbox"),
+        makeCard({ id: "task-0004", lane: "propose", updated: at(5) }),
+        makeCard({ id: "task-0005", lane: "propose", updated: at(50) }),
+        makeCard({ id: "task-0006", lane: "propose", updated: at(500), depends_on: ["task-0001"] }),
+        makeCard({ id: "task-0007", lane: "propose", updated: at(5), depends_on: ["task-0001"] }),
+      ]),
+      NOW,
+    );
+    expect(ids(view.lanes["inbox"] ?? [])).toEqual(["task-0001", "task-0002", "task-0003"]);
+    expect(ids(view.work["propose"] ?? [])).toEqual(["task-0004", "task-0005"]);
+    expect(ids(view.blocked["propose"] ?? [])).toEqual(["task-0006", "task-0007"]);
   });
 });
 

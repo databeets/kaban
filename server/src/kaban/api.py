@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -33,7 +34,14 @@ from kaban.board_service import (
 from kaban.comments import comment_json, thread_json
 from kaban.events import AnyEvent, EventHub, Subscription
 from kaban.identity import ActorClaim, ActorMismatchError
-from kaban.models import Card, InvalidValue, board_json, card_json
+from kaban.models import (
+    Card,
+    InvalidValue,
+    board_json,
+    card_json,
+    format_timestamp,
+    utc_now,
+)
 from kaban.requests import (
     BoardCreate,
     BoardCreateWithToken,
@@ -72,7 +80,7 @@ from kaban.tokens import TokensPath
 from kaban.web import WebApp
 from kaban.workflow import Workflow, parse_workflow, workflow_json
 
-KEEPALIVE_SECONDS = 15.0
+PING_SECONDS = 5.0
 DISCONNECT_WAIT_SECONDS = 1.0
 logger = logging.getLogger("uvicorn.error")
 _warned_about_abort = False
@@ -386,7 +394,7 @@ async def read_body[M: BaseModel](request: Request, model: type[M]) -> M:
 def create_app(
     service: BoardService,
     hub: EventHub,
-    keepalive_seconds: float = KEEPALIVE_SECONDS,
+    ping_seconds: float = PING_SECONDS,
     web_dir: Path | None = None,
     tokens_file: TokensPath | None = None,
 ) -> FastAPI:
@@ -696,7 +704,7 @@ def create_app(
     async def stream(board: str | None = None) -> Response:
         if board is not None:
             service.get_board(board)
-        return EventStream(hub, hub.subscribe(board), keepalive_seconds)
+        return EventStream(hub, hub.subscribe(board), ping_seconds)
 
     app.include_router(api)
     if web_dir is not None:
@@ -749,12 +757,13 @@ class EventStream(Response):
     media_type = "text/event-stream"
 
     def __init__(
-        self, hub: EventHub, subscription: Subscription, keepalive_seconds: float
+        self, hub: EventHub, subscription: Subscription, ping_seconds: float
     ) -> None:
         super().__init__()
         self._hub = hub
         self._subscription = subscription
-        self._keepalive_seconds = keepalive_seconds
+        self._ping_seconds = ping_seconds
+        self._next_ping = 0.0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         subscription = self._subscription
@@ -774,6 +783,7 @@ class EventStream(Response):
                     ],
                 }
             )
+            self._next_ping = asyncio.get_running_loop().time() + self._ping_seconds
             chunk: str | None = ": connected\n\n"
             while chunk is not None and await _write(send, chunk, watchers):
                 chunk = await self._next_chunk(watchers)
@@ -790,11 +800,17 @@ class EventStream(Response):
                 watcher.cancel()
 
     async def _next_chunk(self, watchers: list[asyncio.Task[Any]]) -> str | None:
-        """The next message to write; a keep-alive comment when idle; None to stop."""
+        """The next message to write (a due ping, else an event); None to stop.
+
+        The ping is checked first, so a steady flow of events cannot starve it.
+        """
+        loop = asyncio.get_running_loop()
+        if loop.time() >= self._next_ping:
+            return self._ping()
         waiting = asyncio.create_task(self._subscription.queue.get())
         done, _ = await asyncio.wait(
             {waiting, *watchers},
-            timeout=self._keepalive_seconds,
+            timeout=self._next_ping - loop.time(),
             return_when=asyncio.FIRST_COMPLETED,
         )
         if waiting in done:
@@ -802,7 +818,14 @@ class EventStream(Response):
         waiting.cancel()
         if any(watcher in done for watcher in watchers):
             return None
-        return ": keep-alive\n\n"
+        return self._ping()
+
+    def _ping(self) -> str:
+        """The ping message, moving the next deadline on by whole intervals."""
+        now = asyncio.get_running_loop().time()
+        missed = int((now - self._next_ping) // self._ping_seconds)
+        self._next_ping += (max(missed, 0) + 1) * self._ping_seconds
+        return _ping_message(utc_now())
 
 
 def _warn_once_if_no_abort(scope: Scope) -> None:
@@ -847,6 +870,14 @@ async def _wait_for_disconnect(receive: Receive) -> None:
 def _sse_message(event: AnyEvent) -> str:
     data = json.dumps(event.to_json(), separators=(",", ":"))
     return f"event: {event.kind}\nid: {event.id}\ndata: {data}\n\n"
+
+
+def _ping_message(now: datetime) -> str:
+    """A `stream.ping` message: named, with no id, so it is not a card event."""
+    data = json.dumps(
+        {"kind": "stream.ping", "at": format_timestamp(now)}, separators=(",", ":")
+    )
+    return f"event: stream.ping\ndata: {data}\n\n"
 
 
 def _error(

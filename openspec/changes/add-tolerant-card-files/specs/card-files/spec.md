@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Keys the server does not know
-A card file MAY hold frontmatter keys besides the server's own keys named in "File format". The server SHALL read such a file like any other, SHALL NOT show those keys in the API, and SHALL keep them as "Kept keys on rewrite" states.
+A card file MAY hold frontmatter keys besides the server's own keys named in "File format" and `lane_entered` ("Lane entry time in a card file"). The server SHALL read such a file like any other, SHALL NOT show those keys in the API, and SHALL keep them as "Kept keys on rewrite" states.
 
 #### Scenario: Unknown key at start
 - **GIVEN** the server is stopped, and a person adds the line `colour: red` after the `title` line of card `<id>`'s file on `alpha`
@@ -16,7 +16,7 @@ A card file MAY hold frontmatter keys besides the server's own keys named in "Fi
 - **THEN** the card is at revision 1 with the same values as before, it has no key `tags`, and the file is byte-for-byte as the person left it
 
 ### Requirement: Kept keys on rewrite
-When the server rewrites a card file that holds keys it does not know, the frontmatter SHALL hold the server's own keys first, as "File format" orders them, then each kept key's entry in its original order. An entry is the key's line and every following line up to the next key line or the closing `---`; its text SHALL be unchanged except that line endings become LF. Other lines SHALL NOT be kept.
+When the server rewrites a card file that holds keys it does not know, the frontmatter SHALL hold the server's own keys first, as "File format" and "Lane entry time in a card file" order them, then each kept key's entry in its original order. An entry is the key's line and every following line up to the next key line or the closing `---`; its text SHALL be unchanged except that line endings become LF. Other lines SHALL NOT be kept.
 
 #### Scenario: Move keeps the kept keys
 - **GIVEN** the server is running, card `<id>` on `alpha` is in `inbox`, and a person has added, after the `title` line of its file, the three lines `colour: "red"  # chosen by me`, `aliases:` and `  - Login fix`, and saved
@@ -159,7 +159,7 @@ When the file of a card the server holds changes on disk and is a valid card fil
 - **THEN** the card's `goal` is `null` and its revision is one higher than before
 
 ### Requirement: Fields a hand edit cannot change
-In a hand edit, the values the file holds for `id`, `board`, `lane`, `previous_lane`, `revision`, `lane_revision`, `created` and `updated`, or their absence, SHALL be ignored: the card SHALL keep its own values, and the server SHALL write them back into the file. When the hand edit changes nothing else, writing them back SHALL NOT raise the revision or emit an event.
+In a hand edit, the values the file holds for `id`, `board`, `lane`, `previous_lane`, `revision`, `lane_revision`, `created`, `updated` and `lane_entered`, or their absence, SHALL be ignored: the card SHALL keep its own values, and the server SHALL write them back into the file. When the hand edit changes nothing else, writing them back SHALL NOT raise the revision or emit an event.
 
 #### Scenario: Lane changed by hand
 - **GIVEN** the server is running and card `<id>` on `alpha` is in `inbox` at revision 1 with title `Old`
@@ -182,6 +182,11 @@ In a hand edit, the values the file holds for `id`, `board`, `lane`, `previous_l
 - **WHEN** a person changes `revision: 3` to `revision: 1` in its file, changing nothing else, and saves
 - **THEN** within 3 seconds the file's frontmatter has `revision: 3` again
 - **AND** a client reading the card gets `revision` 3, and the subscriber receives no event for that card within 5 seconds of the save
+
+#### Scenario: Lane entry time changed by hand
+- **GIVEN** the server is running, card `<id>` on `alpha` with title `Old` was moved to `approve`, answering with `updated` `U`, and then edited through the API one second later, so its file holds `lane_entered` equal to `U`
+- **WHEN** a person changes that `lane_entered` line to a time 3 days earlier and `title: Old` to `title: New` in its file and saves, and a client then reads the card and sends `GET /api/v1/overview`
+- **THEN** the card has `title` `"New"`, the overview's entry for it has `lane_entered` `U`, and the file's frontmatter has `lane_entered` equal to `U`
 
 ### Requirement: Hand edit that changes no card value
 When a held card's file changes but neither the card's values nor the values "Fields a hand edit cannot change" names differ from the server's, the server SHALL NOT write the file, raise the revision or emit an event, and SHALL count the file as it now is as what it last read.
@@ -324,3 +329,21 @@ When a card's file on disk differs from what the server last read or wrote for i
 - **WHEN** a client sends `PATCH /api/v1/boards/alpha/cards/<id>` with `revision` 1, an `actor`, and values that all equal the card's current ones
 - **THEN** the response status is 409 with a JSON `error` body
 - **AND** the card file still holds the person's change and no event is emitted
+
+### Requirement: Files without a lane entry time
+A card file without `lane_entered` SHALL be read as having entered its lane at its `updated`. A card file whose `lane_entered` is not a timestamp string in the `cards` spec's form SHALL count as an invalid card file. The server SHALL NOT rewrite a file because of this key until the card is next changed.
+
+#### Scenario: Old card file
+- **GIVEN** the server is stopped and a card file of board `alpha`, which has the default workflow, has `lane: approve`, `revision: 3`, `lane_revision: 2`, `updated` 1 day before now, and no `lane_entered` key
+- **WHEN** the server is started and a client sends `GET /api/v1/overview`
+- **THEN** the card's entry in group `waiting-on-me` has `lane_entered` equal to the file's `updated`, and the file is byte-for-byte unchanged
+
+#### Scenario: Lane entry time read from the file
+- **GIVEN** the server is stopped and a card file of board `alpha` in `approve` has been edited to add `lane_entered` 3 days before now, after its `updated` line
+- **WHEN** the server is started and a client sends `GET /api/v1/overview`
+- **THEN** the card's entry has that `lane_entered`, and the file is byte-for-byte unchanged
+
+#### Scenario: Lane entry time that is not a timestamp
+- **GIVEN** the server is stopped and a card file of board `alpha` has been edited to add the line `lane_entered: soon`
+- **WHEN** the server is started on that data directory, and a client sends `GET /api/v1/boards/alpha/card-problems` and `GET /api/v1/overview`
+- **THEN** the server starts listening, its standard error names that card file, `problems` holds an entry for that card, no group of the overview holds it, and every file in the data directory is byte-for-byte unchanged

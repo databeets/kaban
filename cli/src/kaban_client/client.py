@@ -39,8 +39,9 @@ from kaban_client.watchdog import Watchdog
 
 API = "/api/v1"
 REQUEST_TIMEOUT = 10.0
-# Three keep-alive periods of today's server (15 s). The period is not part of
-# the API spec, so this is the client's own choice.
+# The server sends a ping every 5 seconds and the timeout restarts on every
+# byte, so this allows several missed pings. The period is not part of the API
+# spec, so this is the client's own choice.
 STREAM_TIMEOUT = 45.0
 # The methods that change something; only they carry the access token.
 WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})

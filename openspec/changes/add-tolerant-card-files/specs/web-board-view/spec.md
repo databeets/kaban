@@ -17,7 +17,7 @@ Each time the app reads the shown board's cards, it SHALL also read `GET /api/v1
 - **THEN** the page shows no text `Card files with problems`
 
 #### Scenario: Problems read refused
-- **GIVEN** board `alpha` has card `<a>` in `Inbox`, and the API answers the page's `GET /api/v1/boards/alpha/card-problems` with 500 and `{"error": "store failed"}`
+- **GIVEN** board `alpha` has card `<a>` in `Inbox`, and the API answers every `GET /api/v1/boards/alpha/card-problems` of the page (it reads them with each read of the board's cards, more than once while a board opens) with 500 and `{"error": "store failed"}`
 - **WHEN** the user opens `/boards/alpha`
 - **THEN** lane `Inbox` shows `<a>`, and the page shows neither `Card files with problems` nor `store failed`
 
