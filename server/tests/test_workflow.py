@@ -113,6 +113,7 @@ def test_left_out_keys_are_filled_in() -> None:
         ],
         "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}],
         "actors": {"owner": [], "dispatcher": []},
+        "outcomes": {},
     }
 
 
@@ -370,7 +371,7 @@ def test_request_form_leaves_out_what_is_unset() -> None:
 
 def test_full_form_has_every_key() -> None:
     full = workflow_json(parse_workflow(wide(2)))
-    assert set(full) == {"start", "lanes", "transitions", "actors"}
+    assert set(full) == {"start", "lanes", "transitions", "actors", "outcomes"}
     for item in full["lanes"]:
         assert set(item) == {"slug", "name", "kind", "display", "skill", "runner"}
         assert (item["display"], item["skill"], item["runner"]) == (
@@ -495,7 +496,8 @@ DEFAULT_IN_FULL = json.loads(
     ' "display": "column", "skill": null, "runner": null}, {"slug": "archive", "name":'
     ' "Archive", "kind": "done", "display": "rail", "skill": null, "runner": null}],'
     ' "transitions": [{"from": "*", "to": "*", "by": ["owner", "dispatcher",'
-    ' "agent"]}], "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]}}'
+    ' "agent"]}], "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},'
+    ' "outcomes": {}}'
 )
 
 

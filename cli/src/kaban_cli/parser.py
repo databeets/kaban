@@ -14,6 +14,7 @@ from typing import Any, NoReturn
 
 from kaban_cli import commands
 from kaban_cli.errors import UsageError
+from kaban_client.client import JsonNumber
 
 COMMAND_LIST = """\
 commands:
@@ -27,9 +28,17 @@ commands:
   card wait ID LANE           wait until a card is in a lane
   card comments ID            list a card's comments, questions and answers
   card comment ID             add a comment (--question, or --answers C)
-  watch                       print card moves, edits and comments as they happen
+  watch                       print card moves, edits, comments and runs
   workflow show               print a board's workflow as YAML
   workflow replace            replace a board's workflow from a file or example
+  run claim CARD              claim a card's visit to its agent lane
+                              (needs --lane-revision N)
+  run start CARD RUN          mark a run running
+  run report CARD RUN OUTCOME report done, needs-input or failed
+  run list CARD               list a card's runs, newest first
+  run show CARD RUN           show one run with its note
+  run open                    list a board's open runs
+  whoami                      show which actor the access token acts as
 
 A value follows its option after a space or =, never glued on (-balpha is
 refused), and is always taken as it is, also when it starts with - (--body -v).
@@ -116,6 +125,16 @@ def _positive_integer(text: str) -> int:
     if not re.fullmatch(r"[0-9]+", text) or int(text) == 0:
         raise argparse.ArgumentTypeError(f"{text!r} is not a positive integer")
     return int(text)
+
+
+def _cost(text: str) -> JsonNumber:
+    """A cost in US dollars, sent as the number it is written as."""
+    try:
+        return JsonNumber(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a decimal number (digits, with at most one point)"
+        ) from None
 
 
 def _positive_seconds(text: str) -> float:
@@ -217,14 +236,42 @@ def _option_tables(parser: argparse.ArgumentParser) -> tuple[dict[str, str], set
     return values, every
 
 
+def _own_values(parser: argparse.ArgumentParser) -> dict[str, str]:
+    """This parser's own options that take a value (not its commands'), each
+    spelling mapped to its long spelling."""
+    values: dict[str, str] = {}
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            continue
+        if action.nargs != 0 and action.option_strings:
+            long = max(action.option_strings, key=len)
+            values.update({spelling: long for spelling in action.option_strings})
+    return values
+
+
+def _subcommand(
+    parser: argparse.ArgumentParser, token: str
+) -> argparse.ArgumentParser | None:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            child: argparse.ArgumentParser | None = action.choices.get(token)
+            return child
+    return None
+
+
 def bind_values(
     parser: argparse.ArgumentParser, argv: Sequence[str]
 ) -> tuple[list[str], list[str]]:
     """Split `argv` at the first `--` that is not an option's value, and hand
     each option its next argument as its value, whatever that looks like:
     `--body -v` becomes `--body=-v`. Returns the arguments before the `--`,
-    so bound, and those from the `--` on."""
-    values, _ = _option_tables(parser)
+    so bound, and those from the `--` on.
+
+    Only the options of the root and of the command named so far count: one
+    spelling can take a value in one command and none in another (`--question`
+    of `run report` and of `card comment`)."""
+    values = _own_values(parser)
+    current = parser
     before: list[str] = []
     index = 0
     while index < len(argv):
@@ -234,6 +281,11 @@ def bind_values(
         if token in values and index + 1 < len(argv):
             token = f"{values[token]}={argv[index + 1]}"
             index += 1
+        elif not token.startswith("-"):
+            child = _subcommand(current, token)
+            if child is not None:  # else a positional, or a command argparse refuses
+                current = child
+                values = {**values, **_own_values(child)}
         before.append(token)
         index += 1
     return before, list(argv[index:])
@@ -407,6 +459,13 @@ def build_parser() -> Parser:
         metavar="N",
         help="refuse the move if the card is no longer at revision N",
     )
+    card_move.add_argument(
+        "--lane-revision",
+        type=_positive_integer,
+        metavar="N",
+        help="refuse the move if the card has left the visit to its lane that "
+        "began at revision N",
+    )
     card_move.set_defaults(run=commands.card_move)
 
     card_wait = leaf(card_commands, "wait", "wait until a card is in a lane")
@@ -422,7 +481,9 @@ def build_parser() -> Parser:
 
     _add_comment_commands(card_commands, leaf)
 
-    watch = leaf(groups, "watch", "print card moves, edits and comments as they happen")
+    watch = leaf(
+        groups, "watch", "print card moves, edits, comments and runs as they happen"
+    )
     watch.add_argument(
         "--all-boards",
         action="store_true",
@@ -431,6 +492,11 @@ def build_parser() -> Parser:
     watch.set_defaults(run=commands.watch)
 
     _add_workflow_commands(groups, leaf)
+
+    _add_run_commands(groups, leaf)
+
+    who = leaf(groups, "whoami", "show which actor the access token acts as")
+    who.set_defaults(run=commands.whoami)
 
     return root
 
@@ -500,3 +566,61 @@ def _add_workflow_commands(
     )
     _add_workflow_source_options(replace)
     replace.set_defaults(run=commands.workflow_replace)
+
+
+def _add_run_commands(
+    groups: argparse._SubParsersAction[Parser], leaf: Callable[..., Parser]
+) -> None:
+    """The `run` group (the `cli-runs` spec)."""
+    run = groups.add_parser("run", help="agent runs")
+    run_commands = run.add_subparsers(dest="command", metavar="COMMAND", required=True)
+
+    claim = leaf(run_commands, "claim", "claim a card's visit to its agent lane")
+    claim.add_argument("card", help="card id")
+    claim.add_argument(
+        "--lane-revision",
+        type=_positive_integer,
+        required=True,
+        metavar="N",
+        help="the card's lane_revision, from the card or its card.moved event",
+    )
+    claim.add_argument(
+        "--reporter", metavar="ACTOR", help="the actor that may report for the run"
+    )
+    claim.set_defaults(run=commands.run_claim)
+
+    start = leaf(run_commands, "start", "mark a run running")
+    start.add_argument("card", help="card id")
+    start.add_argument("run_id", metavar="run", help="run id, for example r1")
+    start.set_defaults(run=commands.run_start)
+
+    report = leaf(run_commands, "report", "report how a run ended")
+    report.add_argument("card", help="card id")
+    report.add_argument("run_id", metavar="run", help="run id, for example r1")
+    report.add_argument("outcome", help="done, needs-input or failed")
+    note = report.add_mutually_exclusive_group()
+    note.add_argument("--note", metavar="TEXT", help="a short note on the outcome")
+    note.add_argument(
+        "--note-file", metavar="PATH", help="read the note from a file; - is stdin"
+    )
+    report.add_argument(
+        "--cost-usd", type=_cost, metavar="USD", help="what the run cost, in US dollars"
+    )
+    report.add_argument(
+        "--question",
+        metavar="COMMENT",
+        help="for needs-input: the id of the question comment, for example c2",
+    )
+    report.set_defaults(run=commands.run_report)
+
+    listed = leaf(run_commands, "list", "list a card's runs, newest first")
+    listed.add_argument("card", help="card id")
+    listed.set_defaults(run=commands.run_list)
+
+    show = leaf(run_commands, "show", "show one run with its note")
+    show.add_argument("card", help="card id")
+    show.add_argument("run_id", metavar="run", help="run id, for example r1")
+    show.set_defaults(run=commands.run_show)
+
+    open_runs = leaf(run_commands, "open", "list a board's open runs")
+    open_runs.set_defaults(run=commands.run_open)

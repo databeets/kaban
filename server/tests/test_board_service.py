@@ -26,6 +26,7 @@ from kaban.models import (
     WorkflowFileChanged,
     card_number,
 )
+from kaban.runs import RunHistory, RunsFileChanged
 from kaban.workflow import DEFAULT_WORKFLOW, Workflow
 
 
@@ -41,6 +42,9 @@ class MemoryStore:
         self.workflows: dict[str, Workflow] = {}
         # Boards whose workflow file a person is pretended to have changed.
         self.hand_edited_workflows: set[str] = set()
+        self.runs: dict[tuple[str, str], RunHistory] = {}
+        # Ids of cards whose runs file a person is pretended to have changed.
+        self.hand_edited_runs: set[str] = set()
         self.threads: dict[tuple[str, str], CommentThread] = {}
 
     def list_boards(self) -> list[Board]:
@@ -87,6 +91,20 @@ class MemoryStore:
         self.check_card_file(card.board, card.id)
         self.saves += 1
         self.cards[(card.board, card.id)] = card
+
+    # Runs: added with `add-runs`, which grew the Store protocol.
+
+    def get_runs(self, board: str, card_id: str) -> RunHistory:
+        return self.runs.get((board, card_id), RunHistory())
+
+    def check_runs_file(self, board: str, card_id: str) -> None:
+        if card_id in self.hand_edited_runs:
+            raise RunsFileChanged("changed on the disk")
+
+    def save_runs(self, board: str, card_id: str, history: RunHistory) -> None:
+        self.check_runs_file(board, card_id)
+        self.saves += 1
+        self.runs[(board, card_id)] = history
 
     # Comments (the add-card-comments change): kept in memory, never refused
     # for a changed file. The comment service tests use their own store.

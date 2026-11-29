@@ -48,3 +48,12 @@ transitions:
 actors:
   owner: [owner]
   dispatcher: [dispatcher]
+outcomes:
+  propose:
+    done: approve
+    needs-input: needs-input
+    failed: needs-input
+  implement:
+    done: verify
+    needs-input: needs-input
+    failed: needs-input

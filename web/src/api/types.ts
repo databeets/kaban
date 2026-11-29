@@ -42,6 +42,22 @@ export interface Card {
    */
   comment_count?: number;
   open_questions?: string[];
+  /**
+   * The run of the card's current visit to its lane, open or ended, or `null`. Read as optional
+   * and not checked, so that an older server's answers still count as cards; nothing here uses it.
+   */
+  run?: CardRun | null;
+}
+
+/** A card's `run`: the run of its current visit to its lane. */
+export interface CardRun {
+  id: string;
+  state: "claimed" | "running" | "done" | "needs-input" | "failed";
+  runner: string | null;
+  claimed_by: string;
+  claimed: string;
+  started: string | null;
+  ended: string | null;
 }
 
 /** A card as the create, read-one and edit endpoints return it. */
@@ -174,7 +190,8 @@ export const boardFields: Record<keyof Board, readonly JsonType[]> = {
 };
 
 /** The keys of a card that are read as optional, and so not part of its checked shape. */
-type OptionalCardKey = "lane_revision" | "previous_lane" | "comment_count" | "open_questions";
+type OptionalCardKey =
+  "lane_revision" | "previous_lane" | "comment_count" | "open_questions" | "run";
 
 export const cardFields: Record<Exclude<keyof Card, OptionalCardKey>, readonly JsonType[]> = {
   id: ["string"],
@@ -240,6 +257,21 @@ export const cardMoveFields: Record<keyof CardMove, readonly JsonType[]> = {
   revision: ["integer", "null"],
 };
 export const cardMoveRequired: readonly (keyof CardMove)[] = ["lane", "actor"];
+/** Keys of the server's move schema that this app never sends: the visit the move is based on. */
+export const cardMoveUnused: readonly string[] = ["lane_revision"];
+
+/**
+ * API routes this page does not call: agent runs and `whoami`. Listed so that the contract test
+ * notices any route it does not know.
+ */
+export const unusedRoutes: readonly [string, string][] = [
+  ["/api/v1/boards/{board}/cards/{card_id}/runs", "post"],
+  ["/api/v1/boards/{board}/cards/{card_id}/runs", "get"],
+  ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}", "get"],
+  ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report", "post"],
+  ["/api/v1/boards/{board}/open-runs", "get"],
+  ["/api/v1/whoami", "get"],
+];
 
 /** As the server's schema declares them: `null` is allowed by the schema, and checked at run time. */
 export const cardEditFields: Record<keyof CardEdit, readonly JsonType[]> = {

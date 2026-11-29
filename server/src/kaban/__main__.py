@@ -48,6 +48,7 @@ def main() -> None:
 
     from kaban.api import create_app
     from kaban.board_service import BoardService
+    from kaban.data_lock import lock_data_dir
     from kaban.events import EventHub, EventIdGenerator
     from kaban.models import StoreError
     from kaban.store import make_store
@@ -63,6 +64,11 @@ def main() -> None:
         except ConfigError as error:
             _fail(str(error))
     token_count = _check_tokens_file(settings)
+    # One server per data directory: held until the process exits.
+    try:
+        lock_data_dir(settings.data_dir)
+    except StoreError as error:
+        _fail(str(error))
     try:
         store = make_store(settings)
     except StoreError as error:

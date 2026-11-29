@@ -6,7 +6,13 @@ import sys
 from collections.abc import Mapping, Sequence
 
 from kaban_cli import output
-from kaban_cli.errors import NoCommand, TimedOut, TokenRefused, UsageError
+from kaban_cli.errors import (
+    NoCommand,
+    TimedOut,
+    TokenRefused,
+    UsageError,
+    VisitRefused,
+)
 from kaban_cli.parser import NO_COMMAND, bind_values, build_parser, prepare
 from kaban_cli.settings import TOKEN_FILE_SETTING, TOKEN_SETTING
 from kaban_client.errors import (
@@ -93,9 +99,17 @@ def main(
     except ClientError as error:
         card = error.card if isinstance(error, ApiRefused) else None
         lanes = error.lanes if isinstance(error, ApiRefused) else None
+        run = error.run if isinstance(error, ApiRefused) else None
         hint = error.hint if isinstance(error, TokenRefused) else None
         output.print_error(
-            error.message, error.status, as_json, card=card, hint=hint, lanes=lanes
+            error.message,
+            error.status,
+            as_json,
+            card=card,
+            hint=hint,
+            lanes=lanes,
+            run=run,
+            lane_revision=isinstance(error, VisitRefused),
         )
         return _exit_code(error)
     except KeyboardInterrupt:

@@ -36,6 +36,13 @@ CALLS = [
     # add-card-comments
     ("get", "/api/v1/boards/{board}/cards/{card_id}/comments"),
     ("post", "/api/v1/boards/{board}/cards/{card_id}/comments"),
+    # Runs and whoami (`add-runs`).
+    ("post", "/api/v1/boards/{board}/cards/{card_id}/runs"),
+    ("get", "/api/v1/boards/{board}/cards/{card_id}/runs"),
+    ("get", "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}"),
+    ("post", "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report"),
+    ("get", "/api/v1/boards/{board}/open-runs"),
+    ("get", "/api/v1/whoami"),
 ]
 CREATE_CARD = ("post", "/api/v1/boards/{board}/cards")
 EDIT_CARD = ("patch", "/api/v1/boards/{board}/cards/{card_id}")
@@ -44,6 +51,18 @@ CREATE_BOARD = ("post", "/api/v1/boards")
 REPLACE_WORKFLOW = ("put", "/api/v1/boards/{board}/workflow")
 LIST_COMMENTS = ("get", "/api/v1/boards/{board}/cards/{card_id}/comments")
 ADD_COMMENT = ("post", "/api/v1/boards/{board}/cards/{card_id}/comments")
+
+CLAIM_RUN = ("post", "/api/v1/boards/{board}/cards/{card_id}/runs")
+REPORT_RUN = ("post", "/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report")
+# What the client may send in each run body, and the keys of a run it reads.
+CLAIM_PROPERTIES = {"actor", "lane_revision", "reporter"}
+REPORT_PROPERTIES = {"actor", "state", "note", "cost_usd", "question"}
+RUN_KEYS = {
+    "id", "board", "card", "lane", "lane_revision", "state", "skill", "runner",
+    "claimed_by", "reporter", "claimed", "started", "ended", "end_reason",
+    "ended_by", "cost_usd", "question", "note",
+}  # fmt: skip
+CARD_RUN_KEYS = {"id", "state", "runner", "claimed_by", "claimed", "started", "ended"}
 # What each write always sends. `actor` is left out with an access token, so a
 # document may require it (a server with identity off) or not (identity on).
 ALWAYS_SENT = {
@@ -53,6 +72,8 @@ ALWAYS_SENT = {
     MOVE_CARD: {"lane"},
     REPLACE_WORKFLOW: {"workflow"},
     ADD_COMMENT: {"text"},
+    CLAIM_RUN: {"lane_revision"},
+    REPORT_RUN: {"state"},
 }
 
 
@@ -106,8 +127,9 @@ def problems(document: dict[str, Any]) -> list[str]:
     if replaced != {"actor", "workflow"}:
         found.append(f"replace-workflow properties are {sorted(replaced)}")
     move = request_properties(document, MOVE_CARD)
-    if set(move) != {"lane", "actor", "revision"}:
+    if set(move) != {"lane", "actor", "revision", "lane_revision"}:
         found.append(f"move properties are {sorted(move)}")
+    found += run_problems(document)
     for lane in move.get("lane", {}).get("enum", []):
         if normalise_lane(lane) != lane:
             found.append(f"normalising the lane {lane!r} changes it")
@@ -142,6 +164,26 @@ def comment_problems(document: dict[str, Any]) -> list[str]:
     listed = response_schema(document, LIST_COMMENTS, "200").get("properties", {})
     if "comments" not in listed:
         found.append("the comment list lacks comments")
+    return found
+
+
+def run_problems(document: dict[str, Any]) -> list[str]:
+    """The run bodies the client sends, and the run objects it reads."""
+    found: list[str] = []
+    for name, call, wanted in (
+        ("claim", CLAIM_RUN, CLAIM_PROPERTIES),
+        ("report", REPORT_RUN, REPORT_PROPERTIES),
+    ):
+        sent = set(request_properties(document, call))
+        if sent != wanted:
+            found.append(f"{name} properties differ: {sorted(sent ^ wanted)}")
+    schemas = document.get("components", {}).get("schemas", {})
+    run = set(schemas.get("RunOut", {}).get("required", []))
+    if run != RUN_KEYS:
+        found.append(f"run keys differ: {sorted(run ^ RUN_KEYS)}")
+    card_run = set(schemas.get("RunSummaryOut", {}).get("required", []))
+    if card_run != CARD_RUN_KEYS:
+        found.append(f"card run keys differ: {sorted(card_run ^ CARD_RUN_KEYS)}")
     return found
 
 
@@ -293,3 +335,35 @@ def test_a_comment_answer_without_a_key_the_client_reads_is_caught() -> None:
     document = copy.deepcopy(snapshot())
     del document["components"]["schemas"]["CommentOut"]["properties"]["author"]
     assert problems(document) == ["a comment lacks ['author']"]
+
+
+def test_a_missing_report_path_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del document["paths"][REPORT_RUN[1]]
+    assert problems(document) == [f"missing: POST {REPORT_RUN[1]}"]
+
+
+def test_an_extra_claim_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    request_properties(document, CLAIM_RUN)["skill"] = {"type": "string"}
+    assert problems(document) == ["claim properties differ: ['skill']"]
+
+
+def test_a_changed_run_object_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    document["components"]["schemas"]["RunOut"]["required"].remove("note")
+    assert problems(document) == ["run keys differ: ['note']"]
+
+
+def test_the_run_answers_and_whoami_are_described() -> None:
+    paths = snapshot()["paths"]
+    claim = paths[CLAIM_RUN[1]]["post"]["responses"]
+    assert {"201", "400", "403", "404", "409"} <= set(claim)
+    report = paths[REPORT_RUN[1]]["post"]["responses"]
+    assert {"200", "400", "403", "404", "409"} <= set(report)
+    conflict = snapshot()["components"]["schemas"]["RunConflictBody"]
+    assert set(conflict["properties"]) == {"error", "reason", "run"}
+    assert "security" not in paths["/api/v1/whoami"]["get"]
+    identity = identity_snapshot()["paths"]["/api/v1/whoami"]["get"]
+    assert identity["security"] == [{"bearer": []}]
+    assert {"401", "503"} <= set(identity["responses"])

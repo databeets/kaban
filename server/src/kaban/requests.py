@@ -5,15 +5,26 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self, cast
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     SkipValidation,
+    WithJsonSchema,
     model_validator,
 )
 from pydantic import StringConstraints as Str
 from pydantic.config import JsonDict
 
 from kaban.models import BOARD_KEY_PATTERN, EDITABLE_FIELDS, CardChanges, NewCard
+from kaban.runs import (
+    EndReason,
+    ReportState,
+    RunState,
+    check_cost,
+    check_note,
+    check_question,
+    check_reporter,
+)
 from kaban.text import check_body, check_line, check_single_line
 from kaban.workflow import ActorKind, Display, LaneKind
 
@@ -93,11 +104,26 @@ class ActorsIn(StrictModel):
     dispatcher: list[Actor] | None = None
 
 
+class LaneOutcomesIn(StrictModel):
+    """For one `agent` lane: the lane a card goes to after each outcome of a run."""
+
+    model_config = ConfigDict(title="LaneOutcomes")
+    done: str | None = None
+    # `needs-input` is not a Python name; the JSON key is still `needs-input`.
+    needs_input: str | None = Field(default=None, alias="needs-input")
+    failed: str | None = None
+
+
+# Keyed by the slug of an `agent` lane.
+OutcomesIn = dict[str, LaneOutcomesIn]
+
+
 class WorkflowIn(StrictModel):
     start: str
     lanes: list[LaneIn]
     transitions: list[TransitionIn]
     actors: ActorsIn | None = None
+    outcomes: OutcomesIn | None = None
 
 
 # A field holding a definition: Pydantic describes it as `WorkflowIn` and passes
@@ -178,6 +204,14 @@ class ActorsOut(BaseModel):
     dispatcher: list[str]
 
 
+class LaneOutcomesOut(BaseModel):
+    """Every outcome of one `agent` lane; `null` where the workflow names none."""
+
+    done: str | None
+    needs_input: str | None = Field(alias="needs-input")
+    failed: str | None
+
+
 class WorkflowOut(BaseModel):
     """A board's workflow as `GET` and a successful `PUT` answer it."""
 
@@ -185,6 +219,8 @@ class WorkflowOut(BaseModel):
     lanes: list[LaneOut]
     transitions: list[TransitionOut]
     actors: ActorsOut
+    # Keyed by `agent` lane slug; `{}` when the workflow names no outcomes.
+    outcomes: dict[str, LaneOutcomesOut]
 
 
 class CardCreateWithToken(StrictModel):
@@ -241,12 +277,15 @@ class CardMoveWithToken(StrictModel):
     lane: str
     actor: Actor | None = None
     revision: Revision | None = None
+    # The visit to its current lane the move is based on (`add-runs`).
+    lane_revision: Revision | None = None
 
     @model_validator(mode="after")
     def _revision_is_not_null(self) -> Self:
         # A guard that is silently skipped is worse than one that is refused.
-        if "revision" in self.model_fields_set and self.revision is None:
-            raise ValueError("revision must be a positive integer")
+        for name in ("revision", "lane_revision"):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} must be a positive integer")
         return self
 
 
@@ -309,6 +348,109 @@ class CardEdit(CardEditWithToken):
 
     model_config = ConfigDict(title="CardEdit")
     actor: Actor
+
+
+# Runs (`add-runs`). `null` for an optional key means not given. The rules for
+# the values are the domain's (`runs.py`), so a request and a runs file agree.
+
+Reporter = Annotated[str, AfterValidator(check_reporter)]
+Note = Annotated[str, AfterValidator(check_note)]
+# Any JSON value reaches `check_cost`, so its message is the only one; the API
+# description says a number.
+Cost = Annotated[
+    SkipValidation[float],
+    BeforeValidator(check_cost),
+    WithJsonSchema({"type": "number"}),
+]
+QuestionId = Annotated[str, AfterValidator(check_question)]
+
+
+class RunClaimWithToken(StrictModel):
+    model_config = ConfigDict(title="RunClaim")
+    actor: Actor | None = None
+    lane_revision: Revision
+    reporter: Reporter | None = None
+
+
+class RunClaim(RunClaimWithToken):
+    model_config = ConfigDict(title="RunClaim")
+    actor: Actor
+
+
+class RunReportWithToken(StrictModel):
+    model_config = ConfigDict(title="RunReport")
+    actor: Actor | None = None
+    state: ReportState
+    # The note may hold tabs and line breaks, as a card body may.
+    note: Note | None = None
+    cost_usd: Cost | None = None
+    question: QuestionId | None = None
+
+
+class RunReport(RunReportWithToken):
+    model_config = ConfigDict(title="RunReport")
+    actor: Actor
+
+
+class RunOut(BaseModel):
+    """A run, as every run route answers it and the runs file holds it."""
+
+    id: str
+    board: str
+    card: str
+    lane: str
+    lane_revision: int
+    state: RunState
+    skill: str | None
+    runner: str | None
+    claimed_by: str
+    reporter: str | None
+    claimed: str
+    started: str | None
+    ended: str | None
+    end_reason: EndReason | None
+    ended_by: str | None
+    cost_usd: float | None
+    question: str | None
+    note: str | None
+
+
+class RunsOut(BaseModel):
+    runs: list[RunOut]
+
+
+class RunSummaryOut(BaseModel):
+    """A card's `run`: the run of its current visit to its lane, open or ended."""
+
+    id: str
+    state: RunState
+    runner: str | None
+    claimed_by: str
+    claimed: str
+    started: str | None
+    ended: str | None
+
+
+class RunConflictBody(BaseModel):
+    """A claim or report refused by the state of the card, its runs or its file."""
+
+    error: str
+    reason: Literal[
+        "not-agent-lane",
+        "lane-revision",
+        "run-exists",
+        "blocked",
+        "runs-full",
+        "file-changed",
+        "run-ended",
+    ]
+    # Only for `run-exists`: the run the card's current visit already has.
+    run: RunSummaryOut | None = None
+
+
+class WhoAmIOut(BaseModel):
+    identity: bool
+    actor: str | None
 
 
 # --- Comments ---------------------------------------------------------------

@@ -20,7 +20,10 @@ class FakeSource implements EventSourceLike {
   fail() {
     this.onerror?.(new Event("error"));
   }
-  send(data: string, type: "card.moved" | "card.updated" | "stream.ping" = "card.moved") {
+  send(
+    data: string,
+    type: "card.moved" | "card.updated" | "stream.ping" | "run.changed" = "card.moved",
+  ) {
     for (const entry of this.listeners) {
       if (entry.type === type) entry.listener(new MessageEvent(type, { data }));
     }
@@ -460,6 +463,20 @@ describe("a silent stream counts as lost", () => {
     }
     expect(sources).toHaveLength(1);
     expect(sources[0]?.closed).toBe(false);
+  });
+
+  test("a run.changed message counts as activity, and reaches no handler", () => {
+    const { stream, sources, events } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
+    for (let elapsed = 0; elapsed < 60; elapsed += 5) {
+      vi.advanceTimersByTime(5_000);
+      sources[0]?.send(JSON.stringify({ kind: "run.changed", board: "alpha" }), "run.changed");
+    }
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+    expect(events).toEqual([]);
   });
 
   test("a malformed ping counts as activity", () => {

@@ -12,7 +12,7 @@ import sys
 from collections.abc import Iterator, Mapping
 
 from kaban_cli import output, settings
-from kaban_cli.errors import TokenRefused, UsageError
+from kaban_cli.errors import TokenRefused, UsageError, VisitRefused
 from kaban_cli.settings import Token
 from kaban_cli.wait import wait_for_lane
 from kaban_cli.workflow_source import definition_from_options
@@ -261,7 +261,14 @@ def card_move(args: argparse.Namespace, env: Environment) -> None:
     lane = normalise_lane(args.lane)
     client = _write_client(args, env, token)
     with _token_hint(token):
-        card = client.move_card(board, args.id, lane, actor, args.revision)
+        try:
+            card = client.move_card(
+                board, args.id, lane, actor, args.revision, args.lane_revision
+            )
+        except ApiRefused as error:
+            if args.lane_revision is not None and error.card is not None:
+                raise VisitRefused(error) from None
+            raise
     output.print_result(card, args.json, output.moved_line)
 
 
@@ -275,8 +282,8 @@ def card_wait(args: argparse.Namespace, env: Environment) -> None:
 
 
 def watch(args: argparse.Namespace, env: Environment) -> None:
-    """Print each `card.moved`, `card.updated` and `card.commented` event as it
-    arrives, until interrupted.
+    """Print each `card.moved`, `card.updated`, `card.commented` and
+    `run.changed` event as it arrives, until interrupted.
 
     It does not reconnect: the stream has no replay, so a quiet reconnect would
     hide a gap. A lost connection ends it with exit 3, and the caller starts it
@@ -376,3 +383,117 @@ def workflow_replace(args: argparse.Namespace, env: Environment) -> None:
     output.print_result(
         answer, args.json, lambda body: output.workflow_line(board, body)
     )
+
+
+# Runs (the `cli-runs` spec)
+
+OUTCOMES = ("done", "needs-input", "failed")
+
+
+def _outcome(text: str) -> str:
+    """An outcome, read as a lane name is (`Needs_Input` is `needs-input`)."""
+    outcome = normalise_lane(text)
+    if outcome not in OUTCOMES:
+        raise UsageError(
+            f"{text!r} is not an outcome; use one of {', '.join(OUTCOMES)}"
+        )
+    return outcome
+
+
+def _note_text(args: argparse.Namespace) -> str | None:
+    """The note from `--note` or `--note-file` (`-` is standard input), as given.
+    Empty contents from a file are refused."""
+    if args.note_file is None:
+        text: str | None = args.note
+        return text
+    text = _read_text_file(args.note_file, "a note file")
+    if text == "":
+        raise UsageError(f"{args.note_file} gave no text for the note")
+    return text
+
+
+def _run_write(
+    args: argparse.Namespace, env: Environment
+) -> tuple[str, str | None, Client, Token | None]:
+    """The board, actor, client and token of a run write, every setting checked
+    before a request."""
+    board = settings.board_key(args.board, env)
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    return board, actor, _write_client(args, env, token), token
+
+
+def run_claim(args: argparse.Namespace, env: Environment) -> None:
+    board, actor, client, token = _run_write(args, env)
+    with _token_hint(token):
+        run = client.claim_run(
+            board, args.card, args.lane_revision, actor, args.reporter
+        )
+    output.print_result(run, args.json, output.run_line)
+
+
+def run_start(args: argparse.Namespace, env: Environment) -> None:
+    board, actor, client, token = _run_write(args, env)
+    with _token_hint(token):
+        run = client.report_run(board, args.card, args.run_id, actor, "running")
+    output.print_result(run, args.json, output.run_line)
+
+
+def run_report(args: argparse.Namespace, env: Environment) -> None:
+    outcome = _outcome(args.outcome)
+    board = settings.board_key(args.board, env)
+    note = _note_text(args)
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        run = client.report_run(
+            board,
+            args.card,
+            args.run_id,
+            actor,
+            outcome,
+            note=note,
+            cost_usd=args.cost_usd,
+            question=args.question,
+        )
+    output.print_result(run, args.json, output.run_line)
+
+
+def run_list(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    body = _client(args, env).list_runs(board, args.card)
+    if args.json:
+        output.print_json(body)
+        return
+    for run in body["runs"]:
+        output.print_line(output.run_list_line(run))
+
+
+def run_show(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    run = _client(args, env).get_run(board, args.card, args.run_id)
+    if args.json:
+        output.print_json(run)
+    else:
+        output.print_text(output.run_details(run))
+
+
+def run_open(args: argparse.Namespace, env: Environment) -> None:
+    board = settings.board_key(args.board, env)
+    body = _client(args, env).open_runs(board)
+    if args.json:
+        output.print_json(body)
+        return
+    for run in body["runs"]:
+        output.print_line(output.open_run_line(run))
+
+
+def whoami(args: argparse.Namespace, env: Environment) -> None:
+    """Ask which actor the token acts as. The token is taken and checked as a
+    write takes it, and sent on this one read."""
+    token = settings.token_from(env)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        answer = client.whoami()
+    output.print_result(answer, args.json, output.whoami_line)

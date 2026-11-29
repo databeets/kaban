@@ -8,6 +8,7 @@ import {
   laneUnused,
   transitionFields,
   workflowFields,
+  workflowUnused,
 } from "../workflow/types";
 import {
   boardCreateFields,
@@ -23,6 +24,8 @@ import {
   cardEditRequired,
   cardMoveFields,
   cardMoveRequired,
+  cardMoveUnused,
+  unusedRoutes,
 } from "./types";
 
 interface Schema {
@@ -164,7 +167,7 @@ test("the write bodies match a server with identity on, where actor is optional"
     identityBody("/api/v1/boards/{board}/cards/{card_id}/move", "post"),
     cardMoveFields,
     cardMoveRequired,
-    [],
+    cardMoveUnused,
     true,
   );
   checkBody(
@@ -206,7 +209,7 @@ test("the card create body matches", () => {
 
 test("the move body matches, with a string lane and the optional revision", () => {
   const schema = bodySchema("/api/v1/boards/{board}/cards/{card_id}/move", "post");
-  checkBody(schema, cardMoveFields, cardMoveRequired);
+  checkBody(schema, cardMoveFields, cardMoveRequired, cardMoveUnused);
   expect(schema.required).not.toContain("revision");
   expect(jsonTypes(schema.properties?.["revision"] as Schema).sort()).toEqual(["integer", "null"]);
   const lane = schema.properties?.["lane"] as Schema;
@@ -226,8 +229,8 @@ describe("the workflow's schemas name the keys the page's types read", () => {
   const defs = body.$defs ?? {};
   const keysOf = (schema: Schema | undefined) => Object.keys(schema?.properties ?? {}).sort();
 
-  test("the workflow itself", () => {
-    expect(keysOf(workflow)).toEqual(Object.keys(workflowFields).sort());
+  test("the workflow itself, with outcomes read and ignored", () => {
+    expect(keysOf(workflow)).toEqual([...Object.keys(workflowFields), ...workflowUnused].sort());
   });
 
   test("lanes, with skill and runner read and ignored", () => {
@@ -245,7 +248,11 @@ describe("the workflow's schemas name the keys the page's types read", () => {
   test("the answer's schemas name the same keys", () => {
     const schemas = (snapshot as unknown as { components: { schemas: Record<string, Schema> } })
       .components.schemas;
-    expect(keysOf(schemas["WorkflowOut"])).toEqual(Object.keys(workflowFields).sort());
+    expect(keysOf(schemas["WorkflowOut"])).toEqual(
+      [...Object.keys(workflowFields), ...workflowUnused].sort(),
+    );
+    expect(keysOf(schemas["LaneOutcomesOut"])).toEqual(["done", "failed", "needs-input"]);
+    expect(keysOf(defs["LaneOutcomesIn"])).toEqual(["done", "failed", "needs-input"]);
     expect(keysOf(schemas["LaneOut"])).toEqual([...Object.keys(laneFields), ...laneUnused].sort());
     expect(keysOf(schemas["TransitionOut"])).toEqual(Object.keys(transitionFields).sort());
     expect(keysOf(schemas["ActorsOut"])).toEqual(Object.keys(actorsFields).sort());
@@ -323,4 +330,49 @@ test("previous_lane is an optional key of a card, a lane slug or null when prese
 
 test("a real board has exactly the keys of Board", () => {
   expect(Object.keys(realBoard).sort()).toEqual(Object.keys(boardFields).sort());
+});
+
+// What a server with runs adds: `run` on every card, the run of its current visit, or null.
+const realCardWithRun = {
+  ...realCard,
+  run: {
+    id: "r1",
+    state: "claimed",
+    runner: null,
+    claimed_by: "dispatcher",
+    claimed: "2026-11-28T02:44:09Z",
+    started: null,
+    ended: null,
+  },
+};
+
+test("run is an optional key of a card, with the keys of CardRun when present", () => {
+  expect(Object.keys(realCardWithRun).sort()).toEqual([...Object.keys(cardFields), "run"].sort());
+  const schemas = (snapshot as unknown as { components: { schemas: Record<string, Schema> } })
+    .components.schemas;
+  expect(Object.keys(realCardWithRun.run).sort()).toEqual(
+    Object.keys(schemas["RunSummaryOut"]?.properties ?? {}).sort(),
+  );
+});
+
+test("every route of the API is one the page calls or one it knowingly leaves alone", () => {
+  const called: [string, string][] = [
+    ["/api/v1/boards", "get"],
+    ["/api/v1/boards", "post"],
+    ["/api/v1/boards/{board}/cards", "get"],
+    ["/api/v1/boards/{board}/cards", "post"],
+    ["/api/v1/boards/{board}/cards/{card_id}", "get"],
+    ["/api/v1/boards/{board}/cards/{card_id}", "patch"],
+    ["/api/v1/boards/{board}/cards/{card_id}/move", "post"],
+    ["/api/v1/boards/{board}/workflow", "get"],
+    ["/api/v1/boards/{board}/workflow", "put"],
+    ["/api/v1/events/stream", "get"],
+    ["/api/v1/boards/{board}/cards/{card_id}/comments", "get"],
+    ["/api/v1/boards/{board}/cards/{card_id}/comments", "post"],
+  ];
+  const known = [...called, ...unusedRoutes].map(([path, method]) => `${method} ${path}`).sort();
+  const served = Object.entries(paths)
+    .flatMap(([path, item]) => Object.keys(item).map((method) => `${method} ${path}`))
+    .sort();
+  expect(served).toEqual(known);
 });

@@ -37,6 +37,18 @@ export interface Actors {
   dispatcher: string[];
 }
 
+/**
+ * For one `agent` lane, the lane a card goes to after each outcome of a run (`null` where unset).
+ * The server returns them as the workflow's `outcomes`; this page reads and ignores them.
+ */
+export interface LaneOutcomes {
+  done: LaneSlug | null;
+  "needs-input": LaneSlug | null;
+  failed: LaneSlug | null;
+}
+/** Keyed by the slug of an `agent` lane; `{}` when the workflow names none. */
+export type WorkflowOutcomes = Record<LaneSlug, LaneOutcomes>;
+
 export interface Workflow {
   start: LaneSlug;
   lanes: Lane[];
@@ -71,3 +83,5 @@ export const workflowFields: Record<keyof Workflow, "string" | "array" | "object
   transitions: "array",
   actors: "object",
 };
+/** Keys of the server's workflow schemas that this page reads and ignores: `WorkflowOutcomes`. */
+export const workflowUnused: readonly string[] = ["outcomes"];

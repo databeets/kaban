@@ -7,6 +7,8 @@ it was given, and a 3xx is not an answer of the API.
 """
 
 import json
+import re
+import secrets
 import socket
 import time
 from collections.abc import Callable
@@ -26,6 +28,9 @@ from kaban_client.shapes import (
     check_cards,
     check_comment,
     check_comments,
+    check_run,
+    check_runs,
+    check_whoami,
     check_workflow,
     parse_json,
 )
@@ -141,13 +146,16 @@ class Client:
         lane: str,
         actor: str | None,
         revision: int | None = None,
+        lane_revision: int | None = None,
     ) -> JsonObject:
-        """Move a card. `revision` is sent only when given, so a move without
-        it is exactly the move of before."""
+        """Move a card. `revision` and `lane_revision` are sent only when given,
+        so a move without them is exactly the move of before."""
         path = f"{self._card_path(board, card_id)}/move"
         body: JsonObject = {"lane": lane, **_actor(actor)}
         if revision is not None:
             body["revision"] = revision
+        if lane_revision is not None:
+            body["lane_revision"] = lane_revision
         return self._call("POST", path, body, check_card)
 
     # Comments
@@ -176,6 +184,61 @@ class Client:
         body["text"] = text
         path = f"{self._card_path(board, card_id)}/comments"
         return self._call("POST", path, body, check_comment)
+
+    # Runs
+
+    def claim_run(
+        self,
+        board: str,
+        card_id: str,
+        lane_revision: int,
+        actor: str | None,
+        reporter: str | None = None,
+    ) -> JsonObject:
+        """Claim the card's current visit to its agent lane. `reporter` is sent
+        only when given."""
+        body: JsonObject = {**_actor(actor), "lane_revision": lane_revision}
+        if reporter is not None:
+            body["reporter"] = reporter
+        return self._call("POST", self._runs_path(board, card_id), body, check_run)
+
+    def report_run(
+        self,
+        board: str,
+        card_id: str,
+        run_id: str,
+        actor: str | None,
+        state: str,
+        note: str | None = None,
+        cost_usd: JsonNumber | None = None,
+        question: str | None = None,
+    ) -> JsonObject:
+        """Mark a run running or report its outcome. Each optional key is sent
+        only when given; `cost_usd` goes out as the number it was written as."""
+        body: JsonObject = {**_actor(actor), "state": state}
+        if note is not None:
+            body["note"] = note
+        if cost_usd is not None:
+            body["cost_usd"] = cost_usd
+        if question is not None:
+            body["question"] = question
+        path = f"{self._runs_path(board, card_id)}/{_segment(run_id)}/report"
+        return self._call("POST", path, body, check_run)
+
+    def list_runs(self, board: str, card_id: str) -> JsonObject:
+        return self._call("GET", self._runs_path(board, card_id), None, check_runs)
+
+    def get_run(self, board: str, card_id: str, run_id: str) -> JsonObject:
+        path = f"{self._runs_path(board, card_id)}/{_segment(run_id)}"
+        return self._call("GET", path, None, check_run)
+
+    def open_runs(self, board: str) -> JsonObject:
+        path = f"/boards/{_segment(board)}/open-runs"
+        return self._call("GET", path, None, check_runs)
+
+    def whoami(self) -> JsonObject:
+        """Which actor the token acts as. The one read that carries the token."""
+        return self._call("GET", "/whoami", None, check_whoami, with_token=True)
 
     # Events
 
@@ -234,6 +297,9 @@ class Client:
     def _card_path(self, board: str, card_id: str) -> str:
         return f"{self._cards_path(board)}/{_segment(card_id)}"
 
+    def _runs_path(self, board: str, card_id: str) -> str:
+        return f"{self._card_path(board, card_id)}/runs"
+
     def _connection(self, timeout: float) -> HTTPConnection:
         parts = urlsplit(self.address)
         if parts.scheme == "https":
@@ -270,11 +336,17 @@ class Client:
         raise UnexpectedAnswer("the answer is not valid HTTP") from None
 
     def _open(
-        self, method: str, path: str, body: JsonObject | None, accept: str
+        self,
+        method: str,
+        path: str,
+        body: JsonObject | None,
+        accept: str,
+        with_token: bool = False,
     ) -> _Exchange:
         """Connect, send the request and read the response headers, all within
         the request time. There is no `Origin` header, and the JSON comes from
-        a dict so no key can repeat."""
+        a dict so no key can repeat. The token goes on writes, and on a read
+        only `with_token`."""
         connection = self._connection(self._timeout)
         started = time.monotonic()
         watchdog: Watchdog | None = None
@@ -289,14 +361,14 @@ class Client:
                 "User-Agent": _user_agent(),
                 "Connection": "close",
             }
-            if self._token is not None and method in WRITE_METHODS:
+            if self._token is not None and (method in WRITE_METHODS or with_token):
                 headers["Authorization"] = f"Bearer {self._token}"
             if connection.host != urlsplit(self.address).hostname:
                 # Connected to 127.0.0.1 for `localhost`: the Host stays as written.
                 headers["Host"] = urlsplit(self.address).netloc
             payload = None
             if body is not None:
-                payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                payload = _json_body(body).encode("utf-8")
                 headers["Content-Type"] = "application/json"
             connection.request(method, API + path, body=payload, headers=headers)
             response = connection.getresponse()
@@ -315,9 +387,10 @@ class Client:
         path: str,
         body: JsonObject | None,
         check: Callable[[JsonObject], JsonObject],
+        with_token: bool = False,
     ) -> JsonObject:
         """One request, one parsed JSON object back, or one of the errors."""
-        exchange = self._open(method, path, body, "application/json")
+        exchange = self._open(method, path, body, "application/json", with_token)
         try:
             status: int = exchange.response.status
             raw: bytes = exchange.response.read()
@@ -341,6 +414,53 @@ class Client:
         except UnexpectedAnswer as error:
             error.status = status  # there was an HTTP answer, of the wrong shape
             raise
+
+
+@dataclass(frozen=True)
+class JsonNumber:
+    """A JSON number written exactly as given (digits, one optional point, an
+    optional `-`), never re-rounded through a float: `0.10` is sent as `0.10`.
+
+    A leading zero, which JSON does not allow (`007`), is dropped."""
+
+    text: str
+
+    def __post_init__(self) -> None:
+        if not _NUMBER.fullmatch(self.text):
+            raise ValueError(f"{self.text!r} is not a decimal number")
+
+    @property
+    def json(self) -> str:
+        sign, digits = (
+            ("-", self.text[1:]) if self.text.startswith("-") else ("", self.text)
+        )
+        whole, point, fraction = digits.partition(".")
+        return f"{sign}{whole.lstrip('0') or '0'}{point}{fraction}"
+
+
+_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+
+
+def _json_body(body: JsonObject) -> str:
+    """The body as JSON text, with each `JsonNumber` as its own digits.
+
+    Each number is first written as a placeholder string made unique for this
+    body, then the quoted placeholder is replaced: a JSON string can never
+    hold it with its quotes unescaped.
+    """
+    marker = f"kaban-number-{secrets.token_hex(8)}-"
+    numbers: list[JsonNumber] = []
+
+    def placeholder(value: object) -> str:
+        if not isinstance(value, JsonNumber):
+            raise TypeError(f"cannot send {type(value).__name__} as JSON")
+        numbers.append(value)
+        return f"{marker}{len(numbers) - 1}"
+
+    text = json.dumps(body, ensure_ascii=False, default=placeholder)
+    for index, number in enumerate(numbers):
+        text = text.replace(f'"{marker}{index}"', number.json, 1)
+    return text
 
 
 def _actor(actor: str | None) -> JsonObject:
@@ -379,12 +499,13 @@ def _answer_error(address: str, status: int, raw: bytes) -> ClientError:
         and isinstance(parsed.get("error"), str)
     ):
         # A stale revision (409) carries the card as it is now, so the caller
-        # can decide without another request. Anything else under `card` is
-        # ignored: the refusal is judged by its `error` text alone.
+        # can decide without another request; a claim refused because the
+        # visit has a run carries that run. Anything else under `card` or
+        # `run` is ignored: the refusal is judged by its `error` text alone.
         card = parsed.get("card")
         card = card if status == 409 and isinstance(card, dict) else None
         # Likewise the lanes that hold cards, when a workflow replacement
-        # would drop them.
+        # would drop them, and the visit's run, when a claim finds one.
         lanes = parsed.get("lanes")
         if not (
             status == 409
@@ -392,7 +513,10 @@ def _answer_error(address: str, status: int, raw: bytes) -> ClientError:
             and all(isinstance(lane, str) for lane in lanes)
         ):
             lanes = None
-        return ApiRefused(status, parsed["error"], card, lanes)
+        run = parsed.get("run")
+        if not (status == 409 and isinstance(run, dict)):
+            run = None
+        return ApiRefused(status, parsed["error"], card, lanes, run)
     return UnexpectedAnswer(
         f"{address} answered {status}, which is not a Kaban API answer", status
     )

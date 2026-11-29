@@ -131,11 +131,15 @@ def event_line(event: JsonObject) -> str:
     columns, then `updated` where a move has its old lane (no lane is called
     that, so the column cannot be mistaken), the lane, who, and the names of
     the changed fields joined by `,`. `cut -f5` is the lane for both. A
-    `card.commented` event: see `comment_event_columns`."""
+    `card.commented` event: see `comment_event_columns`. A `run.changed`
+    event has the same first three columns, then `run`, the run's id, its
+    state, the run's lane and who."""
     head = [_field(event, "at"), _field(event, "board"), _field(event, "card")]
     if event.get("kind") == "card.commented":
         return "\t".join(head + comment_event_columns(event))
-    if event.get("kind") == "card.updated":
+    if event.get("kind") == "run.changed":
+        columns = ["run", *(_field(event, key) for key in RUN_EVENT_COLUMNS)]
+    elif event.get("kind") == "card.updated":
         names = ",".join(safe(name) for name in event["fields"])
         columns = ["updated", _field(event, "lane"), _field(event, "actor"), names]
     else:
@@ -205,6 +209,73 @@ def _field_text(comment: JsonObject) -> str:
     return text
 
 
+# Runs
+
+RUN_EVENT_COLUMNS = ("run", "state", "lane", "actor")
+# The keys `run show` prints, one per line, in the API's order; the note follows.
+RUN_SHOWN = (
+    "id",
+    "board",
+    "card",
+    "lane",
+    "lane_revision",
+    "state",
+    "skill",
+    "runner",
+    "claimed_by",
+    "reporter",
+    "claimed",
+    "started",
+    "ended",
+    "end_reason",
+    "ended_by",
+    "cost_usd",
+    "question",
+)
+
+
+def _run_value(run: JsonObject, key: str) -> str:
+    """A run's value for text output: `-` when it is null or missing."""
+    value = run.get(key)
+    return "-" if value is None else safe(str(value))
+
+
+def run_line(run: JsonObject) -> str:
+    """The result of a claim, a start or a report: card, run, state."""
+    return "\t".join(_field(run, key) for key in ("card", "id", "state"))
+
+
+def run_list_line(run: JsonObject) -> str:
+    """One run of `run list`: id, state, lane, runner, claimed_by, claimed."""
+    keys = ("id", "state", "lane", "runner", "claimed_by", "claimed")
+    return "\t".join(_run_value(run, key) for key in keys)
+
+
+def open_run_line(run: JsonObject) -> str:
+    """One run of `run open`: card, id, state, lane, runner, claimed_by."""
+    keys = ("card", "id", "state", "lane", "runner", "claimed_by")
+    return "\t".join(_run_value(run, key) for key in keys)
+
+
+def run_details(run: JsonObject) -> str:
+    """Every key but the note on its own `key: value` line, then, when there is
+    a note, an empty line and the whole note. Line feeds and tabs in the note
+    are kept; every other dangerous character is escaped. Ends with a line
+    feed."""
+    text = "".join(f"{key}: {_run_value(run, key)}\n" for key in RUN_SHOWN)
+    note = run.get("note")
+    if isinstance(note, str):
+        shown = safe(note, keep="\n\t")
+        text += "\n" + shown + ("" if shown.endswith("\n") else "\n")
+    return text
+
+
+def whoami_line(answer: JsonObject) -> str:
+    if answer.get("identity") is not True:
+        return "identity off"
+    return f"identity on\t{_field(answer, 'actor')}"
+
+
 def sorted_boards(body: JsonObject) -> list[JsonObject]:
     """The boards ordered by key, as the text listing shows them."""
     return sorted(body["boards"], key=lambda board: _field(board, "key"))
@@ -256,6 +327,8 @@ def print_error(
     card: JsonObject | None = None,
     hint: str | None = None,
     lanes: list[str] | None = None,
+    run: JsonObject | None = None,
+    lane_revision: bool = False,
 ) -> None:
     """One line on standard error: `kaban: <message>`, or with `--json` an
     object holding the message and the HTTP status (`null` when there was no
@@ -263,18 +336,31 @@ def print_error(
     in JSON, and as its revision at the end of the text line. A `hint` (for a
     refused access token) ends the text line and is left out of JSON. A
     conflict over lanes that hold cards names them: as a key in JSON, and at
-    the end of the text line."""
+    the end of the text line. A claim refused because the visit already has a
+    run passes that run: as the key `run` in JSON, and as its id, state and
+    claimer at the end of the line. A move refused for its `--lane-revision`
+    (`lane_revision`) also names the card's lane revision in the text line."""
     if as_json:
         error: JsonObject = {"error": message, "status": status}
         if card is not None:
             error["card"] = card  # as received, like every other JSON
         if lanes is not None:
             error["lanes"] = lanes
+        if run is not None:
+            error["run"] = run  # as received
         line = json_text(error)
     else:
         line = "kaban: " + safe(message, "\n" if multiline else "")
         if card is not None and "revision" in card:
-            line += f" (the card is now at revision {safe(str(card['revision']))})"
+            now = f"revision {safe(str(card['revision']))}"
+            if lane_revision and "lane_revision" in card:
+                now += f", lane revision {safe(str(card['lane_revision']))}"
+            line += f" (the card is now at {now})"
+        if run is not None:
+            line += (
+                f" (run {_run_value(run, 'id')} is {_run_value(run, 'state')}, "
+                f"claimed by {_run_value(run, 'claimed_by')})"
+            )
         if lanes:
             shown = ", ".join(safe(lane) for lane in lanes)
             line += f" (lanes that hold cards: {shown})"

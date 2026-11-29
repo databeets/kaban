@@ -11,7 +11,7 @@ Stack: Python managed with `uv` (for now).
 - The backend, and a web board in `web/` (the app is described under "Web app" below).
 - Cards stored as Markdown files with YAML frontmatter.
 - An HTTP API over those cards.
-- A stream of `card.moved` events (create and move), `card.updated` events (edits), `card.commented` events (comments) and `workflow.replaced` events, available live and by polling.
+- A stream of `card.moved` events (create and move), `card.updated` events (edits), `card.commented` events (comments), `workflow.replaced` events and `run.changed` events (agent runs; see "Runs"), available live and by polling.
 - Comments on each card, with questions and their answers, kept in a file beside the card's file.
 - Lanes come from each board's workflow. A board without one has the default: seven lanes (Inbox, Propose, Approve, Implement, Verify, Needs input, Archive) and every move allowed to everyone.
 
@@ -63,7 +63,7 @@ Create the `factory` board:
 curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"factory","name":"Factory","actor":"owner"}'
 ```
 
-Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST, PATCH or PUT with an `Origin` header needs a loopback origin (403); with actor identity on, a POST, PATCH or PUT in the API space needs a valid access token (401, or 503 when the tokens file cannot be used); a POST, PATCH or PUT must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board or card is 404, and only then is the body validated (400; for a comment, that includes an answer naming no question of the card). With identity on, an `actor` in the body that is not the token's actor is refused next (403). After that come the board workflow's rules (see "Board workflows": for a move, 409 when no transition allows it, then 403 for the wrong kind of actor; for a replacement, 403 for an actor who is not an owner, then 409 for lanes that hold cards), and last the other conflicts (409 for a stale `revision`, a file changed by hand, or for a comment a question already answered or a card whose comments are full).
+Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST, PATCH or PUT with an `Origin` header needs a loopback origin (403); with actor identity on, a POST, PATCH or PUT in the API space needs a valid access token (401, or 503 when the tokens file cannot be used); a POST, PATCH or PUT must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board, card or run is 404, and only then is the body validated (400; for a comment, that includes an answer naming no question of the card). With identity on, an `actor` in the body that is not the token's actor is refused next (403). After that come the board workflow's rules (see "Board workflows": for a move, 409 when no transition allows it, then 403 for the wrong kind of actor; for a replacement, 403 for an actor who is not an owner, then 409 for lanes that hold cards), and last the other conflicts (409 for a stale `revision` or `lane_revision`, a file changed by hand, or for a comment a question already answered or a card whose comments are full). For runs, the dispatcher check of a claim and the reporter check of a report count as the workflow's rules (403), and every refusal with a `reason` as a conflict (409); see "Runs". With identity on, `GET /api/v1/whoami` has the token check of a write, right after the `Host` check.
 
 The generated API description is at `http://127.0.0.1:4100/api/openapi.json` and a page to try it at `http://127.0.0.1:4100/api/docs`.
 
@@ -187,11 +187,39 @@ A board given a workflow keeps it in `boards/<key>/workflow.yaml`, next to `boar
 
 A workflow file changed by hand while the server runs (or added, or removed) is not picked up until a restart, and a replacement is refused with 409 rather than overwrite it. A `workflow.yaml` left in `boards/<key>/` for a board the server does not hold blocks creating that board (409) until it is removed.
 
+#### Outcomes
+
+A workflow may name, for each lane of kind `agent`, the lane a card goes to after each outcome of a run (see "Runs"): `done`, `needs-input` and `failed`. Each target must be another lane of the workflow, and a move from the agent lane to it must be one the transitions allow a `dispatcher` (a `"@previous"` row does not count). The server stores, checks and returns outcomes and never acts on them: the dispatcher reads them and makes the move. `GET .../workflow` always has `outcomes`, `{}` when there are none, and every listed lane with all three keys, `null` where unset. In a request or the file, `outcomes`, a lane's entry and each outcome may be left out.
+
+The `factory` example (`examples/workflows/factory.yaml`) has this block; `document-review.yaml` has none:
+
+```yaml
+outcomes:
+  propose:
+    done: approve
+    needs-input: needs-input
+    failed: needs-input
+  implement:
+    done: verify
+    needs-input: needs-input
+    failed: needs-input
+```
+
+It also shows the way round for another attempt. A card has at most one run per visit to a lane, so a failed run is retried in a new visit: the dispatcher moves the card to `needs-input` (the `failed` outcome), the owner moves it back with `"@previous"`, which starts a new visit to the lane, and a dispatcher claims it again there. Create a board with it as shown above, with `examples/workflows/factory.yaml` and the key `build`:
+
+```
+WORKFLOW=$(uv run --project server python -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' examples/workflows/factory.yaml)
+curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d "{\"key\":\"build\",\"name\":\"Build\",\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
+curl localhost:4100/api/v1/boards/build/workflow
+```
+
+A board that adopted the `factory` example before outcomes existed keeps the workflow it has, without outcomes, until the owner replaces it again (one `PUT` with an `outcomes` block).
+
 ### Actor identity
 
 With identity off, the default, every write names its `actor` and the server believes it. With identity on, every write must carry an access token, and the write is made as that token's actor, whatever the body says. A board's workflow then judges the proven name, so the dispatcher's token cannot make a move the workflow keeps for the owner, and only an owner's token can replace a workflow.
 
-Reads stay open: board and card lists, cards, workflows, the event stream and the web app need no token, with identity on or off. The server listens on `127.0.0.1` only, so other machines cannot reach it, and its `Host` and `Origin` checks keep other sites' pages from writing through your browser. A web page you open can still make your browser send it requests the Origin check lets through, such as reads, so tokens keep nothing private: they decide who may change the board, not who may see it.
+Reads stay open: board and card lists, cards, workflows, runs, the event stream and the web app need no token, with identity on or off. The one exception is `GET /api/v1/whoami` (below). The server listens on `127.0.0.1` only, so other machines cannot reach it, and its `Host` and `Origin` checks keep other sites' pages from writing through your browser. A web page you open can still make your browser send it requests the Origin check lets through, such as reads, so tokens keep nothing private: they decide who may change the board, not who may see it.
 
 With identity on, any valid token may create a board, and so name itself an owner of that new board: rights come from each board's own workflow, which says which names are owners and dispatchers. A token is not limited to the boards that exist when it is made.
 
@@ -242,6 +270,90 @@ Switching identity on, before anything runs unattended:
 6. In the web board, make one change; when the `Access token` dialog opens, paste the web token, then make the change again.
 
 Switching it off: start the server without `KABAN_TOKENS_FILE`. The tokens and the file stay for later. The server never writes a token it receives into a response, an event, a card, the tokens file or its log, and it hides any token-shaped text (64 hexadecimal characters) in its log.
+
+Ask which actor a token acts as with `GET /api/v1/whoami`. With identity off it answers `{"identity":false,"actor":null}` whatever it is sent. With identity on it is the one read that needs a token: it answers `{"identity":true,"actor":"dispatcher"}` for the dispatcher's token, and refuses a missing or unknown token as a write is refused (401 with the same `WWW-Authenticate` header and one error text for every refused token, or 503 while the tokens file cannot be used; the log line says `request refused` where a write's says `write refused`), so a program can check its token before its first write:
+
+```
+curl localhost:4100/api/v1/whoami -H "Authorization: Bearer $(cat ~/.config/kaban/owner-cli-token)"
+```
+
+### Runs
+
+A run is the record of one agent attempt on a card while it sits in a lane of kind `agent`. Kaban stays passive: it records runs and emits events, and never starts an agent or moves a card for an outcome. A dispatcher (a separate program, acting as an actor of kind `dispatcher`) claims a card's run, the agent (or the dispatcher) marks it running and reports how it ended, and the dispatcher then moves the card as the workflow's `outcomes` say.
+
+The examples use a board `runs` with the default workflow, whose `agent` lanes are `propose` and `implement`. Create it and a card, and move the card to `propose` (from the repository root; `CARD` keeps the new card's id):
+
+```
+curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"runs","name":"Runs","actor":"owner"}'
+CARD=$(curl -s -X POST localhost:4100/api/v1/boards/runs/cards -H 'Content-Type: application/json' -d '{"title":"Write the parser","actor":"owner"}' | uv run --project server python -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/move -H 'Content-Type: application/json' -d '{"lane":"propose","actor":"owner"}'
+```
+
+The move answers the card with `lane_revision` 2: the revision at which it entered `propose`, which names this visit to the lane (the `revision` of the `card.moved` event is the same number). Claim the visit, naming the agent that will report; then start the run and report `done` with a note and a cost in US dollars:
+
+```
+curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/runs -H 'Content-Type: application/json' -d '{"actor":"dispatcher","lane_revision":2,"reporter":"agent:planner"}'
+curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/runs/r1/report -H 'Content-Type: application/json' -d '{"actor":"agent:planner","state":"running"}'
+curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/runs/r1/report -H 'Content-Type: application/json' -d '{"actor":"agent:planner","state":"done","note":"Proposal written.\nSee the comments.","cost_usd":0.42}'
+```
+
+A run has exactly the keys `id` (`r1`, `r2`, ... per card), `board`, `card`, `lane`, `lane_revision`, `state`, `skill` and `runner` (the lane's, as they were at the claim), `claimed_by`, `reporter`, `claimed`, `started`, `ended`, `end_reason` (`reported`, or `card-moved`), `ended_by`, `cost_usd`, `question` and `note`; an unset value is `null`. Its state goes `claimed`, then `running`, then `done`, `needs-input` or `failed`, which end it. An outcome may also be reported straight from `claimed`. A run is never reopened, and a repeated `running` answers the run unchanged and emits nothing. A report never moves the card, and a claim or report never changes the card, its revision or its file.
+
+Every card object has `run`, the run of the card's current visit to its lane, open or ended, as `id`, `state`, `runner`, `claimed_by`, `claimed`, `started` and `ended`; `null` when this visit has none. An agent is working on the card when `run.state` is `claimed` or `running`:
+
+```
+curl localhost:4100/api/v1/boards/runs/cards
+```
+
+A card has at most one run per visit to a lane. A second claim of the same visit, whatever the first run's state, is refused with 409, and its body carries that run, so a dispatcher whose claim answer was lost sees whether the run is its own:
+
+```
+curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/runs -H 'Content-Type: application/json' -d '{"actor":"dispatcher","lane_revision":2}'
+# 409 {"error":"...","reason":"run-exists","run":{"id":"r1","state":"done",...}}
+```
+
+Another attempt is a new run in a new visit: the card leaves the lane and enters it again (on the `factory` example, through `needs-input` and the owner's move back; see "Outcomes"). That is also how a failed run, or a stuck run cleared as `failed`, is retried.
+
+After the outcome, the dispatcher reads `outcomes` from the board's workflow and moves the card with the `lane_revision` it acted on, so the move is refused (409, with the card as it is now, exactly like a stale `revision`) if the card has left that visit meanwhile. An edit of the card raises `revision` but not `lane_revision`, so it does not make this move stale:
+
+```
+curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/move -H 'Content-Type: application/json' -d '{"lane":"approve","actor":"dispatcher","lane_revision":2}'
+```
+
+A move that takes a card with an open run out of its lane ends that run as `failed` with `end_reason` `card-moved` and `ended_by` the mover, in the same step; a move within the lane, an edit and a workflow replacement leave runs alone. The server writes the ended run before the moved card, so if the card's file cannot be written, the move answers with the error and the card stays where it was, but its run stays ended (`failed`, `card-moved`, announced by `run.changed`) and that visit has had its run. The server never ends a run because of its age.
+
+Read a card's runs (newest first), one run, and a board's open runs (by card number, so a restarting dispatcher finds what it had claimed):
+
+```
+curl localhost:4100/api/v1/boards/runs/cards/$CARD/runs
+curl localhost:4100/api/v1/boards/runs/cards/$CARD/runs/r1
+curl localhost:4100/api/v1/boards/runs/open-runs
+```
+
+Who may do what:
+
+- Only an actor of kind `dispatcher` under the board's workflow may claim (403 otherwise).
+- `running`, `done` and `needs-input` may be reported by the run's claimer or its `reporter`, names compared exactly; `failed` also by any actor of kind `owner` or `dispatcher`, which is how a stuck run is cleared. Anyone else gets 403.
+- With identity off this guards against mistakes, such as an agent reporting under another run's id; any client can give any name. With identity on the names are the tokens' actors: an agent's token can report only runs that name it as `reporter` and cannot claim, and the owner's token can only end an open run as `failed`.
+
+A report body is `{"actor", "state", "note"?, "cost_usd"?, "question"?}`. `note` is 1 to 4,000 characters, not blank, with the card body's character rules (tabs and line breaks allowed); `cost_usd` is a JSON number from 0 to 100,000; both come only with an outcome. `question`, only with `needs-input`, names a question comment of the card (`c1`, ...). A claim body is `{"actor", "lane_revision", "reporter"?}`. Unknown keys are 400, and `null` for an optional key means not given.
+
+A claim refused by the state of the card answers 409 with `{"error", "reason"}`, checked in this order:
+
+| `reason` | When |
+| --- | --- |
+| `not-agent-lane` | The card's lane is not of kind `agent`. |
+| `lane-revision` | The `lane_revision` sent is not the card's. |
+| `run-exists` | This visit already has a run, open or ended; the body also holds `run`. |
+| `blocked` | The card depends on a card that is not in a lane of kind `done`. Moves are never refused for dependencies. |
+| `runs-full` | The card holds 200 runs, the most. |
+| `file-changed` | The card's runs file was changed by hand. |
+
+A report is refused with 409 and `reason` `run-ended` for a run that has ended, or `file-changed`. An unknown run is 404, like an unknown card, before the body is looked at. Each claim, start and end of a run emits one `run.changed` event on the stream, with the run's values and never its note; a move that ends a run emits its `run.changed` and then its `card.moved`.
+
+A card's runs live in `boards/<key>/cards/<id>.runs.jsonl`, beside its card file (and its comments file, `<id>.comments.jsonl`, when it has comments; neither file is ever written for the other's change), created with its first claim: one JSON object per line, oldest first, each the run as the API returns it. The server replaces the whole file in one step on each change and never touches the card's own file for a run. Like a card file, a runs file changed by hand (or deleted, or made for a card with no runs) while the server runs is never overwritten: claims and reports on that card answer 409 with `reason` `file-changed`, and so does a move that would end its open run (its body then holds exactly `error` and `reason`), until a restart. The server keeps answering from what it last read or wrote, reads the file again at the next start, and refuses to start, naming the file, when it is invalid, belongs to no card, holds two runs for one `lane_revision`, or holds an open run whose lane or lane revision is not the card's. Runs open when the server stops are still open after a start.
+
+One data directory is served by one server process, and the server makes sure of it: at start, before it reads any board, it locks the file `.kaban.lock` in the data directory (created empty if missing, never written to or deleted, and not part of any board) and holds the lock until it exits. A second server on a directory in use stops at once, with one line on standard error naming the data directory, and listens on nothing; the lock goes away with the first process, also when it is killed.
 
 ### Serving the web app
 
@@ -303,7 +415,7 @@ export KABAN_TOKEN_FILE=~/.config/kaban/owner-cli-token
 
 Prefer `KABAN_TOKEN_FILE`. Do not type a real token into an `export KABAN_TOKEN=...` line: the shell keeps it in its history file. `KABAN_TOKEN` is meant for a harness that sets the environment itself.
 
-The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`, `card comment`, `workflow replace`); reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
+The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `card add`, `card edit`, `card move`, `card comment`, `workflow replace`, `run claim`, `run start`, `run report`) and on `whoami`; reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
 
 Commands, with the board and actor taken from the settings above (examples are for a server on port 4100):
 
@@ -326,7 +438,7 @@ kaban card comment task-0001 --question --text "Which store should it use?"
 kaban card comment task-0001 --answers c1 --text "Use files."
 kaban card comment task-0001 --text-file - < notes.md
 kaban card comments task-0001                  # every comment, oldest first
-kaban watch                                    # one line per card move, edit or comment, as they happen
+kaban watch                                    # one line per card move, edit, comment or run change
 kaban board create docs "Design reviews" --example document-review   # a board with a workflow
 kaban workflow show --board docs > docs.yaml   # the board's workflow as an editable file
 kaban workflow replace --board docs --workflow-file docs.yaml   # board and lane slugs
@@ -367,7 +479,7 @@ c2  2026-11-28T10:12:03Z  owner  answer  answers c1
   Use files.
 ```
 
-`card edit` changes only the fields it is given: `--title`, the field options of `card add`, `--body` or `--body-file` (a path, or `-` for standard input), and `--clear <field>`, repeatable, which empties an optional field (`goal`, `depends-on`, `ai-budget-usd`, `external-ref`, and the others of the field options; `_` may stand for `-`). Title and body cannot be cleared, and a field cannot be set and cleared in one command. Empty contents from `--body-file` are refused (an empty pipe would otherwise wipe a card's text); to empty a body on purpose, use `--body ""`. Every edit must say what it is based on, with exactly one of `--revision N` (refused with exit code 5 if the card is no longer at revision N) and `--latest` (the client reads the card and then writes). **`--latest` is checked only against a change between the client's own read and its write**, so an agent that read a card, decided, and then edits passes the revision it read with `--revision`, never `--latest`. An edit that changes nothing succeeds and says `unchanged`; the text line otherwise is the id, the lane and `revision <n>`. `card move` takes an optional `--revision N` in the same way.
+`card edit` changes only the fields it is given: `--title`, the field options of `card add`, `--body` or `--body-file` (a path, or `-` for standard input), and `--clear <field>`, repeatable, which empties an optional field (`goal`, `depends-on`, `ai-budget-usd`, `external-ref`, and the others of the field options; `_` may stand for `-`). Title and body cannot be cleared, and a field cannot be set and cleared in one command. Empty contents from `--body-file` are refused (an empty pipe would otherwise wipe a card's text); to empty a body on purpose, use `--body ""`. Every edit must say what it is based on, with exactly one of `--revision N` (refused with exit code 5 if the card is no longer at revision N) and `--latest` (the client reads the card and then writes). **`--latest` is checked only against a change between the client's own read and its write**, so an agent that read a card, decided, and then edits passes the revision it read with `--revision`, never `--latest`. An edit that changes nothing succeeds and says `unchanged`; the text line otherwise is the id, the lane and `revision <n>`. `card move` takes an optional `--revision N` in the same way, and `--lane-revision N` (see the `run` commands below).
 
 A conflict (exit code 5) from a stale revision carries the card as it is now: with `--json` the error object on standard error has a third key, `card`, holding the card as the server sent it, so a script can merge and retry; in text the line ends with `(the card is now at revision 4)`. A 409 without a `card` key means the card's file was changed by hand on the server, and no retry with a newer revision will help until that is sorted out.
 
@@ -410,6 +522,23 @@ Exit codes:
 | 5 | conflict (409) |
 | 6 | unexpected answer: a 3xx or 5xx, or something that is not the Kaban API (often a wrong `--url`) |
 | 7 | `card wait` ran out of time (the limit is on the whole call; after the server has once answered, `card wait` reconnects until then) |
+
+The `run` commands record agent attempts (see "Runs" for the rules); they act on the board from `--board` or `KABAN_BOARD`. `run claim`, `run start` and `run report` need an actor (or a token); `run list`, `run show` and `run open` do not. Examples for the board `runs` of "Runs", where `$CARD` is in `propose` at `lane_revision` 2:
+
+```
+kaban run claim $CARD --lane-revision 2 --reporter agent:planner --board runs --actor dispatcher
+kaban run start $CARD r1 --board runs --actor agent:planner      # card, run and state
+echo "Proposal written." | kaban run report $CARD r1 done --note-file - --cost-usd 0.42 --board runs --actor agent:planner
+kaban run list $CARD --board runs        # id, state, lane, runner, claimed_by, claimed; newest first
+kaban run show $CARD r1 --board runs     # one key: value line per key, then the note
+kaban run open --board runs              # card, run, state, lane, runner, claimed_by of each open run
+kaban card move $CARD approve --lane-revision 2 --board runs --actor dispatcher
+kaban whoami                             # identity off, or identity on and the token's actor
+```
+
+A dispatcher takes the `lane_revision` from the `card.moved` event it acts on (its `revision`) or from the card, and passes it both to `run claim` and to the outcome's `card move --lane-revision`, which is refused (exit 5, with the card) once the card has left that visit; an edit does not make it stale. `--lane-revision` on `run claim` is required, a positive whole number. The outcome of `run report` is `done`, `needs-input` or `failed`, written in any letter case with `_` or a space for `-`. `--note` or `--note-file` (a path, or `-` for standard input; empty contents are refused) gives the note, `--cost-usd` the cost as a decimal number (sent with the digits as written; `1e3` is refused), and `--question` the id of the question comment, for `needs-input`. A claim refused because the visit already has a run exits 5 and names that run: in text the line ends with `(run r1 is failed, claimed by dispatcher)`, and with `--json` the error object has a third key, `run`. Other refusals keep the usual exit codes: 409 is 5, 404 (an unknown card or run) is 4, and 400 or 403 is 1. `run show` keeps the line feeds and tabs of the note and escapes other control characters. `whoami` needs no board or actor; it takes the token as a write does, so a bad token setting is exit 2 and a refused token exit 1 with the hint above.
+
+`watch` prints a run change as one line too: time, board, card, `run`, the run's id, its state, the run's lane and the actor. A move that ends a run prints the run's line (`failed`) before the move's. With `--json` the event is printed as received (`kind` `run.changed`). `card wait` ignores run events.
 
 Quality gate, run from `cli/`:
 

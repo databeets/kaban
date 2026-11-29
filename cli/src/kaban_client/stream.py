@@ -16,6 +16,7 @@ from kaban_client.errors import UnexpectedAnswer, Unreachable
 from kaban_client.shapes import (
     COMMENTED,
     MOVED,
+    RUN_CHANGED,
     UPDATED,
     JsonObject,
     check_event,
@@ -25,7 +26,7 @@ from kaban_client.watchdog import Watchdog
 
 # The message types this client knows. Any other type is skipped, so a later
 # server that adds a kind does not break `watch`.
-EVENT_TYPES = (MOVED, UPDATED, COMMENTED)
+EVENT_TYPES = (MOVED, UPDATED, COMMENTED, RUN_CHANGED)
 
 
 def _field(line: str) -> tuple[str, str]:
@@ -39,7 +40,7 @@ def parse_events(
     lines: Iterable[bytes], types: tuple[str, ...] = EVENT_TYPES
 ) -> Iterator[JsonObject]:
     """Yield the data of every message of one of `types` (by default
-    `card.moved`, `card.updated` and `card.commented`), in order.
+    `card.moved`, `card.updated`, `card.commented` and `run.changed`), in order.
 
     A message is the `event:` and `data:` lines up to a blank line. Comment
     lines (starting with `:`), other fields and messages of another type are

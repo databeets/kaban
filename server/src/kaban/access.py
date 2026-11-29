@@ -22,6 +22,11 @@ from kaban.tokens import (
 
 UNAUTHORIZED_STATUS = 401
 UNAVAILABLE_STATUS = 503
+# For `GET /api/v1/whoami`, the one read that needs a token: it changes nothing.
+WHOAMI_UNAUTHORIZED_MESSAGE = (
+    "a valid access token is needed to ask who it is: send Authorization: Bearer "
+    "<token>"
+)
 UNAUTHORIZED_MESSAGE = (
     "a valid access token is needed for changes: send Authorization: Bearer <token>"
 )
@@ -89,10 +94,15 @@ def check_access(headers: Headers, tokens_file: TokensPath) -> Verdict:
     return Verdict(actor=actor)
 
 
-def refusal_response(scope: Scope, verdict: Verdict) -> JSONResponse | None:
+def refusal_response(
+    scope: Scope,
+    verdict: Verdict,
+    what: str = "write",
+    unauthorized: str = UNAUTHORIZED_MESSAGE,
+) -> JSONResponse | None:
     """The answer for a refused write, logged in one line; None for a valid one."""
     if verdict.unusable is not None:
-        logger.warning("kaban: write refused with 503: %s", verdict.unusable)
+        logger.warning("kaban: %s refused with 503: %s", what, verdict.unusable)
         return JSONResponse(
             {"error": UNAVAILABLE_MESSAGE}, status_code=UNAVAILABLE_STATUS
         )
@@ -100,13 +110,14 @@ def refusal_response(scope: Scope, verdict: Verdict) -> JSONResponse | None:
         # The path as sent, without the query and not percent-decoded; the log
         # filter hides any token in it and escapes control characters.
         logger.info(
-            "kaban: write refused: no valid access token (%s) %s %s",
+            "kaban: %s refused: no valid access token (%s) %s %s",
+            what,
             verdict.refusal.value,
             scope["method"],
             sent_path(scope),
         )
         return JSONResponse(
-            {"error": UNAUTHORIZED_MESSAGE},
+            {"error": unauthorized},
             status_code=UNAUTHORIZED_STATUS,
             headers={"WWW-Authenticate": CHALLENGE},
         )

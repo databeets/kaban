@@ -276,7 +276,8 @@ def test_both_examples_are_accepted(api: Api) -> None:
 def test_keys_of_a_returned_definition(api: Api) -> None:
     api.board("docs", document_review())
     body = api.workflow("docs").json()
-    assert set(body) == {"start", "lanes", "transitions", "actors"}
+    assert set(body) == {"start", "lanes", "transitions", "actors", "outcomes"}
+    assert body["outcomes"] == {}
     assert all(set(lane) == LANE_KEYS for lane in body["lanes"])
     assert all(set(row) == {"from", "to", "by"} for row in body["transitions"])
     assert set(body["actors"]) == {"owner", "dispatcher"}
@@ -354,6 +355,7 @@ def test_left_out_keys_are_filled_in(api: Api) -> None:
         ],
         "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}],
         "actors": {"owner": [], "dispatcher": []},
+        "outcomes": {},
     }
 
 
@@ -992,6 +994,7 @@ def test_openapi_describes_the_workflow_routes(api: Api) -> None:
         "lanes",
         "transitions",
         "actors",
+        "outcomes",
     }
     assert set(request_form["required"]) == {"start", "lanes", "transitions"}
     assert "from" in body["$defs"]["TransitionIn"]["properties"]
@@ -1002,7 +1005,13 @@ def test_openapi_describes_the_workflow_routes(api: Api) -> None:
         answer = operation["responses"]["200"]["content"]["application/json"]
         assert answer["schema"] == {"$ref": "#/components/schemas/WorkflowOut"}
     full = components["WorkflowOut"]
-    assert set(full["required"]) == {"start", "lanes", "transitions", "actors"}
+    assert set(full["required"]) == {
+        "start",
+        "lanes",
+        "transitions",
+        "actors",
+        "outcomes",
+    }
     assert set(components["LaneOut"]["required"]) == LANE_KEYS
     assert set(components["TransitionOut"]["required"]) == {"from", "to", "by"}
     assert set(components["ActorsOut"]["required"]) == {"owner", "dispatcher"}

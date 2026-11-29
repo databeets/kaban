@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -28,6 +28,7 @@ from kaban.board_service import (
     InvalidError,
     LanesInUseError,
     NotFoundError,
+    RunConflict,
     StaleRevisionError,
 )
 from kaban.comments import comment_json, thread_json
@@ -54,10 +55,19 @@ from kaban.requests import (
     CommentAddWithToken,
     CommentOut,
     CommentsOut,
+    RunClaim,
+    RunClaimWithToken,
+    RunConflictBody,
+    RunOut,
+    RunReport,
+    RunReportWithToken,
+    RunsOut,
+    WhoAmIOut,
     WorkflowOut,
     WorkflowReplace,
     WorkflowReplaceWithToken,
 )
+from kaban.runs import Run, run_json, run_summary
 from kaban.safety import (
     ABORT_CONNECTION_KEY,
     BAD_HOST_STATUS,
@@ -85,11 +95,14 @@ class StaleBody(BaseModel):
     """The body of a 409 on a route that takes a revision.
 
     `card`, the card as it is now, is present for a stale revision and absent when
-    the card's file was changed on the disk.
+    the card's file was changed on the disk. `reason` is `file-changed` for a
+    move refused because the runs file of the card, whose open run it would
+    end, was changed on the disk.
     """
 
     error: str
     card: dict[str, Any] | None = None
+    reason: Literal["file-changed"] | None = None
 
 
 class LanesInUseBody(BaseModel):
@@ -112,9 +125,11 @@ MOVE_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": StaleBody,
         "description": (
             "The board's workflow has no move from the card's lane to that lane, "
-            "the revision sent is not the card's current one (the body then holds "
-            "`card`, the card as it is now), or the card's file was changed on the "
-            "disk."
+            "the revision or lane_revision sent is not the card's current one (the "
+            "body then holds `card`, the card as it is now), or the card's file was "
+            "changed on the disk, or the runs file of a card whose open run the move "
+            "would end was (the body then holds `error` and `reason` "
+            "`file-changed`)."
         ),
     },
 }
@@ -179,6 +194,55 @@ STALE_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
 }
 
+
+# Runs (`add-runs`): the answers of the run routes.
+RUN_ANSWER: dict[int | str, dict[str, Any]] = {
+    200: {"model": RunOut, "description": "The run."}
+}
+RUNS_ANSWER: dict[int | str, dict[str, Any]] = {
+    200: {"model": RunsOut, "description": "The runs."}
+}
+RUN_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorBody, "description": "The board, card or run does not exist."}
+}
+CLAIM_RESPONSES: dict[int | str, dict[str, Any]] = {
+    201: {"model": RunOut, "description": "The new run, `claimed`."},
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The actor does not count as `dispatcher` under the board's workflow "
+            "(or the Origin is not loopback)."
+        ),
+    },
+    409: {
+        "model": RunConflictBody,
+        "description": (
+            "Refused by the state of the card, its runs or its runs file; `reason` "
+            "says which: `not-agent-lane`, `lane-revision`, `run-exists` (the body "
+            "then also holds `run`, the run of the card's current visit), "
+            "`blocked`, `runs-full` or `file-changed`."
+        ),
+    },
+}
+REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **RUN_ANSWER,
+    **RUN_NOT_FOUND,
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The actor is neither the run's claimer nor its reporter, and for "
+            "`failed` does not count as owner or dispatcher (or the Origin is not "
+            "loopback)."
+        ),
+    },
+    409: {
+        "model": RunConflictBody,
+        "description": (
+            "`reason` is `run-ended` for a run that has ended, or `file-changed` "
+            "for a runs file changed on the disk."
+        ),
+    },
+}
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     UNSUPPORTED_BODY_STATUS: {
@@ -349,9 +413,12 @@ def create_app(
     app.add_middleware(RequestGuard, tokens_file=tokens_file)
 
     def card_answer(card: Card, *, with_body: bool) -> dict[str, Any]:
-        """A card as every route returns it, with its two comment keys."""
+        """A card as every route returns it, with its two comment keys and `run`."""
         data = card_json(card, with_body=False)
         data.update(thread_json(service.comment_thread(card)))
+        # The run of the card's current visit to its lane (`add-runs`).
+        visit = service.visit_run(card)
+        data["run"] = None if visit is None else run_summary(visit)
         if with_body:
             data["body"] = card.body
         return data
@@ -369,6 +436,11 @@ def create_app(
     workflow_replace: type[WorkflowReplaceWithToken] = (
         WorkflowReplaceWithToken if identity_on else WorkflowReplace
     )
+    run_claim: type[RunClaimWithToken] = RunClaimWithToken if identity_on else RunClaim
+    run_report: type[RunReportWithToken] = (
+        RunReportWithToken if identity_on else RunReport
+    )
+
     comment_add: type[CommentAddWithToken] = (
         CommentAddWithToken if identity_on else CommentAdd
     )
@@ -494,7 +566,12 @@ def create_app(
     ) -> dict[str, Any]:
         body = await read_body(request, card_move)
         card = await service.move_card(
-            board, card_id, body.lane, claim(request, body.actor), body.revision
+            board,
+            card_id,
+            body.lane,
+            claim(request, body.actor),
+            body.revision,
+            body.lane_revision,
         )
         return card_answer(card, with_body=False)
 
@@ -530,6 +607,99 @@ def create_app(
         )
         return comment_json(comment)
 
+    # Runs (`add-runs`)
+
+    async def known_run(
+        board: BoardKeyInPath, card_id: CardIdInPath, run_id: str
+    ) -> str:
+        """Answer 404 for an unknown run before the body is looked at."""
+        service.get_run(board, card_id, run_id)
+        return run_id
+
+    RunIdInPath = Annotated[str, Depends(known_run)]
+
+    @api.post(
+        "/boards/{board}/cards/{card_id}/runs",
+        status_code=201,
+        openapi_extra=write_operation(run_claim, identity_on),
+        responses=write_responses(CLAIM_RESPONSES, identity_on),
+        response_model=None,
+    )
+    async def claim_run(
+        board: BoardKeyInPath, card_id: CardIdInPath, request: Request
+    ) -> dict[str, Any]:
+        body = await read_body(request, run_claim)
+        run = await service.claim_run(
+            board,
+            card_id,
+            body.lane_revision,
+            claim(request, body.actor),
+            reporter=body.reporter,
+        )
+        return run_json(run)
+
+    @api.get(
+        "/boards/{board}/cards/{card_id}/runs",
+        responses={**RUNS_ANSWER, **RUN_NOT_FOUND},
+        response_model=None,
+    )
+    async def list_runs(board: BoardKeyInPath, card_id: CardIdInPath) -> dict[str, Any]:
+        return _runs_json(service.list_runs(board, card_id))
+
+    @api.get(
+        "/boards/{board}/cards/{card_id}/runs/{run_id}",
+        responses={**RUN_ANSWER, **RUN_NOT_FOUND},
+        response_model=None,
+    )
+    async def read_run(
+        board: BoardKeyInPath, card_id: CardIdInPath, run_id: RunIdInPath
+    ) -> dict[str, Any]:
+        return run_json(service.get_run(board, card_id, run_id))
+
+    @api.post(
+        "/boards/{board}/cards/{card_id}/runs/{run_id}/report",
+        openapi_extra=write_operation(run_report, identity_on),
+        responses=write_responses(REPORT_RESPONSES, identity_on),
+        response_model=None,
+    )
+    async def report_run(
+        board: BoardKeyInPath,
+        card_id: CardIdInPath,
+        run_id: RunIdInPath,
+        request: Request,
+    ) -> dict[str, Any]:
+        body = await read_body(request, run_report)
+        run = await service.report_run(
+            board,
+            card_id,
+            run_id,
+            body.state,
+            claim(request, body.actor),
+            note=body.note,
+            cost_usd=body.cost_usd,
+            question=body.question,
+        )
+        return run_json(run)
+
+    @api.get("/boards/{board}/open-runs", responses=RUNS_ANSWER, response_model=None)
+    async def open_runs(board: BoardKeyInPath) -> dict[str, Any]:
+        return _runs_json(service.open_runs(board))
+
+    @api.get(
+        "/whoami",
+        responses=whoami_responses(identity_on),
+        response_model=None,
+        openapi_extra={"security": [{BEARER_SCHEME: []}]} if identity_on else None,
+    )
+    async def whoami(request: Request) -> dict[str, Any]:
+        """Which actor the request's token acts as (the safety layer checked it)."""
+        if not identity_on:
+            return {"identity": False, "actor": None}
+        actor = proven_actor(request.scope)
+        if actor is None:  # a request that escaped the token check: fail closed
+            raise RuntimeError("whoami reached the route without a checked token")
+        return {"identity": True, "actor": actor}
+
     @api.get("/events/stream")
     async def stream(board: str | None = None) -> Response:
         if board is not None:
@@ -542,6 +712,30 @@ def create_app(
         # API route and its 404/405 answers stay as they are.
         app.router.default = WebApp(web_dir, app.router.default)
     return app
+
+
+def _runs_json(runs: list[Run]) -> dict[str, Any]:
+    return {"runs": [run_json(run) for run in runs]}
+
+
+def whoami_responses(identity_on: bool) -> dict[int | str, dict[str, Any]]:
+    """`whoami` is the one read that needs a token, and only with identity on."""
+    answer: dict[int | str, dict[str, Any]] = {
+        200: {
+            "model": WhoAmIOut,
+            "description": (
+                "`identity` false and `actor` null with identity off; else the "
+                "actor of the request's access token."
+            ),
+        }
+    }
+    if not identity_on:
+        return answer
+    return {
+        **answer,
+        UNAUTHORIZED_STATUS: IDENTITY_RESPONSES[UNAUTHORIZED_STATUS],
+        UNAVAILABLE_STATUS: IDENTITY_RESPONSES[UNAVAILABLE_STATUS],
+    }
 
 
 def _workflow(definition: object) -> Workflow:
@@ -709,14 +903,34 @@ def _message(error: Mapping[str, Any], skip: int) -> str:
     if kind == "extra_forbidden":
         return f"{field} is not allowed"
     if kind == "value_error":
-        return f"{field} {error['ctx']['error']}"
+        # A rule of the domain may name its field itself; name it only once.
+        reason = str(error["ctx"]["error"])
+        return reason if reason.startswith(f"{field} ") else f"{field} {reason}"
     if kind == "literal_error":
+        expected = error.get("ctx", {}).get("expected")
+        if expected:
+            return f"{field} must be one of {str(expected).replace(chr(39), '')}"
         return f"{field} is not an accepted value"
     if kind in ("string_pattern_mismatch", "string_too_short"):
         return f"{field} has an invalid form"
-    if kind in ("greater_than_equal", "less_than_equal"):
-        return f"{field} is out of range"
+    if kind == "greater_than_equal":
+        return f"{field} must be at least {error.get('ctx', {}).get('ge')}"
+    if kind == "less_than_equal":
+        return f"{field} must be at most {error.get('ctx', {}).get('le')}"
+    if kind in _TYPE_WORDS:
+        return f"{field} must be {_TYPE_WORDS[kind]}"
     return f"{field} is invalid"
+
+
+# What a value of the wrong JSON type should have been, in plain words.
+_TYPE_WORDS = {
+    "string_type": "a string",
+    "int_type": "a whole number",
+    "int_from_float": "a whole number",
+    "float_type": "a number",
+    "bool_type": "true or false",
+    "list_type": "a list",
+}
 
 
 type CardAnswer = Callable[..., dict[str, Any]]
@@ -749,6 +963,13 @@ def _add_error_handlers(
     @app.exception_handler(StaleRevisionError)
     async def stale(request: Request, exc: StaleRevisionError) -> Any:
         body = {"error": str(exc), "card": card_answer(exc.card, with_body=True)}
+        return JSONResponse(body, status_code=409)
+
+    @app.exception_handler(RunConflict)
+    async def run_conflict(request: Request, exc: RunConflict) -> Any:
+        body: dict[str, Any] = {"error": str(exc), "reason": exc.reason}
+        if exc.run is not None:
+            body["run"] = run_summary(exc.run)
         return JSONResponse(body, status_code=409)
 
     @app.exception_handler(LanesInUseError)

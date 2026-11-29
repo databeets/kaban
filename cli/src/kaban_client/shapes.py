@@ -51,6 +51,15 @@ UPDATED = "card.updated"
 COMMENTED = "card.commented"
 COMMENT = ("id", "kind", "author", "created", "text")
 COMMENT_EVENT = ("at", "board", "card", "comment", "comment_kind", "actor")
+RUN_CHANGED = "run.changed"
+# A run, as its text lines print it: these are strings, the other printed keys
+# strings, numbers or null.
+RUN = ("id", "card", "state")
+RUN_PRINTED = (
+    "board", "lane", "lane_revision", "skill", "runner", "claimed_by", "reporter",
+    "claimed", "started", "ended", "end_reason", "ended_by", "cost_usd", "question",
+)  # fmt: skip
+RUN_EVENT = ("at", "board", "card", "run", "state", "lane", "actor")
 
 
 def check_boards(body: JsonObject) -> JsonObject:
@@ -103,15 +112,59 @@ def check_card_with_body(body: JsonObject) -> JsonObject:
     return body
 
 
+def _plain(value: Any) -> bool:
+    """A value a text line can print: a string, a number or null."""
+    return value is None or (
+        isinstance(value, str | int | float) and not isinstance(value, bool)
+    )
+
+
+def _is_run(item: Any) -> bool:
+    return (
+        _record(item, RUN)
+        and all(_plain(item.get(key)) for key in RUN_PRINTED)
+        and (item.get("note") is None or isinstance(item.get("note"), str))
+    )
+
+
+def check_run(body: JsonObject) -> JsonObject:
+    if not _is_run(body):
+        raise UnexpectedAnswer("the answer is not a run")
+    return body
+
+
+def check_runs(body: JsonObject) -> JsonObject:
+    runs = body.get("runs")
+    if not isinstance(runs, list) or not all(_is_run(run) for run in runs):
+        raise UnexpectedAnswer("the answer has no list of runs")
+    return body
+
+
+def check_whoami(body: JsonObject) -> JsonObject:
+    actor = body.get("actor")
+    if not isinstance(body.get("identity"), bool) or not (
+        actor is None or isinstance(actor, str)
+    ):
+        raise UnexpectedAnswer("the answer does not say who the token acts as")
+    if body["identity"] and actor is None:
+        raise UnexpectedAnswer("the answer says identity is on but names no actor")
+    return body
+
+
 def check_event(event_type: str, body: JsonObject) -> JsonObject:
     """Check the data of a stream message of type `event_type` (`card.moved`,
-    `card.updated` or `card.commented`): the keys that kind has (for a
-    comment, those its text line prints), and that the data says the same
-    kind as the message, so a message cannot claim one kind and carry another."""
+    `card.updated`, `card.commented` or `run.changed`): the keys that kind has
+    (for a comment, those its text line prints), and that the data says the
+    same kind as the message, so a message cannot claim one kind and carry
+    another."""
     # A move without `kind` is accepted, as before the key was relied on; an
     # edit has no such past, so a missing `kind` fails there.
     if body.get("kind", MOVED) != event_type:
         raise UnexpectedAnswer("a stream message is not the event it says it is")
+    if event_type == RUN_CHANGED:
+        if not _record(body, RUN_EVENT):
+            raise UnexpectedAnswer("a stream message is not a run event")
+        return body
     if event_type == COMMENTED:
         valid = _record(body, COMMENT_EVENT) and (
             body["comment_kind"] != "answer" or isinstance(body.get("answers"), str)
