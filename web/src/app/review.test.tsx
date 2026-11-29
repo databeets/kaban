@@ -267,27 +267,31 @@ describe("the composer (13)", () => {
     expect(server.count("createCard")).toBe(0);
   });
 
-  test("text typed while a create is in flight is not cleared by its answer", async () => {
+  test("composer stays open with typed values and disabled Add card while waiting, then closes on 201", async () => {
     const { server, user } = await open([]);
     await user.click(screen.getByRole("button", { name: /New card/ }));
     const held = server.holdNext("createCard");
     await user.type(screen.getByLabelText("Title"), "First{Enter}");
-    await user.type(screen.getByLabelText("Title"), "Second");
+    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("First");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add card" }).disabled).toBe(true);
     act(() => {
       held.release();
     });
     await settle(8);
-    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Second");
+    expect(screen.queryByRole("form", { name: "New card" })).toBeNull();
     expect(laneCount("Inbox")).toBe("1");
   });
 
-  test("a failed create brings the sent values back", async () => {
+  test("a failed create keeps the typed values and re-enables Add card", async () => {
     const { server, user } = await open([]);
     await user.click(screen.getByRole("button", { name: /New card/ }));
     server.failNext("createCard", { ok: false, kind: "unreachable" });
     await user.type(screen.getByLabelText("Title"), "Keep me{Enter}");
     await settle(8);
     expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Keep me");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add card" }).disabled).toBe(
+      false,
+    );
   });
 });
 
@@ -594,17 +598,21 @@ describe("round 9", () => {
     expect(screen.queryByText(/Could not reach the Kaban server/)).toBeNull();
   });
 
-  test("a refused create names its card by title, keeps what was typed since, and offers only Close", async () => {
+  test("a refused create names its card by title, keeps the typed values, and offers only Close", async () => {
     const { server, user } = await open([]);
     await user.click(screen.getByRole("button", { name: /New card/ }));
     const held = server.holdNext("createCard");
     await user.type(screen.getByLabelText("Title"), "Something{Enter}");
-    await user.type(screen.getByLabelText("Title"), "Other");
+    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Something");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add card" }).disabled).toBe(true);
     act(() => {
       held.release({ ok: false, kind: "refused", status: 400, error: "title: invalid" });
     });
     await settle(8);
-    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Other");
+    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Something");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add card" }).disabled).toBe(
+      false,
+    );
     const notice = screen.getByRole("alert");
     expect(notice.textContent).toContain("Something");
     expect(notice.textContent).toContain("title: invalid");
@@ -616,17 +624,19 @@ describe("round 9", () => {
     expect(laneCount("Inbox")).toBe("0");
   });
 
-  test("an unreachable create names its card too, while typing went on", async () => {
+  test("an unreachable create names its card and keeps the typed values", async () => {
     const { server, user } = await open([]);
     await user.click(screen.getByRole("button", { name: /New card/ }));
     const held = server.holdNext("createCard");
     await user.type(screen.getByLabelText("Title"), "Something{Enter}");
-    await user.type(screen.getByLabelText("Title"), "Other");
     act(() => {
       held.release({ ok: false, kind: "unreachable" });
     });
     await settle(8);
-    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Other");
+    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Something");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add card" }).disabled).toBe(
+      false,
+    );
     expect(screen.getByRole("alert").textContent).toContain("Something");
     expect(screen.getByRole("alert").textContent).toContain("Could not reach the Kaban server");
   });

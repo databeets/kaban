@@ -153,7 +153,7 @@ def test_board_load_and_shell(kaban_server: ServerHandle, page: Page) -> None:
 
 
 def test_card_create_via_composer(kaban_server: ServerHandle, page: Page) -> None:
-    """Creating a card via `New card` + Enter adds it to Inbox and persists it."""
+    """Creating a card via `New card` + Enter adds it to Inbox and hides composer."""
     kaban_server.create_board("alpha", name="Alpha project")
     _open_board(page, kaban_server)
 
@@ -166,11 +166,20 @@ def test_card_create_via_composer(kaban_server: ServerHandle, page: Page) -> Non
     title_input.fill("Ship E2E smoke suite")
     title_input.press("Enter")
 
+    expect(composer).to_be_hidden()
+
     inbox = page.locator("[data-lane='inbox']")
-    expect(inbox.locator(".card", has_text="Ship E2E smoke suite")).to_be_visible()
+    created_tile = inbox.locator(".card", has_text="Ship E2E smoke suite")
+    expect(created_tile).to_be_visible()
+    expect(created_tile).to_be_focused()
 
     persisted = kaban_server.list_cards("alpha", lane="inbox")
     assert any(card["title"] == "Ship E2E smoke suite" for card in persisted)
+
+    page.get_by_role("button", name="New card", exact=True).click()
+    expect(composer).to_be_visible()
+    expect(composer.get_by_label("Title")).to_have_value("")
+    expect(composer.get_by_label("Title")).to_be_focused()
 
 
 def test_card_move_and_gate_confirmation(

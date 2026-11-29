@@ -543,7 +543,7 @@ describe("the card panel with identity", () => {
     await user.click(screen.getByRole("button", { name: /New card/ }));
     await user.type(screen.getByLabelText("Title"), "Plain{Enter}");
     await settle(8);
-    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("form", { name: "New card" })).toBeNull();
     // Open the card's panel with a click on its title, as the user does.
     await user.click(within(cardOf(A)).getByText(cards[0]?.title ?? ""));
     await settle(8);

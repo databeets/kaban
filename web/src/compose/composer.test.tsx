@@ -173,7 +173,7 @@ describe("the create request", () => {
     expect(fireEvent.submit(form)).toBe(false);
   });
 
-  test("description sends body when non-empty, clears both fields, and keeps focus on Title", async () => {
+  test("description sends body when non-empty, closes the composer, and resets both fields on reopen", async () => {
     const { server, user } = await openComposer();
     const description = screen.getByLabelText<HTMLTextAreaElement>("Description");
     await user.type(title(), "Write migration guide");
@@ -183,8 +183,13 @@ describe("the create request", () => {
     expect(sent(server)).toEqual([
       { title: "Write migration guide", body: "## Steps\n- First step" },
     ]);
+    expect(composer()).toBeNull();
+    expect(document.activeElement).toBe(
+      within(inbox()).getByRole("listitem", { name: "task-0001 Write migration guide" }),
+    );
+    await user.click(screen.getByRole("button", { name: /New card/ }));
     expect(title().value).toBe("");
-    expect(description.value).toBe("");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Description").value).toBe("");
     expect(document.activeElement).toBe(title());
   });
 
@@ -197,12 +202,13 @@ describe("the create request", () => {
     expect(sent(server)).toEqual([{ title: "Quick task" }]);
   });
 
-  test("Control with Enter in Description submits the card", async () => {
+  test("Control with Enter in Description submits the card and closes the composer", async () => {
     const { server, user } = await openComposer();
     await user.type(title(), "Shortcut task");
     await user.type(screen.getByLabelText("Description"), "Details{Control>}{Enter}{/Control}");
     await settle();
     expect(sent(server)).toEqual([{ title: "Shortcut task", body: "Details" }]);
+    expect(composer()).toBeNull();
   });
 
   test("a control character in Description is rejected and sends nothing", async () => {
@@ -274,7 +280,7 @@ describe("input is checked before sending", () => {
 });
 
 describe("a new card is shown", () => {
-  test("once, in Inbox, with the composer ready again", async () => {
+  test("once, in Inbox, with the composer closed and focus on the new card", async () => {
     const { user } = await openComposer([
       makeCard({ id: "task-0001" }),
       makeCard({ id: "task-0002" }),
@@ -290,27 +296,60 @@ describe("a new card is shown", () => {
       .getAllByRole("listitem")
       .filter((item) => item.getAttribute("aria-label") === "task-0003 Write the release notes");
     expect(matching).toHaveLength(1);
+    expect(composer()).toBeNull();
+    expect(document.activeElement).toBe(matching[0]);
+    // Pressing N immediately reopens a clean composer.
+    await user.keyboard("n");
     expect(composer()).toBeTruthy();
     expect(title().value).toBe("");
     expect(document.activeElement).toBe(title());
     expect(screen.getByLabelText<HTMLSelectElement>("Impact").value).toBe("");
   });
 
-  test("two cards in a row", async () => {
+  test("two cards in a row by pressing N after the first closes", async () => {
     const { user } = await openComposer();
     await user.type(title(), "First{Enter}");
     await waitFor(() => {
       expect(laneCount("Inbox")).toBe("1");
     });
+    expect(composer()).toBeNull();
+    await user.keyboard("n");
     await user.type(title(), "Second{Enter}");
     await waitFor(() => {
       expect(laneCount("Inbox")).toBe("2");
     });
+    expect(composer()).toBeNull();
     expect(
       within(inbox())
         .getAllByRole("listitem")
         .map((item) => item.getAttribute("aria-label")?.slice(10)),
     ).toEqual(["First", "Second"]);
+  });
+
+  test("focus falls back to New card when an active filter hides the created card", async () => {
+    const { user } = await open([makeCard({ id: "task-0001", title: "Backend job" })]);
+    await user.type(screen.getByPlaceholderText("Search cards…"), "Backend");
+    await user.click(screen.getByRole("button", { name: /New card/ }));
+    await user.type(title(), "Frontend task{Enter}");
+    await settle(8);
+    expect(composer()).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /New card/ }));
+  });
+
+  test("focus moved elsewhere while waiting is left untouched when 201 arrives", async () => {
+    const { server, user } = await openComposer([
+      makeCard({ id: "task-0001", title: "Existing card" }),
+    ]);
+    const held = server.holdNext("createCard");
+    await user.type(title(), "New task{Enter}");
+    const existing = within(inbox()).getByRole("listitem", { name: "task-0001 Existing card" });
+    existing.focus();
+    expect(document.activeElement).toBe(existing);
+    held.release();
+    await settle(8);
+    expect(composer()).toBeNull();
+    expect(laneCount("Inbox")).toBe("2");
+    expect(document.activeElement).toBe(existing);
   });
 });
 
@@ -477,13 +516,15 @@ describe("More fields (keyboard only)", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Repo").value).toBe("kaban");
   });
 
-  test("closes after a successful create, and the values are gone", async () => {
+  test("closes after a successful create, and is collapsed with values gone on reopen", async () => {
     const { user } = await openComposer();
     await user.type(title(), "Deploy notes");
     await openMore(user);
     await user.type(screen.getByLabelText("Repo"), "kaban");
     await user.click(screen.getByRole("button", { name: "Add card" }));
     await settle(8);
+    expect(composer()).toBeNull();
+    await user.click(screen.getByRole("button", { name: /New card/ }));
     expect(title().value).toBe("");
     expect(screen.getByRole("button", { name: "More fields" }).getAttribute("aria-expanded")).toBe(
       "false",
@@ -515,6 +556,8 @@ describe("More fields (keyboard only)", () => {
     await user.click(screen.getByRole("button", { name: "Add card" }));
     await settle(6);
     expect(sent(server)).toEqual([{ title: "Needs it", depends_on: ["task-0001"] }]);
+    expect(composer()).toBeNull();
+    await user.click(screen.getByRole("button", { name: /New card/ }));
     await openMore(user);
     await user.type(screen.getByLabelText("Depends on"), "x");
     expect(screen.getByRole("listbox")).toBeTruthy();

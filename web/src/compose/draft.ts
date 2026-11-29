@@ -20,20 +20,17 @@ export interface DraftState {
 export type DraftAction =
   | { type: "set"; values: Partial<ComposerValues> }
   | { type: "invalid"; errors: Errors; openMore: boolean }
-  /** The create was sent: the fields are cleared at once, so what is typed next is the next card. */
+  /** The create was sent: typed values stay visible while the request waits. */
   | { type: "sent" }
+  /** The create succeeded: reset the draft for the next time the composer opens. */
   | { type: "created"; epoch: number }
-  /** The create failed: the sent values come back unless something else was typed meanwhile. */
-  | { type: "failed"; sent: ComposerValues; epoch: number }
+  /** The create failed: end the wait, keep the values, and reveal populated optional fields. */
+  | { type: "failed"; epoch: number }
   | { type: "toggleMore" }
   | { type: "reset" };
 
 export function initialDraft(): DraftState {
   return { values: emptyValues, errors: {}, busy: false, moreOpen: false, epoch: 0 };
-}
-
-function isEmpty(values: ComposerValues): boolean {
-  return JSON.stringify(values) === JSON.stringify(emptyValues);
 }
 
 export function draftReducer(state: DraftState, action: DraftAction): DraftState {
@@ -48,21 +45,23 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
         moreOpen: state.moreOpen || action.openMore,
       };
     case "sent":
-      return { ...state, errors: {}, busy: true, values: emptyValues };
+      return { ...state, errors: {}, busy: true };
     case "created":
       if (action.epoch !== state.epoch) return state;
-      return { ...state, busy: false, moreOpen: false };
+      return { ...initialDraft(), epoch: state.epoch + 1 };
     case "failed": {
-      // A composer closed since the create was sent is not refilled by its answer.
+      // A composer closed since the create was sent is not changed by its answer.
       if (action.epoch !== state.epoch) return state;
-      const { sent } = action;
+      const { values } = state;
       return {
         ...state,
         busy: false,
-        values: isEmpty(state.values) ? sent : state.values,
-        // A value put back into a hidden field must be seen.
+        // Any value in a hidden optional field must be seen so the user can inspect or fix it.
         moreOpen:
-          state.moreOpen || sent.repo !== "" || sent.source !== "" || sent.dependsOn.length > 0,
+          state.moreOpen ||
+          values.repo !== "" ||
+          values.source !== "" ||
+          values.dependsOn.length > 0,
       };
     }
     case "toggleMore":

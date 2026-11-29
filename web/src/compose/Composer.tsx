@@ -25,6 +25,7 @@ export function Composer({
   locked,
   focusSeq,
   focusRef,
+  epochRef,
   onClose,
   onCreated,
 }: {
@@ -41,8 +42,13 @@ export function Composer({
    * `Board` so that a composer drawn again in another lane puts the focus back in the same field.
    */
   focusRef: MutableRefObject<number | null>;
+  /**
+   * Current `draft.epoch`, owned by `Board` so that an in-flight create can tell whether the draft
+   * was cancelled and reopened even if this `Composer` instance unmounted meanwhile.
+   */
+  epochRef: MutableRefObject<number>;
   onClose: () => void;
-  onCreated: (card: Card) => void;
+  onCreated: (card: Card, focusNewCard: boolean) => void;
 }) {
   const { client } = useDeps();
   const { notify } = useFeedback();
@@ -80,6 +86,7 @@ export function Composer({
   };
   const close = () => {
     focusRef.current = null;
+    epochRef.current = draft.epoch + 1;
     dispatch({ type: "reset" });
     onClose();
   };
@@ -105,21 +112,30 @@ export function Composer({
       else if (first === "body") bodyInput.current?.focus();
       return;
     }
-    // The fields are cleared at once, so what is typed while the answer is awaited is the next
-    // card; on a failure the sent values come back unless something else was typed meanwhile.
-    const sent = values;
+    // Typed values stay visible while the create waits so a failure keeps them in place;
+    // on 201 the composer closes and resets unless this draft was already cancelled/reopened.
     const { epoch } = draft;
     dispatch({ type: "sent" });
     void client.createCard(boardKey, built.body).then((result) => {
       if (result.ok) {
-        dispatch({ type: "created", epoch });
-        onCreated(result.value);
-        title.current?.focus();
+        const sameDraft = epochRef.current === epoch;
+        const active = document.activeElement;
+        const hadFocus =
+          sameDraft &&
+          ((form.current?.contains(active) ?? false) ||
+            (active instanceof Element && active.closest(".composer") !== null) ||
+            (focusRef.current !== null && (active === null || active === document.body)));
+        onCreated(result.value, hadFocus);
+        if (sameDraft) {
+          focusRef.current = null;
+          epochRef.current = epoch + 1;
+          dispatch({ type: "created", epoch });
+          onClose();
+        }
         return;
       }
-      dispatch({ type: "failed", sent, epoch });
+      dispatch({ type: "failed", epoch });
       const advice = result.kind === "address" ? ` ${addressAdvice()}` : "";
-      // Named by its title: the form may already hold the next card by now.
       notify(`Could not add "${isolate(built.body.title)}": ${failureText(result)}${advice}`);
     });
   };
