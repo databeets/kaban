@@ -164,3 +164,16 @@ def test_the_request_time_is_for_the_whole_answer_not_each_read(
         Client(server.url, timeout=1).list_boards()
     assert 0.9 < time.monotonic() - started < 3
     assert "no complete answer" in str(caught.value)
+
+
+def test_a_deadline_bounds_every_request_together() -> None:
+    from kaban_client.client import Client
+    from kaban_client.errors import Unreachable
+
+    client = Client("http://127.0.0.1:9").with_deadline(0)
+    try:
+        client.list_boards()
+    except Unreachable as error:
+        assert "within 10 seconds" in error.message
+    else:
+        raise AssertionError("no error")

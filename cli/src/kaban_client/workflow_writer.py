@@ -18,6 +18,7 @@ raise `WorkflowFileError` naming where they are.
 import json
 from typing import Any
 
+from kaban_client.text import ESCAPED
 from kaban_client.workflow_form import (
     MAX_DEPTH,
     MAX_KEY_CHARS,
@@ -31,12 +32,9 @@ from kaban_client.workflow_form import (
 _INDENT = "  "
 
 # What the command line's text output escapes (`kaban_cli.output.safe`): the
-# control characters, the direction embeddings, overrides and isolates, the
-# direction marks and the line and paragraph separators. The client's tests
-# check this list against `safe`, character by character.
-_ESCAPED = set(range(0x20)) | set(range(0x7F, 0xA0))
-_ESCAPED |= set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
-_ESCAPED |= {0x200E, 0x200F, 0x061C, 0x2028, 0x2029}
+# one escaped set of `kaban_client.text`. The client's tests check this list
+# against `safe`, character by character.
+_ESCAPED = set(ESCAPED)
 # YAML may not hold these raw: the surrogates, U+FFFE and U+FFFF.
 _ESCAPED |= set(range(0xD800, 0xE000)) | {0xFFFE, 0xFFFF}
 

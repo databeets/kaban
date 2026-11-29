@@ -12,14 +12,7 @@ from typing import Any
 
 from kaban_client.errors import UnexpectedAnswer
 from kaban_client.shapes import JsonObject
-
-# What could rewrite a terminal or the order of text: control characters, and
-# the direction embeddings, overrides and isolates.
-_DANGEROUS = set(range(0x20)) | set(range(0x7F, 0xA0))
-_DANGEROUS |= set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
-# Direction marks (LRM, RLM, ALM) reorder a line; the line and paragraph
-# separators can pass for a line break and fake a `name: value` line.
-_DANGEROUS |= {0x200E, 0x200F, 0x061C, 0x2028, 0x2029}
+from kaban_client.text import ESCAPED
 
 
 def safe(text: str, keep: str = "") -> str:
@@ -30,7 +23,7 @@ def safe(text: str, keep: str = "") -> str:
     parts: list[str] = []
     for char in text:
         code = ord(char)
-        if char not in keep and (code in _DANGEROUS or 0xD800 <= code <= 0xDFFF):
+        if char not in keep and (code in ESCAPED or 0xD800 <= code <= 0xDFFF):
             parts.append(f"\\u{code:04x}")
         else:
             parts.append(char)

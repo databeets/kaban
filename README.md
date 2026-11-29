@@ -568,7 +568,7 @@ A replacement that would drop lanes that still hold cards is a conflict (exit 5)
 
 A value follows its option after a space or `=` (a short option glued to its value, `-balpha`, is refused), and is always taken as it is, also when it starts with `-` (`--body "-v"`). Any other argument that starts with `-` must be an option (`-WIP`, `-5` and `-` are refused with exit code 2); text that starts with `-` goes after `--`, which comes after the command and its options (a `--` before the command is refused): `kaban card add --board factory -- "-WIP"`. With `--json`, standard output is only ever the API's JSON, so `--help` together with `--json` is a usage error (exit code 2). Text that cannot be encoded as UTF-8 in an argument is also a usage error.
 
-Text output is for people and may change; control characters and direction overrides in what the server sends are written as `\u001b` or `\u202e` in it and in error lines (a tab inside a title too). With `--json`, a command prints exactly the API's JSON response on one line (`watch` prints one event per line), and errors go to standard error as `{"error": "...", "status": 404}` with `status` `null` when there was no HTTP answer. **Agents should use `--json`, and `--timeout` on `card wait`** (a harness may cut off a long call; exit code 7 tells "still waiting" apart from failure).
+Text output is for people and may change; control characters, direction marks and overrides, the line and paragraph separators and invisible format characters (zero-width spaces and joiners, U+2060 to U+2064, U+FEFF) in what the server sends are written as `\u001b`, `\u202e` or `\u200d` in it and in error lines (a tab inside a title too); an emoji built with a zero-width joiner shows the joiner as `\u200d`. With `--json`, a command prints exactly the API's JSON response on one line (`watch` prints one event per line), and errors go to standard error as `{"error": "...", "status": 404}` with `status` `null` when there was no HTTP answer. **Agents should use `--json`, and `--timeout` on `card wait`** (a harness may cut off a long call; exit code 7 tells "still waiting" apart from failure).
 
 Exit codes:
 
@@ -625,6 +625,55 @@ stuck  1
   build  task-0004  approve  lane-aged  Fix the login page
 recently-done  0
 ```
+
+### MCP server
+
+`kaban mcp` lets an agent harness with no shell work a board through the Model Context Protocol (MCP). The harness starts it as a child process and speaks MCP over its standard input and output: one JSON-RPC message per line, until the harness closes its input (exit 0). It is a client of the HTTP API like every other `kaban` command, with no listener of its own, and it sends no request before the first tool call, so it starts even when the server is not up yet. Standard output carries protocol messages only; standard error gets one line at the start (`kaban mcp: serving board alpha as agent:writer`) and nothing else in normal operation. A start-up refusal is exit 2 with one line on standard error.
+
+An MCP server entry for a harness, for one agent's run (the exact form is the harness's own):
+
+```
+{
+  "command": "kaban",
+  "args": ["mcp"],
+  "env": {
+    "KABAN_URL": "http://127.0.0.1:4100",
+    "KABAN_BOARD": "factory",
+    "KABAN_TOKEN_FILE": "/run/secrets/kaban-token",
+    "KABAN_CARD": "task-0042",
+    "KABAN_RUN": "r1"
+  }
+}
+```
+
+Without installing, the command is `uv run --project <checkout>/cli kaban mcp`.
+
+| What | Option (after `mcp`) | Environment | Rule |
+| --- | --- | --- | --- |
+| Address | `--url` | `KABAN_URL`, `KABAN_PORT` | as for every command |
+| Board | `--board`, `-b` | `KABAN_BOARD` | needed, unless `--all-boards` |
+| All boards | `--all-boards` | none | not with `--board`; `KABAN_BOARD` is ignored |
+| Card | `--card` | `KABAN_CARD` | the default card; one board only |
+| Run | `--run` | `KABAN_RUN` | the default run; needs a card |
+| Actor | `--actor` | `KABAN_ACTOR` | needed, unless a token is set |
+| Token | none | `KABAN_TOKEN`, `KABAN_TOKEN_FILE` | read and checked at start; sent on writes and on `whoami` only |
+
+Scope: a session started with a board reaches that board only, and its tools take no board argument. With `--all-boards` every card tool takes a required `board`, and `list_boards` and `overview` are offered too. A card and run setting are defaults, not limits: the tools' `card` and `run` arguments become optional, and a card the model names wins. No tool takes an actor: every write is made as the session's actor, or with only a token as the token's actor.
+
+The tools, in this order: `whoami`, `list_boards` (all boards), `list_cards`, `show_card`, `create_card`, `edit_card` (needs the `revision` read), `move_card`, `allowed_moves`, `list_comments`, `add_comment`, `ask_question`, `answer_question`, `list_runs`, `show_run`, `start_run`, `report_run` and `overview` (all boards). A success carries the API's answer as `structuredContent` and the same JSON as text. Every refusal, by the server or by the program's own check of the arguments, is a tool result with `isError` true and `{"error", "status", "hint"}` (plus `card` for a conflict that carries one), never a protocol error; `status` is `null` when there was no HTTP answer or the program refused the arguments. Text from the board reaches the model only inside JSON strings, with the escaped set (control, direction and invisible format characters) written as `\uXXXX` escapes, and a lone surrogate from the server replaced by U+FFFD. All the requests of one tool call share one 10-second limit, and an answer of the server larger than 4 MiB is not read (a tool error). At most 10 tool calls a second are started; more are tool errors that say to wait.
+
+The protocol: revision `2026-07-28` (no handshake; every request carries its version in `_meta`, and `server/discover` answers what the program offers), and the `initialize` handshake of `2025-11-25` and `2025-06-18` for harnesses that open with it. Only tools are offered: no resources, prompts or logging, and `subscriptions/listen` is acknowledged with nothing to deliver.
+
+The builder's tests drive the program with their own client, over real pipes and against a real server. A run with an independent client, the protocol's official Python SDK (`mcp` 2.3.0) in its three modes, is written (`cli/tests/test_mcp_sdk.py`), but it runs only when asked for (`MCP_SDK_CHECK=1`) and when `uv` can fetch that package into a throwaway environment, and it has not been run yet.
+
+To try it by hand, against a server you started:
+
+```
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"try","version":"1"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}' \
+  | KABAN_BOARD=alpha KABAN_ACTOR=agent:try kaban mcp
+```
+
+What it does not do: claim runs, list a board's open runs, create or delete boards, replace workflows, manage tokens, wait for a card to reach a lane, or stream events. Those stay with the owner's and the dispatcher's own tools.
 
 Quality gate, run from `cli/`:
 

@@ -42,6 +42,8 @@ commands:
                               waits on the outside, stuck, recently done,
                               across every board (--counts: counts only)
   whoami                      show which actor the access token acts as
+  mcp                         serve the Model Context Protocol on standard
+                              input and output, for an agent harness
 
 A value follows its option after a space or =, never glued on (-balpha is
 refused), and is always taken as it is, also when it starts with - (--body -v).
@@ -519,6 +521,8 @@ def build_parser() -> Parser:
     who = leaf(groups, "whoami", "show which actor the access token acts as")
     who.set_defaults(run=commands.whoami)
 
+    _add_mcp_command(groups, leaf)
+
     return root
 
 
@@ -645,3 +649,57 @@ def _add_run_commands(
 
     open_runs = leaf(run_commands, "open", "list a board's open runs")
     open_runs.set_defaults(run=commands.run_open)
+
+
+# The MCP program (add-mcp-server)
+
+MCP_DESCRIPTION = """\
+Serve the Model Context Protocol (MCP) over standard input and output, for an
+agent harness that starts this command as a child process. It reads one
+JSON-RPC message per line until its input ends, writes only protocol messages
+on standard output, and works the board through the Kaban server's HTTP API as
+one actor. It sends no request before the first tool call.
+"""
+
+MCP_EPILOG = """\
+settings (each also an environment variable; an option wins):
+  --url URL         KABAN_URL, or KABAN_PORT: the server address
+  --board, -b KEY   KABAN_BOARD: the one board the tools reach
+  --all-boards      every board instead; each card tool then takes a board
+                    (KABAN_BOARD is ignored)
+  --card ID         KABAN_CARD: the card the tools default to (one board only)
+  --run RUN         KABAN_RUN: the run the tools default to (needs a card)
+  --actor NAME      KABAN_ACTOR: who acts; not needed with a token
+  KABAN_TOKEN       access token, or KABAN_TOKEN_FILE: a file holding it;
+                    read at start and sent on writes and whoami only
+A session needs a board or --all-boards, and an actor or a token. --json does
+not apply: standard output carries protocol messages.
+"""
+
+
+def _add_mcp_command(
+    groups: argparse._SubParsersAction[Parser], leaf: Callable[..., Parser]
+) -> None:
+    mcp = leaf(
+        groups,
+        "mcp",
+        "serve the Model Context Protocol on standard input and output",
+        description=MCP_DESCRIPTION,
+        epilog=MCP_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    mcp.add_argument(
+        "--all-boards",
+        action="store_true",
+        help="serve every board; each card tool then takes a board",
+    )
+    mcp.add_argument(
+        "--card", metavar="ID", help="the card the tools default to (KABAN_CARD)"
+    )
+    mcp.add_argument(
+        "--run",
+        dest="mcp_run",  # `run` is the command's function
+        metavar="RUN",
+        help="the run the tools default to (KABAN_RUN)",
+    )
+    mcp.set_defaults(run=commands.mcp)
