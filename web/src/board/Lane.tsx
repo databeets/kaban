@@ -57,8 +57,11 @@ export function LaneView({
       ?.focus();
   }, [open]);
   const count = countText(view, lane.slug);
-  // The lane lights up only while the dragged card is over it and the workflow lets it land here.
-  const target = dnd.draggingId !== null && dnd.overLane === lane.slug;
+  // The lane lights up as a target only when the workflow allows the dragged card here,
+  // and as denied when hovered over a disallowed lane.
+  const hovered = dnd.draggingId !== null && dnd.overLane === lane.slug;
+  const target = hovered && dnd.overAllowed;
+  const denied = hovered && !dnd.overAllowed;
   const blockedCount = view.blocked[lane.slug]?.length ?? 0;
   const classes = [
     "lane",
@@ -68,6 +71,7 @@ export function LaneView({
     isRail && !open ? "collapsed" : "",
     isRail && open ? "expanded" : "",
     target ? "is-target" : "",
+    denied ? "is-denied" : "",
     lane.kind === "agent" && (view.work[lane.slug]?.length ?? 0) === 0 ? "work-empty" : "",
   ]
     .filter((name) => name !== "")

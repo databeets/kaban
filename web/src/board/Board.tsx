@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { ACTOR } from "../api/client";
 import type { Failure } from "../api/client";
 import type { Board as BoardInfo, Card } from "../api/types";
 import { LaneNavigator } from "../app/LaneNavigator";
@@ -22,12 +23,14 @@ import { usePanelRoot } from "../panel/root";
 import { useClock } from "../ui/clock";
 import { useFeedback } from "../ui/notices";
 import { useSettings } from "../ui/settings";
+import { actorKind, explainDisallowedMove } from "../workflow/rules";
 import { wordingFor } from "../workflow/wording";
 import type { LaneSlug, Workflow } from "../workflow/types";
 import { EMPTY_FILTER, FilterBar, filterBoardView, isFilterActive } from "./FilterBar";
 import type { BoardFilter } from "./FilterBar";
 import { GateConfirm } from "./GateConfirm";
 import { LaneView, railSideOf } from "./Lane";
+import { MoveExplainer } from "./MoveExplainer";
 import { BoardContext } from "./context";
 import type { BoardApi } from "./context";
 import { countText, deriveBoard } from "./derive";
@@ -107,6 +110,13 @@ export function Board({
     if (!composerOpen) composerFocus.current = 0;
   }, [composerOpen]);
   const [flashId, setFlashId] = useState<string | null>(null);
+  const [explainer, setExplainer] = useState<{
+    id: string;
+    from: LaneSlug;
+    to: LaneSlug;
+    revision: number;
+    workflow: Workflow;
+  } | null>(null);
   const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER);
   const [navigatorShown, setNavigatorShown] = useState(false);
   const [, setLayoutTick] = useState(0);
@@ -432,6 +442,7 @@ export function Board({
     if (refused !== null) return refused;
     const card = state.cards[id];
     if (card === undefined) return null; // checked by `moveRefusal`
+    setExplainer(null);
     panelFocusBack.current = focusBack === undefined ? null : { id, element: focusBack };
     if (revision === undefined) moveRevisions.current.delete(id);
     else moveRevisions.current.set(id, revision);
@@ -464,6 +475,27 @@ export function Board({
       requestMove(id, lane, false);
     },
     (id, lane) => view.allowedOf(id).includes(lane),
+    (id) => view.laneOf(id),
+    (id, lane) => {
+      if (locked) return;
+      const card = state.cards[id];
+      if (card === undefined || state.pending[id] !== undefined || card.lane === lane) return;
+      const details = explainDisallowedMove(
+        view.workflow,
+        card.lane,
+        lane,
+        card.previous_lane,
+        actorKind(view.workflow, ACTOR),
+      );
+      if (details === null) return;
+      setExplainer({
+        id,
+        from: card.lane,
+        to: lane,
+        revision: card.revision,
+        workflow: view.workflow,
+      });
+    },
   );
 
   const isRail = (slug: LaneSlug) =>
@@ -572,7 +604,10 @@ export function Board({
     flashId,
     confirmingId: state.confirm?.id ?? null,
     requestMove,
-    openCard: onOpenCard,
+    openCard: (id) => {
+      setExplainer(null);
+      onOpenCard(id);
+    },
     jumpTo,
     openRails: folds.openRails,
     olderShown: folds.olderShown,
@@ -742,6 +777,55 @@ export function Board({
   }
   const gate = gateConfirm();
 
+  function moveExplainer() {
+    if (explainer === null || state.confirm !== null || openCardId !== null) return null;
+    if (state.workflow !== explainer.workflow) return null;
+    const card = state.cards[explainer.id];
+    if (
+      card === undefined ||
+      state.pending[explainer.id] !== undefined ||
+      card.lane !== explainer.from ||
+      card.revision !== explainer.revision
+    ) {
+      return null;
+    }
+    const fromLane = view.workflow.lanes.find((lane) => lane.slug === explainer.from);
+    const toLane = view.workflow.lanes.find((lane) => lane.slug === explainer.to);
+    if (fromLane === undefined || toLane === undefined) return null;
+    const explanation = explainDisallowedMove(
+      view.workflow,
+      card.lane,
+      explainer.to,
+      card.previous_lane,
+      actorKind(view.workflow, ACTOR),
+    );
+    if (explanation === null) return null;
+    const allowedLanes = explanation.allowed
+      .map((slug) => view.workflow.lanes.find((lane) => lane.slug === slug))
+      .filter((lane): lane is NonNullable<typeof lane> => lane !== undefined);
+    return (
+      <MoveExplainer
+        card={card}
+        from={fromLane}
+        to={toLane}
+        explanation={explanation}
+        allowedLanes={allowedLanes}
+        nameOf={view.nameOf}
+        locked={locked}
+        onChoose={(target) => {
+          setExplainer(null);
+          requestMove(card.id, target, false);
+        }}
+        onDismiss={() => {
+          const id = card.id;
+          setExplainer(null);
+          focusCard(id, false);
+        }}
+      />
+    );
+  }
+  const disallowedPopup = moveExplainer();
+
   const composer = composerOpen ? (
     <Composer
       boardKey={board.key}
@@ -784,6 +868,7 @@ export function Board({
           ))}
         </main>
         {openCardId !== null && gate !== null ? createPortal(gate, panelRoot) : gate}
+        {disallowedPopup}
       </BoardContext.Provider>
       {panel}
     </>

@@ -242,17 +242,17 @@ export const FACTORY_JSON: RawWorkflow = {
   ],
   transitions: [
     {
-      from: "inbox",
+      from: "*",
       to: "backlog",
       by: ["owner"],
     },
     {
-      from: "backlog",
+      from: "*",
       to: "inbox",
       by: ["owner"],
     },
     {
-      from: "backlog",
+      from: "*",
       to: "archive",
       by: ["owner"],
     },
@@ -292,13 +292,23 @@ export const FACTORY_JSON: RawWorkflow = {
       by: ["dispatcher"],
     },
     {
+      from: "implement",
+      to: "approve",
+      by: ["owner"],
+    },
+    {
+      from: "implement",
+      to: "propose",
+      by: ["owner"],
+    },
+    {
       from: "verify",
       to: "implement",
       by: ["owner"],
     },
     {
       from: "verify",
-      to: "archive",
+      to: "propose",
       by: ["owner"],
     },
     {
@@ -307,8 +317,8 @@ export const FACTORY_JSON: RawWorkflow = {
       by: ["owner"],
     },
     {
-      from: "*",
-      to: "archive",
+      from: "needs-input",
+      to: "propose",
       by: ["owner"],
     },
   ],

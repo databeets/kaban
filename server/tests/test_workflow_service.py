@@ -237,9 +237,50 @@ async def factory_card(s: Setup, *steps: tuple[str, str]) -> Card:
 def test_backlog_rules_of_the_factory_example() -> None:
     async def scenario(s: Setup) -> None:
         card = await factory_card(s, ("propose", "owner"))
-        await refused_without_effect(s, MoveNotAllowedError, card, "backlog", "owner")
-        archived = await walk(s, card, ("archive", "owner"))
+        await refused_without_effect(s, ForbiddenError, card, "approve", "owner")
+        parked = await walk(s, card, ("backlog", "owner"))
+        assert parked.lane == "backlog"
+        archived = await walk(s, parked, ("archive", "owner"))
         assert archived.lane == "archive"
+        reopened = await walk(s, archived, ("inbox", "owner"))
+        assert reopened.lane == "inbox"
+        await refused_without_effect(
+            s, MoveNotAllowedError, reopened, "implement", "owner"
+        )
+
+    run(scenario)
+
+
+def test_factory_backwards_moves_from_active_lanes() -> None:
+    async def scenario(s: Setup) -> None:
+        await s.service.create_board(
+            "build", "Build", FACTORY, actor=ActorClaim.unproven("owner")
+        )
+
+        async def new_card(*steps: tuple[str, str]) -> Card:
+            card = await s.service.create_card(
+                "build", NewCard(title="Change"), ActorClaim.unproven("owner")
+            )
+            return await walk(s, card, *steps)
+
+        for target in ("backlog", "inbox", "propose", "archive"):
+            card = await new_card(("propose", "owner"), ("needs-input", "dispatcher"))
+            assert (await walk(s, card, (target, "owner"))).lane == target
+
+        for target in ("approve", "propose", "inbox", "backlog"):
+            card = await new_card(
+                ("propose", "owner"), ("approve", "dispatcher"), ("implement", "owner")
+            )
+            assert (await walk(s, card, (target, "owner"))).lane == target
+
+        for target in ("propose", "inbox", "backlog"):
+            card = await new_card(
+                ("propose", "owner"),
+                ("approve", "dispatcher"),
+                ("implement", "owner"),
+                ("verify", "dispatcher"),
+            )
+            assert (await walk(s, card, (target, "owner"))).lane == target
 
     run(scenario)
 
@@ -286,7 +327,7 @@ def test_previous_lane_null_matches_no_way_back() -> None:
             "build", NewCard(title="C"), ActorClaim.unproven("owner")
         )
         assert card.previous_lane is None
-        for lane in ("inbox", "propose", "implement"):
+        for lane in ("approve", "implement", "verify"):
             await refused_without_effect(s, MoveNotAllowedError, card, lane, "owner")
 
     run(scenario)

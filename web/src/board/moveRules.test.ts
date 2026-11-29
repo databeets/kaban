@@ -10,7 +10,13 @@ const card: Card = makeCard({ id: "task-0001", lane: "approve", revision: 3 });
 
 describe("moveTargets", () => {
   test("out of Approve on the factory board, in the workflow's order", () => {
-    expect(moveTargets(factory, "approve", "propose")).toEqual(["propose", "implement", "archive"]);
+    expect(moveTargets(factory, "approve", "propose")).toEqual([
+      "backlog",
+      "inbox",
+      "propose",
+      "implement",
+      "archive",
+    ]);
   });
 
   test("out of Awaiting decision on a document review board", () => {
@@ -21,8 +27,20 @@ describe("moveTargets", () => {
     ]);
   });
 
-  test("out of Needs input, the way back is the previous lane", () => {
-    expect(moveTargets(factory, "needs-input", "propose")).toEqual(["propose", "archive"]);
+  test("out of Needs input, backwards moves and the previous lane are allowed", () => {
+    expect(moveTargets(factory, "needs-input", "propose")).toEqual([
+      "backlog",
+      "inbox",
+      "propose",
+      "archive",
+    ]);
+    expect(moveTargets(factory, "needs-input", "implement")).toEqual([
+      "backlog",
+      "inbox",
+      "propose",
+      "implement",
+      "archive",
+    ]);
   });
 
   test("a lane the workflow does not have offers nothing", () => {

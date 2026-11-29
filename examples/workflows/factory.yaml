@@ -31,9 +31,9 @@ lanes:
     kind: done
     display: rail
 transitions:
-  - {from: inbox, to: backlog, by: [owner]}
-  - {from: backlog, to: inbox, by: [owner]}
-  - {from: backlog, to: archive, by: [owner]}
+  - {from: "*", to: backlog, by: [owner]}
+  - {from: "*", to: inbox, by: [owner]}
+  - {from: "*", to: archive, by: [owner]}
   - {from: inbox, to: propose, by: [owner]}
   - {from: propose, to: approve, by: [dispatcher]}
   - {from: propose, to: needs-input, by: [dispatcher]}
@@ -41,10 +41,12 @@ transitions:
   - {from: approve, to: propose, by: [owner]}
   - {from: implement, to: verify, by: [dispatcher]}
   - {from: implement, to: needs-input, by: [dispatcher]}
+  - {from: implement, to: approve, by: [owner]}
+  - {from: implement, to: propose, by: [owner]}
   - {from: verify, to: implement, by: [owner]}
-  - {from: verify, to: archive, by: [owner]}
+  - {from: verify, to: propose, by: [owner]}
   - {from: needs-input, to: "@previous", by: [owner]}
-  - {from: "*", to: archive, by: [owner]}
+  - {from: needs-input, to: propose, by: [owner]}
 actors:
   owner: [owner]
   dispatcher: [dispatcher]

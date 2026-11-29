@@ -76,13 +76,15 @@ describe("decisions out of a gate", () => {
 
   test("the names stay tied to approve and verify", () => {
     expect(
-      ["implement", "propose", "inbox", "archive", "verify"].map((to) =>
+      ["implement", "propose", "inbox", "backlog", "archive", "verify"].map((to) =>
         decisionName("approve", to),
       ),
-    ).toEqual(["Approve", "Send back", "Send back", "Drop", "Move"]);
-    expect(["archive", "implement", "needs-input"].map((to) => decisionName("verify", to))).toEqual(
-      ["Accept", "Reject", "Move"],
-    );
+    ).toEqual(["Approve", "Send back", "Send back", "Park", "Drop", "Move"]);
+    expect(
+      ["archive", "implement", "propose", "inbox", "backlog", "needs-input"].map((to) =>
+        decisionName("verify", to),
+      ),
+    ).toEqual(["Accept", "Reject", "Send back", "Send back", "Park", "Move"]);
     expect(decisionName("awaiting-decision", "decided")).toBe("Move");
   });
 
@@ -110,6 +112,7 @@ describe("decisions out of a gate", () => {
 
 describe("the sentences use the workflow's names for the lanes they speak of", () => {
   const names: Record<string, string> = {
+    backlog: "Later",
     implement: "Build",
     propose: "Plan",
     inbox: "Intake",
@@ -134,6 +137,9 @@ describe("the sentences use the workflow's names for the lanes they speak of", (
     expect(decisionText(approve, lane("inbox", "queue"), [], nameOf)).toBe(
       "Back to Intake, to be triaged again.",
     );
+    expect(decisionText(approve, lane("backlog", "queue"), [], nameOf)).toBe(
+      "Parked in Later for later; no build starts.",
+    );
   });
 
   test("out of Verify", () => {
@@ -142,6 +148,15 @@ describe("the sentences use the workflow's names for the lanes they speak of", (
     );
     expect(decisionText(verify, lane("implement", "agent"), [], nameOf)).toBe(
       "Back to Build: an agent builds it again.",
+    );
+    expect(decisionText(verify, lane("propose", "agent"), [], nameOf)).toBe(
+      "Back to Plan: an agent revises the proposal.",
+    );
+    expect(decisionText(verify, lane("inbox", "queue"), [], nameOf)).toBe(
+      "Back to Intake, to be triaged again.",
+    );
+    expect(decisionText(verify, lane("backlog", "queue"), [], nameOf)).toBe(
+      "Parked in Later for later without accepting the work.",
     );
   });
 });
