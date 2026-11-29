@@ -25,7 +25,7 @@ from tests.helpers import OWNER, build_app_and_hub, snapshot
 from tests.identity_helpers import identity_app
 from tests.runs_helpers import DISPATCHER
 from tests.runs_helpers import Board as Runs
-from tests.test_stream import read_message, running_server
+from tests.test_stream import read_any_message, read_message, running_server
 from tests.workflow_helpers import document_review, factory
 
 OWNER_CLAIM = ActorClaim.unproven("owner")
@@ -358,7 +358,11 @@ def test_the_answer_reflects_exactly_the_events_up_to_last_event(
 ) -> None:
     """Moves race with reads on a real server: in every answer, each card is at
     the revision of its latest event at or before `last_event`, never later."""
-    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+    # Pings every 50 ms interleave with the events; they must not count.
+    with (
+        running_server(tmp_path, ping_seconds=0.05) as server,
+        httpx.Client(base_url=server.url) as api,
+    ):
         api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
         cards = []
         for _ in range(4):
@@ -456,10 +460,17 @@ def test_two_thousand_cards_answer_within_a_second(
         started = time.perf_counter()
         response = client.get("/api/v1/overview")
         elapsed = time.perf_counter() - started
+        started = time.perf_counter()
+        badge = client.get("/api/v1/overview?group=waiting-on-me&limit=0")
+        badge_elapsed = time.perf_counter() - started
+    assert badge.status_code == 200 and badge_elapsed < 1.0
     assert response.status_code == 200
     body = response.json()
     with capsys.disabled():
-        print(f"\noverview of 2,000 cards answered in {elapsed * 1000:.1f} ms")
+        print(
+            f"\noverview of 2,000 cards answered in {elapsed * 1000:.1f} ms, "
+            f"the badge read in {badge_elapsed * 1000:.1f} ms"
+        )
     assert elapsed < 1.0
     assert (
         group(body, "waiting-on-me")["count"] + group(body, "agents-working")["count"]
@@ -575,3 +586,64 @@ def test_old_times_written_while_stopped_are_read_at_start(tmp_path: Path) -> No
     assert ids(body, "waiting-on-me") == [aged]
     assert group(body, "waiting-on-me")["entries"][0]["lane_entered"] == stamp(days=3)
     assert snapshot(data_dir) == before
+
+
+# A badge read builds no entry
+
+
+def test_a_counts_only_read_builds_no_card_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = new_service(tmp_path)
+    run(service.create_board("alpha", "Alpha", actor=OWNER_CLAIM))
+    for _ in range(30):
+        card = run(service.create_card("alpha", NewCard(title="A"), OWNER_CLAIM))
+        run(service.move_card("alpha", card.id, "approve", OWNER_CLAIM))
+    built: list[str] = []
+    entry = service.card_entry
+
+    def counting(card: Any, *, with_body: bool = False) -> dict[str, Any]:
+        built.append(card.id)
+        return entry(card, with_body=with_body)
+
+    monkeypatch.setattr(service, "card_entry", counting)
+    badge = service.overview("waiting-on-me", 0)
+    assert badge["groups"] == [{"group": "waiting-on-me", "count": 30, "entries": []}]
+    assert built == []
+    assert group(service.overview(None, 0), "waiting-on-me")["count"] == 30
+    assert built == []
+    service.overview("waiting-on-me", 5)
+    assert len(built) == 5
+    built.clear()
+    full = service.overview()
+    # Every entry the answer returns is built once per group it is in.
+    assert len(built) == sum(len(g["entries"]) for g in full["groups"]) == 30
+
+
+def test_a_ping_is_not_an_event_and_does_not_move_last_event(tmp_path: Path) -> None:
+    """On a quiet server that pings every 50 ms, the overview keeps answering
+    the id of the last real event, while the stream goes on pinging."""
+    with (
+        running_server(tmp_path, ping_seconds=0.05) as server,
+        httpx.Client(base_url=server.url) as api,
+    ):
+        api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
+        with api.stream("GET", "/api/v1/events/stream", timeout=10) as stream:
+            lines = stream.iter_lines()
+            api.post("/api/v1/boards/alpha/cards", json={"title": "T", **OWNER})
+            created = read_message(lines)
+            first = api.get("/api/v1/overview").json()
+            assert first["last_event"] == created.fields["id"]
+            pings = 0
+            answers = []
+            deadline = time.monotonic() + 5
+            while pings < 5:
+                assert time.monotonic() < deadline, "no pings arrived"
+                message = read_any_message(lines)
+                assert message.fields["event"] == "stream.ping"
+                assert "id" not in message.fields
+                pings += 1
+                answers.append(api.get("/api/v1/overview").json())
+        assert server.hub.last_id == created.fields["id"]
+    assert all(a["last_event"] == created.fields["id"] for a in answers)
+    assert all({**a, "at": None} == {**first, "at": None} for a in answers)

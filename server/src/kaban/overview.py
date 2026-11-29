@@ -36,28 +36,43 @@ MAX_LIMIT = 500
 
 _OPEN = ("claimed", "running")
 _OUTCOMES = ("done", "needs-input")
-_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 @dataclass(frozen=True)
 class HeldCard:
     """One card as the server holds it, with what the overview reads about it.
 
-    `entry` is the card's entry in the board's card list (every card field, no
-    body), which an overview entry carries as `card`; `run` is the run of the
-    card's current visit to its lane, open or ended, or None.
+    `entry` builds the card's entry in the board's card list (every card field,
+    no body), which an overview entry carries as `card`. It is called only for
+    the entries an answer returns, so a counts-only read builds none. `run` is
+    the run of the card's current visit to its lane, open or ended, or None.
     """
 
     board: Board
     workflow: Workflow
     card: Card
-    entry: dict[str, Any]
+    entry: Callable[[], dict[str, Any]]
     run: Run | None
 
 
 def seconds(timestamp: str) -> int:
-    """Seconds since the epoch of a timestamp in the cards' form (UTC)."""
-    return calendar.timegm(datetime.strptime(timestamp, _TIMESTAMP_FORMAT).timetuple())
+    """Seconds since the epoch of a timestamp in the cards' form (UTC).
+
+    Read by position, not with `strptime`: every card is read once per answer,
+    and the value was checked when it was stored."""
+    return calendar.timegm(
+        (
+            int(timestamp[0:4]),
+            int(timestamp[5:7]),
+            int(timestamp[8:10]),
+            int(timestamp[11:13]),
+            int(timestamp[14:16]),
+            int(timestamp[17:19]),
+            0,
+            0,
+            0,
+        )
+    )
 
 
 def stuck_reasons(held: HeldCard, now: int) -> list[str]:
@@ -90,35 +105,38 @@ def stuck_reasons(held: HeldCard, now: int) -> list[str]:
 
 @dataclass(frozen=True)
 class _Computed:
+    """What membership and order need about one card; no entry is built yet."""
+
     held: HeldCard
     kind: str | None
+    lane_name: str
     entered: int
     reasons: list[str]
-    entry: dict[str, Any]
 
     @property
     def tie(self) -> tuple[str, int]:
         return (self.held.board.key, card_number(self.held.card.id))
 
+    def entry(self) -> dict[str, Any]:
+        return {
+            "card": self.held.entry(),
+            "board_name": self.held.board.name,
+            "lane_name": self.lane_name,
+            "lane_entered": self.held.card.lane_entered,
+            "reasons": self.reasons,
+        }
+
 
 def _computed(held: HeldCard, now: int) -> _Computed:
     lane = held.workflow.lane(held.card.lane)
-    reasons = stuck_reasons(held, now)
-    entry = {
-        "card": held.entry,
-        "board_name": held.board.name,
-        # The store never holds a card in a lane its workflow lacks; if it did,
-        # the slug stands in for the name.
-        "lane_name": held.card.lane if lane is None else lane.name,
-        "lane_entered": held.card.lane_entered,
-        "reasons": reasons,
-    }
     return _Computed(
         held=held,
         kind=None if lane is None else lane.kind,
+        # The store never holds a card in a lane its workflow lacks; if it did,
+        # the slug stands in for the name.
+        lane_name=held.card.lane if lane is None else lane.name,
         entered=seconds(held.card.lane_entered),
-        reasons=reasons,
-        entry=entry,
+        reasons=stuck_reasons(held, now),
     )
 
 
@@ -180,7 +198,8 @@ def compute_overview(
             {
                 "group": name,
                 "count": len(members),
-                "entries": [item.entry for item in members[:limit]],
+                # Entries are built only for what the answer returns.
+                "entries": [item.entry() for item in members[:limit]],
             }
         )
     return {"at": at, "last_event": last_event, "groups": groups}

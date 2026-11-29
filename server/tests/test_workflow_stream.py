@@ -74,7 +74,7 @@ def test_a_filtered_stream_gets_only_its_board_replacement(tmp_path: Path) -> No
 
 def test_refused_and_unchanged_replacements_emit_nothing(tmp_path: Path) -> None:
     with (
-        running_server(tmp_path, keepalive_seconds=0.2) as server,
+        running_server(tmp_path, ping_seconds=0.2) as server,
         httpx.Client(base_url=server.url) as api,
     ):
         api.post(

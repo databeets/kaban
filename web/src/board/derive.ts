@@ -35,7 +35,7 @@ export interface DependencyRef {
 
 export interface BoardView {
   workflow: Workflow;
-  /** Cards by lane of the workflow as shown (a card being moved is in its target lane), oldest first. */
+  /** Cards by lane of the workflow as shown (a card being moved is in its target lane): by card number, and newest first in a lane of kind `done`. */
   lanes: Record<LaneSlug, Card[]>;
   /** Of each lane of kind `agent`: its cards without an open dependency, and its blocked cards. */
   work: Record<LaneSlug, Card[]>;
@@ -126,6 +126,30 @@ export function deriveBoard(
     if (lane !== undefined) lanes[lane]?.push(card);
   }
   for (const list of Object.values(lanes)) list.sort((a, b) => compareCardIds(a.id, b.id));
+  // A lane of kind `done` lists its most recently updated card first. A card the page is moving in
+  // ranks above all others until the answer; a time that cannot be read ranks last; ties go by
+  // the highest card number. Each time is read once, before the sort.
+  const times = new Map<string, number>();
+  const timeOf = (card: Card): number => times.get(card.id) ?? Number.NaN;
+  const byRecency = (a: Card, b: Card): number => {
+    const movingA = pending[a.id] !== undefined;
+    const movingB = pending[b.id] !== undefined;
+    if (movingA !== movingB) return movingA ? -1 : 1;
+    if (!movingA) {
+      const timeA = timeOf(a);
+      const timeB = timeOf(b);
+      const readableA = !Number.isNaN(timeA);
+      const readableB = !Number.isNaN(timeB);
+      if (readableA !== readableB) return readableA ? -1 : 1;
+      if (readableA && timeA !== timeB) return timeB - timeA;
+    }
+    return compareCardIds(b.id, a.id);
+  };
+  for (const [slug, list] of Object.entries(lanes)) {
+    if (!done.has(slug)) continue;
+    for (const card of list) times.set(card.id, Date.parse(card.updated));
+    list.sort(byRecency);
+  }
 
   const blockersOf = (card: Card): Blocker[] => blockersWith(card, laneOf, done);
   const work: Record<LaneSlug, Card[]> = {};
@@ -140,9 +164,11 @@ export function deriveBoard(
     if (done.has(slug)) {
       // A card dropped on a lane of kind `done` counts as finished now, before the server says so.
       const finishedAt = (card: Card): number =>
-        pending[card.id] !== undefined ? now : Date.parse(card.updated);
-      recent[slug] = list.filter((card) => now - finishedAt(card) <= WEEK_MS);
-      older[slug] = list.filter((card) => now - finishedAt(card) > WEEK_MS);
+        pending[card.id] !== undefined ? now : timeOf(card);
+      // A card whose time cannot be read is not older than a week: it stays in the recent part.
+      const aged = (card: Card): boolean => now - finishedAt(card) > WEEK_MS;
+      recent[slug] = list.filter((card) => !aged(card));
+      older[slug] = list.filter(aged);
     }
   }
 

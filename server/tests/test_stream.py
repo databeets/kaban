@@ -28,10 +28,10 @@ class Running:
 
 @contextmanager
 def running_server(
-    data_dir: Path, keepalive_seconds: float = 15.0, web_dir: Path | None = None
+    data_dir: Path, ping_seconds: float = 5.0, web_dir: Path | None = None
 ) -> Iterator[Running]:
     """Run the app under uvicorn in a thread."""
-    app, hub = build_app_and_hub(data_dir, keepalive_seconds, web_dir)
+    app, hub = build_app_and_hub(data_dir, ping_seconds, web_dir)
     config = uvicorn.Config(
         app,
         host="127.0.0.1",
@@ -65,8 +65,8 @@ class Message:
         return loaded
 
 
-def read_message(lines: Iterator[str]) -> Message:
-    """Read lines up to the next message; comment lines are skipped."""
+def read_any_message(lines: Iterator[str]) -> Message:
+    """Read lines up to the next message, pings included; comment lines are skipped."""
     message = Message()
     for line in lines:
         if line.startswith(":"):
@@ -78,6 +78,14 @@ def read_message(lines: Iterator[str]) -> Message:
         name, _, value = line.partition(": ")
         message.fields[name] = value
     raise AssertionError("stream ended")
+
+
+def read_message(lines: Iterator[str]) -> Message:
+    """Read the next message that is not a ping."""
+    while True:
+        message = read_any_message(lines)
+        if message.fields["event"] != "stream.ping":
+            return message
 
 
 def test_events_arrive_framed_and_in_time(tmp_path: Path) -> None:
@@ -139,7 +147,7 @@ def test_stream_for_unknown_board_is_404(tmp_path: Path) -> None:
 
 def test_refused_requests_emit_nothing(tmp_path: Path) -> None:
     with (
-        running_server(tmp_path, keepalive_seconds=0.2) as server,
+        running_server(tmp_path, ping_seconds=0.2) as server,
         httpx.Client(base_url=server.url) as api,
     ):
         api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
@@ -157,13 +165,13 @@ def test_refused_requests_emit_nothing(tmp_path: Path) -> None:
                 json={"lane": "inbox", **OWNER},
             )
             api.post("/api/v1/boards/alpha/cards", json={"actor": "owner"})
-            # Keep-alive comments prove the stream is alive and idle.
-            comments = 0
-            for line in lines:
-                assert not line.startswith(("event:", "data:"))
-                comments += line.startswith(": keep-alive")
-                if comments >= 2:
-                    break
+            # Pings prove the stream is alive and idle: nothing else arrives.
+            pings = 0
+            while pings < 2:
+                message = read_any_message(lines)
+                assert message.fields["event"] == "stream.ping"
+                assert "id" not in message.fields
+                pings += 1
 
 
 def test_every_subscriber_gets_each_event_once(tmp_path: Path) -> None:
@@ -215,7 +223,10 @@ def test_subscriber_that_stops_reading_is_dropped_and_others_are_not(
 ) -> None:
     total = 20_000
     records = Records()
-    with running_server(tmp_path) as server, httpx.Client(base_url=server.url) as api:
+    with (
+        running_server(tmp_path, ping_seconds=0.2) as server,
+        httpx.Client(base_url=server.url) as api,
+    ):
         logging.getLogger("uvicorn.error").addHandler(records)
         api.post("/api/v1/boards", json={"key": "alpha", "name": "A", **OWNER})
         port = int(server.url.rsplit(":", 1)[1])

@@ -1,8 +1,10 @@
 """Runs against a real server socket: the stream, the board filter, and claims
 sent at the same moment."""
 
+import contextlib
 import copy
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +12,7 @@ import httpx
 
 from kaban.events import RunChanged
 from kaban.workflow import DEFAULT_WORKFLOW_DATA
-from tests.test_stream import read_message, running_server
+from tests.test_stream import read_any_message, read_message, running_server
 
 OWNER = {"actor": "owner"}
 DISPATCHER = {"actor": "dispatcher"}
@@ -258,3 +260,76 @@ def test_a_claim_racing_a_workflow_replacement(tmp_path: Path) -> None:
             else:
                 assert claimed.status_code == 409
                 assert claimed.json()["reason"] == "not-agent-lane" and runs == []
+
+
+# Runs and the stream ping (the merge with `add-stream-ping`)
+
+
+def test_pings_and_run_events_share_a_stream_and_only_runs_carry_ids(
+    tmp_path: Path,
+) -> None:
+    with (
+        running_server(tmp_path, ping_seconds=0.2) as server,
+        httpx.Client(base_url=server.url) as api,
+    ):
+        board(api, "alpha")
+        card = setup_card(api)
+        url = f"/api/v1/boards/alpha/cards/{card}"
+        api.post(f"{url}/move", json={"lane": "propose", **OWNER})
+        with api.stream("GET", "/api/v1/events/stream", timeout=10) as stream:
+            lines = stream.iter_lines()
+            first = read_any_message(lines)
+            assert first.fields["event"] == "stream.ping" and "id" not in first.fields
+            api.post(f"{url}/runs", json={**DISPATCHER, "lane_revision": 2})
+            time.sleep(0.5)  # pings arrive meanwhile
+            api.post(f"{url}/runs/r1/report", json={**DISPATCHER, "state": "done"})
+            received = [read_any_message(lines) for _ in range(8)]
+    runs = [m for m in received if m.fields["event"] == "run.changed"]
+    pings = [m for m in received if m.fields["event"] == "stream.ping"]
+    assert [m.data["state"] for m in runs] == ["claimed", "done"]
+    assert pings and all("id" not in m.fields for m in pings)
+    assert all(m.fields["id"] == m.data["id"] for m in runs)
+
+
+def test_a_stopped_server_with_open_streams_releases_its_lock(tmp_path: Path) -> None:
+    """SIGTERM ends a server whose streams have carried runs and pings, within
+    a time limit, and the data directory's lock goes with it."""
+    from tests.process_helpers import base_env
+    from tests.process_helpers import running_server as running_process
+
+    data_dir = tmp_path / "data"
+    env = base_env(KABAN_DATA_DIR=data_dir)
+    first = tmp_path / "first"
+    first.mkdir()
+    with running_process(first, env) as process:
+        api = httpx.Client(base_url=process.url, timeout=5)
+        board(api, "alpha")
+        card = setup_card(api)
+        url = f"/api/v1/boards/alpha/cards/{card}"
+        api.post(f"{url}/move", json={"lane": "propose", **OWNER})
+        readers = [
+            httpx.Client(base_url=process.url, timeout=10).stream(
+                "GET", "/api/v1/events/stream"
+            )
+            for _ in range(3)
+        ]
+        streams = [reader.__enter__() for reader in readers]
+        assert api.post(f"{url}/runs", json={**DISPATCHER, "lane_revision": 2})
+        for stream in streams:
+            assert read_message(stream.iter_lines()).fields["event"] in (
+                "run.changed",
+                "stream.ping",
+            )
+        started = time.monotonic()
+        process.process.terminate()
+        process.process.wait(timeout=15)
+        assert time.monotonic() - started < 15
+        for reader in readers:
+            with contextlib.suppress(httpx.HTTPError):
+                reader.__exit__(None, None, None)
+        api.close()
+    second = tmp_path / "second"
+    second.mkdir()
+    with running_process(second, env) as again:
+        runs = httpx.get(f"{again.url}{url}/runs").json()["runs"]
+        assert [run["state"] for run in runs] == ["claimed"]

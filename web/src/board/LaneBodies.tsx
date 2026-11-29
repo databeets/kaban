@@ -1,6 +1,5 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { compareCardIds } from "../api/ids";
 import type { Card } from "../api/types";
 import type { Lane } from "../workflow/types";
 import { ALWAYS_BLOCKED_SECTION, wordingFor } from "../workflow/wording";
@@ -177,9 +176,8 @@ export function DoneBody({ lane, top, target }: BodyProps) {
   const recent = view.recent[lane.slug] ?? [];
   const older = view.older[lane.slug] ?? [];
   const showOlder = olderShown.has(lane.slug);
-  const shown = showOlder
-    ? [...recent, ...older].sort((a, b) => compareCardIds(a.id, b.id))
-    : recent;
+  // Every older card was updated before every recent one, so the two parts read as one list.
+  const shown = showOlder ? [...recent, ...older] : recent;
   return (
     <div className="lane-b">
       {top}

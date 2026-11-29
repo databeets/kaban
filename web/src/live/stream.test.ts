@@ -89,6 +89,16 @@ function setup(
   return { stream, sources, states, events, ids, handlers, windowTarget, documentTarget };
 }
 
+const PING = '{"kind":"stream.ping","at":"2026-01-02T03:04:05Z"}';
+
+/** Lets `seconds` pass, with a ping from the source every 5 seconds, as the server sends. */
+function runWithPings(source: FakeSource | undefined, seconds: number) {
+  for (let elapsed = 0; elapsed < seconds; elapsed += 5) {
+    vi.advanceTimersByTime(5_000);
+    source?.send(PING, "stream.ping");
+  }
+}
+
 beforeEach(() => {
   visible.value = true;
   vi.useFakeTimers();
@@ -345,7 +355,7 @@ describe("a connection that may be dead without the browser knowing", () => {
     const { stream, sources } = setup();
     stream.start();
     sources[0]?.open();
-    vi.advanceTimersByTime(60_000);
+    runWithPings(sources[0], 60);
     expect(sources).toHaveLength(1);
     // The timers did not run for a minute: the clock jumps, then a look happens.
     vi.setSystemTime(Date.now() + 120_000);
@@ -432,7 +442,6 @@ describe("run.changed", () => {
     );
     sources[0]?.send(eventJson({ id: "e8" }));
     expect(events.map((event) => (event as { kind: string; id: string }).id)).toEqual(["e7", "e8"]);
-    expect(sources[0]?.listeners.some((entry) => entry.type === "stream.ping")).toBe(false);
     expect(parseEvent(JSON.stringify({ kind: "stream.ping", at: "x" }))).toBeNull();
   });
 });
@@ -450,7 +459,7 @@ describe("message ids", () => {
     expect(events).toEqual([]);
   });
 
-  test("a known kind that does not parse still hands its id on; a ping is never listened for", () => {
+  test("a known kind that does not parse still hands its id on; a ping never does", () => {
     const { stream, sources, events, ids } = setup();
     stream.start();
     sources[0]?.open();
@@ -460,5 +469,185 @@ describe("message ids", () => {
     expect(ids).toEqual(["e10", "e11"]);
     expect(events).toHaveLength(1);
     expect(STREAM_KINDS).not.toContain("stream.ping");
+  });
+});
+
+describe("a silent stream counts as lost", () => {
+  test("pings every 5 seconds keep the stream live for a minute", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    runWithPings(sources[0], 60);
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+    expect(states.at(-1)).toEqual({ state: "live", lostAt: null });
+  });
+
+  test("15 seconds without a message after a ping is a loss within 20, and closes the source", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    runWithPings(sources[0], 10);
+    const lastPing = Date.now();
+    vi.advanceTimersByTime(9_000);
+    expect(states.at(-1)?.state).toBe("live");
+    expect(sources[0]?.closed).toBe(false);
+    vi.advanceTimersByTime(11_000);
+    expect(states.at(-1)?.state).toBe("lost");
+    expect(sources[0]?.closed).toBe(true);
+    const lostAt = states.at(-1)?.lostAt ?? 0;
+    expect(lostAt - lastPing).toBeGreaterThanOrEqual(15_000);
+    expect(lostAt - lastPing).toBeLessThanOrEqual(20_000);
+  });
+
+  test("a ping just after a look is still judged within a second of the limit", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    // The worst phase: each ping lands one millisecond after the page's look at the clock.
+    vi.advanceTimersByTime(1);
+    for (let elapsed = 0; elapsed < 10; elapsed += 5) {
+      vi.advanceTimersByTime(5_000);
+      sources[0]?.send(PING, "stream.ping");
+    }
+    const lastPing = Date.now();
+    // Live throughout the 14 seconds after the last ping, and for the whole 15.
+    for (let step = 0; step < 15; step += 1) {
+      vi.advanceTimersByTime(1_000);
+      if (Date.now() - lastPing < 15_000) {
+        expect(states.at(-1)?.state).toBe("live");
+        expect(sources[0]?.closed).toBe(false);
+      }
+    }
+    // Lost and closed within one look after the limit: well inside 21 and 22 seconds.
+    vi.advanceTimersByTime(1_000);
+    expect(states.at(-1)?.state).toBe("lost");
+    expect(sources[0]?.closed).toBe(true);
+    const lostAt = states.at(-1)?.lostAt ?? 0;
+    expect(lostAt - lastPing).toBeGreaterThanOrEqual(15_000);
+    expect(lostAt - lastPing).toBeLessThanOrEqual(16_000);
+  });
+
+  test("a lost silent stream reconnects by itself after the first retry delay", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
+    vi.advanceTimersByTime(15_000);
+    expect(sources[0]?.closed).toBe(true);
+    expect(sources).toHaveLength(1);
+    vi.advanceTimersByTime(1_000);
+    expect(sources).toHaveLength(2);
+  });
+
+  test("a card.moved message counts as activity", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    sources[0]?.open();
+    for (let elapsed = 0; elapsed < 60; elapsed += 5) {
+      vi.advanceTimersByTime(5_000);
+      sources[0]?.send(eventJson());
+    }
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+  });
+
+  test("a run.changed message counts as activity, and reaches no handler", () => {
+    const { stream, sources, events } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
+    for (let elapsed = 0; elapsed < 60; elapsed += 5) {
+      vi.advanceTimersByTime(5_000);
+      sources[0]?.send(JSON.stringify({ kind: "run.changed", board: "alpha" }), "run.changed");
+    }
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+    expect(events).toEqual([]);
+  });
+
+  test("a malformed ping counts as activity", () => {
+    const { stream, sources } = setup();
+    stream.start();
+    sources[0]?.open();
+    for (let elapsed = 0; elapsed < 60; elapsed += 5) {
+      vi.advanceTimersByTime(5_000);
+      sources[0]?.send("not json", "stream.ping");
+    }
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+  });
+
+  test("a stream that pings once at its open and then says nothing counts from that ping", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    vi.advanceTimersByTime(30_000);
+    sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
+    vi.advanceTimersByTime(10_000);
+    expect(states.at(-1)?.state).toBe("live");
+    vi.advanceTimersByTime(10_000);
+    expect(states.at(-1)?.state).toBe("lost");
+  });
+
+  test("a source that opens and never pings stays live through a minute of silence", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    vi.advanceTimersByTime(60_000);
+    expect(states.at(-1)?.state).toBe("live");
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+  });
+
+  test("after a reconnect the rule is unarmed until that connection's first ping", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
+    vi.advanceTimersByTime(20_000);
+    expect(states.at(-1)?.state).toBe("lost");
+    vi.advanceTimersByTime(1_000);
+    expect(sources).toHaveLength(2);
+    sources[1]?.open();
+    vi.advanceTimersByTime(60_000);
+    expect(states.at(-1)?.state).toBe("live");
+    expect(sources).toHaveLength(2);
+    sources[1]?.send(PING, "stream.ping");
+    vi.advanceTimersByTime(20_000);
+    expect(states.at(-1)?.state).toBe("lost");
+  });
+
+  test("a hidden page stays live and opens nothing; becoming visible reopens", () => {
+    const { stream, sources, states, documentTarget } = setup();
+    stream.start();
+    sources[0]?.open();
+    visible.value = false;
+    documentTarget.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(60_000);
+    expect(states.at(-1)?.state).toBe("live");
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+    visible.value = true;
+    documentTarget.dispatchEvent(new Event("visibilitychange"));
+    expect(sources).toHaveLength(2);
+    expect(sources[0]?.closed).toBe(true);
+    // The fresh stream is judged from its own opening, not from the old silence.
+    vi.advanceTimersByTime(10_000);
+    expect(states.at(-1)?.state).toBe("live");
+  });
+
+  test("a clock jump after sleep reopens once, without showing a loss", () => {
+    const { stream, sources, states } = setup();
+    stream.start();
+    sources[0]?.open();
+    runWithPings(sources[0], 10);
+    const before = states.length;
+    vi.setSystemTime(Date.now() + 120_000);
+    vi.advanceTimersByTime(5_000);
+    expect(sources).toHaveLength(2);
+    expect(states.slice(before).some((info) => info.state === "lost")).toBe(false);
+    vi.advanceTimersByTime(5_000);
+    expect(sources).toHaveLength(2);
   });
 });

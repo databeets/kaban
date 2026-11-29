@@ -344,3 +344,22 @@ def test_an_entry_missing_a_printed_key_is_exit_6(
 
 def test_overview_text_ends_with_a_line_feed() -> None:
     assert overview_text(empty(), counts_only=False).endswith("recently-done\t0\n")
+
+
+@pytest.mark.parametrize("key", ["runner", "state", "claimed"])
+def test_a_working_run_missing_a_printed_key_is_exit_6(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn, key: str
+) -> None:
+    claimed = {
+        "id": "r1",
+        "state": "claimed",
+        "runner": None,
+        "claimed_by": "dispatcher",
+        "claimed": "2026-11-28T09:30:00Z",
+        "started": None,
+        "ended": None,
+    }
+    del claimed[key]
+    body = with_group("agents-working", 1, [entry(lane="propose", run_=claimed)])
+    result = kaban(capsys, stand_in(Reply(200, body)), "agents-working")
+    assert (result.code, result.out) == (6, "")

@@ -314,13 +314,24 @@ describe("an answer saved but not sent back", () => {
     });
     await settle(8);
     expect(server.count("moveCard")).toBe(0);
-    const notice = screen
-      .getAllByRole("alert")
-      .find((item) => item.textContent?.includes("not sent back"));
+    const notices = screen.getByRole("region", { name: /Notices/ });
+    const notice = within(notices)
+      .getAllByText(/not sent back/)
+      .at(0);
+    // Said once, in the Notices region only.
+    expect(dialog().textContent).not.toContain("not sent back");
     expect(notice?.textContent).toContain(A);
     expect(notice?.textContent).toContain("Archive");
     expect(items().at(-1)?.textContent).toContain("Answer to c1");
     expect(document.activeElement).toBe(newComment());
+    // It stays until closed; closing it keeps the focus in the open panel.
+    await settle(8);
+    expect(
+      within(screen.getByRole("region", { name: /Notices/ })).getByText(/not sent back/),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close notice" }));
+    expect(screen.queryByText(/not sent back/)).toBeNull();
+    expect(dialog().contains(document.activeElement)).toBe(true);
   });
 
   test("the connection was lost while the answer was sent: no move, and a notice", async () => {
@@ -339,10 +350,14 @@ describe("an answer saved but not sent back", () => {
     });
     await settle(8);
     expect(server.count("moveCard")).toBe(0);
-    const notice = screen
-      .getAllByRole("alert")
-      .find((item) => item.textContent?.includes("not sent back"));
+    const notices = screen.getByRole("region", { name: /Notices/ });
+    const notice = within(notices)
+      .getAllByText(/not sent back/)
+      .at(0);
+    // Said once, in the Notices region only.
+    expect(dialog().textContent).not.toContain("not sent back");
     expect(notice?.textContent).toContain("connection");
+    expect(notice?.textContent).toContain(A);
     expect(document.activeElement).toBe(newComment());
   });
 });

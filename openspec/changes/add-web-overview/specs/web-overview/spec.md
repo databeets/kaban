@@ -164,7 +164,7 @@ The overview page SHALL show exactly the entries of the latest answer it accepte
 - **THEN** after the late answer has arrived, `Waiting on me` holds both `<a>` and `<b>`
 
 ### Requirement: Read again after events
-When the stream delivers an event whose `id` sorts after the shown answer's `last_event`, or any event while that is `null`, the page SHALL read the overview again, so that the change shows within two seconds of the API's response to it. It SHALL run at most one overview read at a time and start no two less than one second apart.
+When the stream delivers an event whose `id` sorts after the shown answer's `last_event`, or any event while that is `null` (a `stream.ping` message is not an event), the page SHALL read the overview again, so that the change shows within two seconds of the API's response to it. It SHALL run at most one overview read at a time and start no two less than one second apart.
 
 #### Scenario: A run starts on another board
 - **GIVEN** the user is on `/overview`, and card `<r>` is in `revising` on `docs` with no run
