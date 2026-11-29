@@ -103,6 +103,10 @@ export function Board({
   const folds = useFolds(state.workflow);
   /** The control of the composer that holds the focus; a closed composer starts at `Title`. */
   const composerFocus = useRef<number | null>(0);
+  const draftEpoch = useRef(draft.epoch);
+  useLayoutEffect(() => {
+    draftEpoch.current = draft.epoch;
+  }, [draft.epoch]);
   useEffect(() => {
     if (!composerOpen) composerFocus.current = 0;
   }, [composerOpen]);
@@ -581,6 +585,7 @@ export function Board({
       // Closing the start lane's rail closes the composer in it, as Escape does.
       if (composerOpen && slug === view.workflow.start) {
         composerFocus.current = null;
+        draftEpoch.current = draft.epoch + 1;
         dispatchDraft({ type: "reset" });
         onComposerClose();
       }
@@ -751,9 +756,21 @@ export function Board({
       locked={locked}
       focusSeq={composerSeq}
       focusRef={composerFocus}
-      onClose={onComposerClose}
-      onCreated={(card) => {
+      epochRef={draftEpoch}
+      onClose={() => {
+        if (!alive.current) return;
+        onComposerClose();
+      }}
+      onCreated={(card, focusNewCard) => {
+        if (!alive.current) return;
         dispatch({ type: "cardCreated", card, now: clockSource.mono() });
+        if (focusNewCard) {
+          later(() => {
+            const tile = boardRef.current?.querySelector<HTMLElement>(cardSelector(card.id));
+            const target = tile ?? document.querySelector<HTMLElement>("[data-new-card]");
+            target?.focus({ preventScroll: true });
+          });
+        }
       }}
     />
   ) : undefined;

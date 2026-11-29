@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets the user add a card to the shown board's Inbox with its title and key fields, quickly enough to capture several items in a row, checking input the server would refuse before sending it, and without losing what was typed when the server refuses or cannot be reached.
+Lets the user add a card to the shown board's start lane with its title and key fields, closing and resetting the composer once the card is created while staying quick to reopen, checking input the server would refuse before sending it, and without losing what was typed when the server refuses or cannot be reached.
 
 ## Requirements
 
@@ -89,7 +89,7 @@ The composer SHALL show the fields `Title`, `Type` (none, `change`, `note` or `d
 - **AND** the API receives a create with `"repo": "kaban"` and `"source": "chat"`
 
 ### Requirement: More fields opens and closes by itself
-`More fields` SHALL open when a check before sending flags one of its fields, or when a refused or failed create puts a value back into one of them, and SHALL close after a successful create.
+`More fields` SHALL open when a check before sending flags one of its fields, or when a refused or failed create leaves a value in one of them, and SHALL be collapsed and empty when the composer reopens after a successful create.
 
 #### Scenario: A problem in a hidden field opens it
 - **GIVEN** the composer is open with title `Something` and with `More fields` opened
@@ -104,7 +104,8 @@ The composer SHALL show the fields `Title`, `Type` (none, `change`, `note` or `d
 #### Scenario: Closed again after a successful create
 - **GIVEN** the composer is open with title `Deploy notes`, `More fields` opened and repo `kaban` entered
 - **WHEN** the user submits and the API answers 201
-- **THEN** `Title` is empty, `More fields` reads `More fields` and is exposed as collapsed, and after opening it `Repo` is empty
+- **THEN** the composer is closed
+- **AND** when the user opens the composer again, `Title` is empty, `More fields` reads `More fields` and is exposed as collapsed, and after opening it `Repo` is empty
 
 ### Requirement: Dependency suggestions close after a pick
 After a card is picked in `Depends on`, its list of suggestions SHALL close. The list SHALL never cover the `Add card` control.
@@ -174,23 +175,40 @@ The composer SHALL send nothing and show a message at the field when the title i
 - **THEN** the page shows a message at `Duty name` and the API receives no card create
 
 ### Requirement: New card shown
-When the create is sent, the composer SHALL stay open with its fields cleared and focus in `Title`, and keep whatever is typed while the create is waiting. On a 201 answer the app SHALL show the returned card once in the lane the answer names (the board's start lane), in its place by card number, increase that lane's count by one, and not mark that card `updated`.
+While a create request is waiting for its answer, the composer SHALL stay open with its typed values visible and `Add card` disabled. On a 201 answer the app SHALL show the returned card once in the lane the answer names (the board's start lane), in its place by card number, increase that lane's count by one, not mark that card `updated`, and close and reset the composer (leaving an open start-lane rail open so the new card remains visible). If keyboard focus was inside the composer when the 201 answer arrives, focus SHALL move to the newly created card tile, or to `New card` if that card is hidden by an active filter; focus moved elsewhere while waiting SHALL be left untouched. If the user cancelled and reopened a fresh composer before an earlier create answered 201, the earlier answer SHALL still show its card on the board without closing or clearing the new draft.
 
-#### Scenario: Card appears and the composer is ready again
+#### Scenario: Card appears and the composer closes
 - **GIVEN** lane `Inbox` on `/boards/alpha` shows count 2 and the composer is open
 - **WHEN** the user adds a card titled `Write the release notes` with impact 2, and the API answers 201 with id `<n>`
 - **THEN** lane `Inbox` shows a card with id `<n>` and title `Write the release notes`, exactly once, and count 3
-- **AND** the composer is open, `Title` is empty and has keyboard focus, and `Impact` is none
+- **AND** the composer is closed and keyboard focus is on card `<n>`
+- **AND** reopening the composer (for example by pressing `N`) shows empty `Title` with keyboard focus and `Impact` set to none
 
 #### Scenario: Two cards in a row
 - **GIVEN** the composer is open on `/boards/alpha`
-- **WHEN** the user types `First`, presses Enter, then types `Second` and presses Enter
-- **THEN** lane `Inbox` shows `First` before `Second`, each exactly once
+- **WHEN** the user types `First`, presses Enter, waits for the card to appear, presses `N`, types `Second` and presses Enter
+- **THEN** lane `Inbox` shows `First` before `Second`, each exactly once, and the composer is closed
 
-#### Scenario: Typing while the create is waiting
-- **GIVEN** the API takes 3 seconds to answer the next card create
-- **WHEN** the user adds a card titled `First` and at once types `Sec` into `Title`
-- **THEN** after the 201 answer lane `Inbox` shows `First`, and `Title` contains `Sec`
+#### Scenario: Composer stays busy until 201
+- **GIVEN** the API holds the next card create
+- **WHEN** the user adds a card titled `First`
+- **THEN** while waiting, the composer stays open with `Title` containing `First` and `Add card` disabled
+- **AND** after the 201 answer, lane `Inbox` shows `First` and the composer is closed
+
+#### Scenario: Cancel and reopen while a create is in flight
+- **GIVEN** the API holds the next card create
+- **WHEN** the user submits `First`, presses Escape, reopens the composer and types `Second`, and the earlier create then answers 201
+- **THEN** lane `Inbox` shows `First`, and the open composer still contains `Second`
+
+#### Scenario: Focus falls back to New card when filtered out
+- **GIVEN** an active filter hides cards titled `First` and the composer is open with focus in `Title`
+- **WHEN** the user adds a card titled `First` and the API answers 201
+- **THEN** the composer is closed and keyboard focus is on `New card`
+
+#### Scenario: Focus moved elsewhere while waiting is left untouched
+- **GIVEN** card `<a>` is on `/boards/alpha`, the API holds the next card create, and the composer is open
+- **WHEN** the user submits `First`, moves keyboard focus to card `<a>`, and the API answers 201
+- **THEN** the composer is closed, lane `Inbox` shows `First`, and keyboard focus remains on `<a>`
 
 #### Scenario: Only the app's own new card is unmarked
 - **GIVEN** the live connection is up on `/boards/alpha`
@@ -200,36 +218,41 @@ When the create is sent, the composer SHALL stay open with its fields cleared an
 #### Scenario: New card on a document review board
 - **GIVEN** the composer is open on `/boards/docs` and lane `Drafted` shows count 0
 - **WHEN** the user adds a card titled `Storage design review` and the API answers 201
-- **THEN** the API received a create with body `{"title": "Storage design review", "actor": "owner"}`, and lane `Drafted` shows that card exactly once and count 1
+- **THEN** the API received a create with body `{"title": "Storage design review", "actor": "owner"}`, lane `Drafted` shows that card exactly once and count 1, and the composer is closed
+
+#### Scenario: New card in a start lane shown as a rail
+- **GIVEN** board `queue1` has start lane `drafted` with display `rail` and the composer is open in the opened `Drafted` rail
+- **WHEN** the user adds a card titled `Queued draft` and the API answers 201
+- **THEN** the composer is closed, the `Drafted` rail stays open showing `Queued draft`, and keyboard focus is on that card
 
 ### Requirement: Refused or failed create
-When the API refuses the create with any status, or gives no answer within 10 seconds, or the connection fails, the app SHALL add no card, put the values that were sent back into the composer unless the user has typed into it since (then what they typed stays untouched), and show a notice that names the refused card by its title and contains the API's `error` text, or `Could not reach the Kaban server` when there was no answer.
+When the API refuses the create with any status, or gives no answer within 10 seconds, or the connection fails, the app SHALL add no card, keep the composer open with its typed values preserved (re-enabling `Add card` and opening `More fields` if any hidden optional field has a value), and show a notice that names the refused card by its title and contains the API's `error` text, or `Could not reach the Kaban server` when there was no answer.
 
 #### Scenario: Create refused
 - **GIVEN** the API answers the next card create with 400 and `{"error": "depends_on: unknown card"}`
 - **WHEN** the user adds a card titled `Something` with goal `g1`
-- **THEN** the composer still shows `Something` and `g1`, no card titled `Something` is shown, and a notice containing `depends_on: unknown card` is shown
+- **THEN** the composer stays open showing `Something` and `g1`, no card titled `Something` is shown, and a notice containing `depends_on: unknown card` is shown
 
 #### Scenario: Body too large
 - **GIVEN** the API answers the next card create with 413 and `{"error": "request too large"}`
 - **WHEN** the user adds a card titled `Something`
-- **THEN** the composer still shows `Something` and a notice containing `request too large` is shown
+- **THEN** the composer stays open showing `Something` and a notice containing `request too large` is shown
 
 #### Scenario: Server unreachable on create
 - **GIVEN** the API refuses connections for the next card create while the live connection still shows `Live`
 - **WHEN** the user adds a card titled `Something`
-- **THEN** the composer still shows `Something`, no card is added, and a notice containing `Could not reach the Kaban server` is shown
+- **THEN** the composer stays open showing `Something`, no card is added, and a notice containing `Could not reach the Kaban server` is shown
 
-#### Scenario: Typing kept over a failed create
+#### Scenario: Refused create names its card and offers only Close
 - **GIVEN** the API answers the next card create after 3 seconds with 400 and `{"error": "title: invalid"}`
-- **WHEN** the user adds a card titled `Something` and, while it waits, types `Other` into `Title`
-- **THEN** after the answer `Title` contains `Other`, no card titled `Something` is shown, and a notice containing `Something` and `title: invalid` is shown
+- **WHEN** the user adds a card titled `Something`
+- **THEN** after the answer the composer stays open with `Title` containing `Something` and `Add card` enabled, no card titled `Something` is shown, and a notice containing `Something` and `title: invalid` is shown
 - **AND** the notice offers no control other than its close control
 
-#### Scenario: Unreachable create named while typing on
+#### Scenario: Unreachable create named on timeout
 - **GIVEN** the API holds the next card create without answering
-- **WHEN** the user adds a card titled `Something` and, while it waits, types `Other` into `Title`
-- **THEN** no later than 11 seconds after submitting, `Title` contains `Other` and a notice containing `Something` and `Could not reach the Kaban server` is shown
+- **WHEN** the user adds a card titled `Something`
+- **THEN** no later than 11 seconds after submitting, the composer stays open with `Title` containing `Something` and a notice containing `Something` and `Could not reach the Kaban server` is shown
 
 ### Requirement: Composer in a start lane shown as a rail
 When the composer opens, and when a replacement of the board's workflow changes the start lane or how it is drawn while the composer is open, a start lane shown as a rail SHALL be open and SHALL show the composer with what was typed in it. Keyboard focus that was in the composer SHALL stay in the same field; focus that was elsewhere SHALL NOT be moved into the composer.

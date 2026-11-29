@@ -22,27 +22,32 @@ describe("the composer's draft", () => {
     expect(state.values).toMatchObject({ title: "Half", goal: "g1" });
   });
 
-  test("sending clears the fields at once and waits; a created card ends the wait", () => {
+  test("sending keeps the typed values while waiting; a created card resets the draft", () => {
     const sending = draftReducer(
-      { ...initialDraft(), values: typed, moreOpen: true },
+      { ...initialDraft(), values: typed, errors: { title: "bad" }, moreOpen: true },
       { type: "sent" },
     );
-    expect(sending).toMatchObject({ values: emptyValues, busy: true, errors: {} });
-    expect(draftReducer(sending, { type: "created", epoch: 0 })).toMatchObject({
-      busy: false,
-      moreOpen: false,
+    expect(sending).toMatchObject({ values: typed, busy: true, errors: {}, moreOpen: true });
+    expect(draftReducer(sending, { type: "created", epoch: 0 })).toEqual({
+      ...initialDraft(),
+      epoch: 1,
     });
   });
 
-  test("a failed create gives the sent values back unless something was typed meanwhile", () => {
+  test("a failed create ends the wait, preserves values, and opens More fields when populated", () => {
     const sending = draftReducer({ ...initialDraft(), values: typed }, { type: "sent" });
-    const back = draftReducer(sending, { type: "failed", sent: typed, epoch: 0 });
-    expect(back.values).toEqual(typed);
-    expect(back.moreOpen).toBe(true);
-    const typedMeanwhile = draftReducer(sending, { type: "set", values: { title: "Other" } });
-    expect(
-      draftReducer(typedMeanwhile, { type: "failed", sent: typed, epoch: 0 }).values.title,
-    ).toBe("Other");
+    const failed = draftReducer(sending, { type: "failed", epoch: 0 });
+    expect(failed.busy).toBe(false);
+    expect(failed.values).toEqual(typed);
+    expect(failed.moreOpen).toBe(true);
+    const plain = draftReducer(
+      { ...initialDraft(), values: { ...emptyValues, title: "Plain" } },
+      { type: "sent" },
+    );
+    const plainFailed = draftReducer(plain, { type: "failed", epoch: 0 });
+    expect(plainFailed.busy).toBe(false);
+    expect(plainFailed.values.title).toBe("Plain");
+    expect(plainFailed.moreOpen).toBe(false);
   });
 
   test("a flagged hidden field opens More fields, and reset forgets everything", () => {
@@ -62,7 +67,7 @@ describe("the composer's draft", () => {
   test("the answer to a create from before a reset is ignored", () => {
     const sending = draftReducer({ ...initialDraft(), values: typed }, { type: "sent" });
     const closed = draftReducer(sending, { type: "reset" });
-    expect(draftReducer(closed, { type: "failed", sent: typed, epoch: 0 })).toBe(closed);
+    expect(draftReducer(closed, { type: "failed", epoch: 0 })).toBe(closed);
     expect(draftReducer(closed, { type: "created", epoch: 0 })).toBe(closed);
   });
 });

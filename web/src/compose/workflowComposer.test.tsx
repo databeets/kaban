@@ -20,7 +20,7 @@ describe("the composer in the start lane", () => {
     expect(document.activeElement).toBe(within(composer).getByLabelText("Title"));
   });
 
-  test("a new card is created in the start lane and shown there", async () => {
+  test("a new card is created in the start lane, shown there, and the composer closes", async () => {
     const server = new FakeServer([board("docs")]);
     server.workflows["docs"] = documentReview;
     await renderApp(server, { path: "/boards/docs" });
@@ -29,14 +29,15 @@ describe("the composer in the start lane", () => {
     await userEvent.type(screen.getByLabelText("Title"), "Storage design review{Enter}");
     await settle(10);
     expect(server.callsOf("createCard")[0]?.body).toEqual({ title: "Storage design review" });
+    expect(screen.queryByRole("form", { name: "New card" })).toBeNull();
     expect(laneCount("Drafted")).toBe("1");
-    expect(within(lane("Drafted")).getByRole("listitem").getAttribute("aria-label")).toContain(
-      "Storage design review",
-    );
+    const created = within(lane("Drafted")).getByRole("listitem");
+    expect(created.getAttribute("aria-label")).toContain("Storage design review");
+    expect(document.activeElement).toBe(created);
     expect(screen.getByRole("status").textContent).toContain("added to Drafted");
   });
 
-  test("a start lane shown as a closed rail opens for the composer", async () => {
+  test("a start lane shown as a closed rail opens for the composer, and stays open after create", async () => {
     const server = new FakeServer([board("queue1")]);
     server.workflows["queue1"] = railStart;
     await renderApp(server, { path: "/boards/queue1" });
@@ -44,6 +45,13 @@ describe("the composer in the start lane", () => {
     await userEvent.click(screen.getByRole("button", { name: /New card/ }));
     const title = within(lane("Drafted")).getByLabelText("Title");
     expect(document.activeElement).toBe(title);
+    await userEvent.type(title, "Queued draft{Enter}");
+    await settle(10);
+    expect(screen.queryByRole("form", { name: "New card" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close Drafted" })).toBeTruthy();
+    const created = within(lane("Drafted")).getByRole("listitem");
+    expect(created.getAttribute("aria-label")).toContain("Queued draft");
+    expect(document.activeElement).toBe(created);
   });
 
   test("closing that rail closes the composer without a request and focuses the open control", async () => {
@@ -64,8 +72,8 @@ describe("the composer in the start lane", () => {
   });
 });
 
-describe("a create that fails after the composer was closed", () => {
-  test("does not refill the composer when it opens again", async () => {
+describe("an in-flight create after the composer was closed", () => {
+  test("a failure does not refill the composer when it opens again", async () => {
     const server = new FakeServer([board("alpha")]);
     await renderApp(server, { path: "/boards/alpha" });
     await userEvent.click(screen.getByRole("button", { name: /New card/ }));
@@ -77,5 +85,27 @@ describe("a create that fails after the composer was closed", () => {
     await settle(10);
     await userEvent.click(screen.getByRole("button", { name: /New card/ }));
     expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("");
+  });
+
+  test("a 201 after cancel and reopen adds the first card without closing or wiping the new draft", async () => {
+    const server = new FakeServer([board("alpha")]);
+    await renderApp(server, { path: "/boards/alpha" });
+    await userEvent.click(screen.getByRole("button", { name: /New card/ }));
+    const held = server.holdNext("createCard");
+    await userEvent.type(screen.getByLabelText("Title"), "First{Enter}");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("form", { name: "New card" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /New card/ }));
+    const nextTitle = screen.getByLabelText<HTMLInputElement>("Title");
+    await userEvent.type(nextTitle, "Second");
+    held.release();
+    await settle(10);
+    expect(laneCount("Inbox")).toBe("1");
+    expect(within(lane("Inbox")).getByRole("listitem").getAttribute("aria-label")).toContain(
+      "First",
+    );
+    expect(screen.getByRole("form", { name: "New card" })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Second");
+    expect(document.activeElement).toBe(screen.getByLabelText("Title"));
   });
 });
