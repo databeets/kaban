@@ -99,7 +99,9 @@ class Client:
         left = min(self._timeout, self._deadline - time.monotonic())
         if left <= 0:
             raise Unreachable(
-                self.address, f"no complete answer within {self._timeout:g} seconds"
+                self.address,
+                f"no complete answer within {self._timeout:g} seconds",
+                sent=False,
             )
         return left
 
@@ -419,9 +421,9 @@ class Client:
             response = connection.getresponse()
         except (OSError, HTTPException) as error:
             connection.close()
-            if watchdog is None:  # the connection itself failed
+            if watchdog is None:  # the connection itself failed: nothing was sent
                 raise Unreachable(
-                    self.address, str(error) or type(error).__name__
+                    self.address, str(error) or type(error).__name__, sent=False
                 ) from None
             self._fail(error, watchdog)
         return _Exchange(connection, response, sock, watchdog)

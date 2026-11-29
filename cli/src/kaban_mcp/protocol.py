@@ -103,11 +103,17 @@ def parse_line(text: str) -> tuple[Any, bool, bool]:
 
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
         nonlocal repeated, last
-        keys = [key for key, _ in items]
-        twice = {key for key in keys if keys.count(key) > 1}
+        built = dict(items)
+        twice: set[str] = set()
+        if len(built) != len(items):  # linear: only then look for which
+            seen: set[str] = set()
+            for key, _ in items:
+                if key in seen:
+                    twice.add(key)
+                seen.add(key)
         repeated = repeated or bool(twice)
         last = sorted(twice)  # the outermost object is built last
-        return dict(items)
+        return built
 
     value = json.loads(
         text, object_pairs_hook=pairs, parse_constant=_no_constant, parse_float=_finite

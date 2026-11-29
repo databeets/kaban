@@ -956,3 +956,63 @@ def test_an_overview_run_without_a_printed_key_is_passed_on(
     stand = stand_in(Reply(200, body))
     found = one_call(stand, "overview", {"group": "agents-working"}, board=None)
     assert found["isError"] is False and structured(found) == body
+
+
+WRITES: dict[str, tuple[dict[str, Any], str]] = {
+    "create_card": ({"title": "A"}, "list_cards"),
+    "edit_card": ({"card": "task-0001", "revision": 1, "title": "X"}, "show_card"),
+    "move_card": ({"card": "task-0001", "lane": "propose"}, "show_card"),
+    "add_comment": ({"card": "task-0001", "text": "x"}, "list_comments"),
+    "ask_question": ({"card": "task-0001", "text": "x"}, "list_comments"),
+    "answer_question": (
+        {"card": "task-0001", "question": "c1", "text": "x"},
+        "list_comments",
+    ),
+    "start_run": ({"card": "task-0001", "run": "r1"}, "show_run"),
+    "report_run": ({"card": "task-0001", "run": "r1", "outcome": "done"}, "show_run"),
+}
+
+
+@pytest.fixture
+def short_calls() -> Any:
+    import kaban_mcp.tools as tools_module
+
+    original = tools_module.CALL_SECONDS
+    tools_module.CALL_SECONDS = 0.3
+    yield
+    tools_module.CALL_SECONDS = original
+
+
+@pytest.mark.parametrize("tool", sorted(WRITES))
+def test_a_write_answered_too_late_may_have_been_made(
+    stand_in: MakeStandIn, short_calls: Any, tool: str
+) -> None:
+    arguments, read = WRITES[tool]
+    stand = stand_in(Reply(hang=True))
+    found = structured(one_call(stand, tool, arguments))
+    assert found["status"] is None and len(stand.seen) == 1
+    assert "may have been made" in found["hint"] and read in found["hint"]
+    assert "Try again" not in found["hint"]
+
+
+def test_a_read_answered_too_late_keeps_its_hint(
+    stand_in: MakeStandIn, short_calls: Any
+) -> None:
+    stand = stand_in(Reply(hang=True))
+    found = structured(one_call(stand, "show_card", {"card": "task-0001"}))
+    assert found["hint"].startswith("The Kaban server did not answer. Try again")
+
+
+def test_every_write_tool_has_its_check() -> None:
+    from kaban_mcp.results import WRITE_CHECKS
+
+    writes = {t.name for t in build_tools(make_session(board=None)) if not t.read_only}
+    assert writes == set(WRITE_CHECKS) == set(WRITES)
+
+
+@pytest.mark.parametrize("tool", sorted(WRITES))
+def test_a_write_that_never_left_keeps_the_hint(closed_port: int, tool: str) -> None:
+    arguments, _ = WRITES[tool]
+    server = Server(make_session(url=f"http://127.0.0.1:{closed_port}"))
+    found = result(server, call(tool, arguments))["structuredContent"]
+    assert found["hint"].startswith("The Kaban server did not answer. Try again")

@@ -210,10 +210,34 @@ def refusal(tool: str, error: ApiRefused, all_boards: bool) -> JsonObject:
     return tool_error(error.message, status, hint, **extra)
 
 
+# For a write whose request may have reached the server: what to read before
+# trying again, since the change may have been made.
+WRITE_CHECKS = {
+    "create_card": "list_cards, to see whether the card was created",
+    "edit_card": "show_card, to see whether the card holds the change",
+    "move_card": "show_card, to see the card's lane",
+    "add_comment": "list_comments, to see whether the comment was added",
+    "ask_question": "list_comments, to see whether the question was added",
+    "answer_question": "list_comments, to see whether the answer was added",
+    "start_run": "show_run, to see the run's state",
+    "report_run": "show_run, to see whether the report was made",
+}
+
+
+def unanswered_write_hint(tool: str) -> str:
+    return (
+        "The Kaban server did not answer in time, but it may have received "
+        f"the request, so the change may have been made. Call {WRITE_CHECKS[tool]}"
+        " before deciding whether to make it again."
+    )
+
+
 def client_failure(tool: str, error: ClientError, all_boards: bool) -> JsonObject:
     """A tool error for any failure of the client core."""
     if isinstance(error, ApiRefused):
         return refusal(tool, error, all_boards)
     if isinstance(error, Unreachable):
+        if error.sent and tool in WRITE_CHECKS:
+            return tool_error(error.message, None, unanswered_write_hint(tool))
         return tool_error(error.message, None, HINT_UNREACHABLE)
     return tool_error(error.message, error.status, HINT_UNEXPECTED)

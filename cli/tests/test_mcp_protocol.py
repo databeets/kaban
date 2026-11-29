@@ -594,3 +594,23 @@ def test_a_lone_surrogate_in_an_argument(
     assert error["error"].startswith(f"{argument}: ") and "Unicode" in error["error"]
     assert messages[1]["result"] == {}
     assert stand.seen == [] and lines == []
+
+
+def test_many_keys_in_one_object_are_checked_in_linear_time() -> None:
+    import time
+
+    keys = ", ".join(f'"k{n}": {n}' for n in range(100_000))
+    distinct = (
+        '{"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {' + keys + "}}\n"
+    ).encode()
+    repeated = (
+        '{"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {'
+        + keys
+        + ', "k5": 0}}\n'
+    ).encode()
+    started = time.monotonic()
+    messages, _ = run_lines(server(), distinct, repeated)
+    took = time.monotonic() - started
+    assert took < 5, took
+    assert messages[0] == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    assert messages[1]["error"]["code"] == -32600 and messages[1]["id"] == 2

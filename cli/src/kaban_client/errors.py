@@ -46,12 +46,17 @@ class ApiRefused(ClientError):
 
 class Unreachable(ClientError):
     """No HTTP answer arrived: nothing listens, the name did not resolve, the
-    server stayed silent too long, or an event stream broke off."""
+    server stayed silent too long, or an event stream broke off.
 
-    def __init__(self, address: str, reason: str) -> None:
+    `sent` is `False` only when the request provably never left: no
+    connection could be made, or no time was left to make one. Otherwise the
+    server may have received it, and a write may have been made."""
+
+    def __init__(self, address: str, reason: str, sent: bool = True) -> None:
         super().__init__(f"cannot reach {address}: {reason}")
         self.address = address
         self.reason = reason
+        self.sent = sent
 
 
 class UnexpectedAnswer(ClientError):
