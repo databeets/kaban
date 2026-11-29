@@ -1,5 +1,6 @@
 """The files backend: one file per board and per card, held in memory too."""
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -97,19 +98,32 @@ class MarkdownStore:
 
     def save_board(self, board: Board, workflow: Workflow | None = None) -> None:
         folder = self._boards_dir / board.key
-        if board.key not in self._boards:
+        is_new = board.key not in self._boards
+        if is_new:
             self._check_no_leftover_workflow(board.key)
         path = folder / "board.md"
+        boards_dir_existed = self._boards_dir.exists()
+        folder_existed = folder.exists()
         path.parent.mkdir(parents=True, exist_ok=True)
         # The workflow first: see `Store.save_board`.
-        if workflow is not None:
-            self._write_workflow(board.key, workflow)
+        wrote_workflow = False
         try:
-            path.write_text(board_to_text(board), encoding="utf-8", newline="")
-        except BaseException:
             if workflow is not None:
+                self._write_workflow(board.key, workflow)
+                wrote_workflow = True
+            _replace_file(path, board_to_text(board).encode("utf-8"))
+        except BaseException:
+            if is_new and wrote_workflow:
                 self._forget_new_workflow(board.key)
+            if is_new and not folder_existed:
+                _remove_empty_dir(folder)
+                if not boards_dir_existed:
+                    _remove_empty_dir(self._boards_dir)
             raise
+        if not folder_existed:
+            _sync_dir(self._boards_dir)
+            if not boards_dir_existed:
+                _sync_dir(self._boards_dir.parent)
         self._boards[board.key] = board
         self._cards.setdefault(board.key, {})
         self._workflow_prints.setdefault(board.key, None)
@@ -453,6 +467,7 @@ class MarkdownStore:
             (board_dir / "cards").glob(f".task-*{COMMENTS_SUFFIX}.tmp")
         )
         self._leftovers.append(board_dir / f".{WORKFLOW_FILE}.tmp")
+        self._leftovers.append(board_dir / ".board.md.tmp")
         for card_path in sorted((board_dir / "cards").glob("*.md")):
             if _hidden(card_path):
                 continue
@@ -510,6 +525,26 @@ def _write_and_sync(temporary: Path, data: bytes) -> None:
         os.fsync(handle.fileno())
 
 
+def _sync_dir(directory: Path) -> None:
+    """Flush directory entries to disk, ignoring filesystems that refuse dir fsync."""
+    try:
+        descriptor = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
+def _remove_empty_dir(directory: Path) -> None:
+    """Remove an empty directory left by a failed create; ignore if non-empty."""
+    with contextlib.suppress(OSError):
+        directory.rmdir()
+
+
 def _replace_file(path: Path, data: bytes) -> None:
     """Write a file so that a crash leaves the old one or the new one, never half.
 
@@ -523,6 +558,7 @@ def _replace_file(path: Path, data: bytes) -> None:
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+    _sync_dir(path.parent)
 
 
 def _create_new_file(path: Path, data: bytes) -> None:
@@ -548,6 +584,7 @@ def _create_new_file(path: Path, data: bytes) -> None:
                 os.fsync(handle.fileno())
     finally:
         temporary.unlink(missing_ok=True)
+    _sync_dir(path.parent)
 
 
 def _read_regular_file(path: Path, max_bytes: int | None = None) -> bytes:

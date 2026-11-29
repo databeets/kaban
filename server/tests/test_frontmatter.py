@@ -1,9 +1,13 @@
+import time
 from typing import Any
 
 import pytest
 import yaml
 
 from kaban.frontmatter import (
+    MAX_FRONTMATTER_BYTES,
+    MAX_FRONTMATTER_DEPTH,
+    MAX_FRONTMATTER_LINES,
     FileFormatError,
     board_from_text,
     board_to_text,
@@ -144,3 +148,70 @@ def test_unknown_key_and_wrong_type_are_refused() -> None:
         card_from_text(good.replace("lane: inbox\n", "lane: inbox\nextra: 1\n"))
     with pytest.raises(FileFormatError):
         card_from_text(good.replace("revision: 1", "revision: one"))
+
+
+def _billion_laughs(levels: int = 12) -> str:
+    lines = ["a0: &a0 [x, x, x, x, x, x, x, x, x]"]
+    for level in range(1, levels + 1):
+        items = ", ".join([f"*a{level - 1}"] * 9)
+        lines.append(f"a{level}: &a{level} [{items}]")
+    return "---\n" + "\n".join(lines) + "\n---\n"
+
+
+def test_yaml_bombs_anchors_and_aliases_are_rejected_quickly() -> None:
+    started = time.monotonic()
+    with pytest.raises(FileFormatError, match="anchors"):
+        card_from_text(_billion_laughs())
+    assert time.monotonic() - started < 0.5
+
+    with pytest.raises(FileFormatError, match="anchors"):
+        board_from_text(
+            "---\nkey: &k alpha\nname: *k\ncreated: '2026-11-27T18:02:11Z'\n---\n"
+        )
+
+    with pytest.raises(FileFormatError, match="aliases"):
+        card_from_text("---\ntitle: *missing\n---\n")
+
+
+def test_excessive_nesting_and_huge_ints_are_rejected() -> None:
+    deep_flow = "---\na: " + "[" * 5000 + "]" * 5000 + "\n---\n"
+    started = time.monotonic()
+    with pytest.raises(FileFormatError, match=str(MAX_FRONTMATTER_DEPTH)):
+        card_from_text(deep_flow)
+    assert time.monotonic() - started < 0.5
+
+    nested = "".join("  " * i + "a:\n" for i in range(MAX_FRONTMATTER_DEPTH + 1))
+    deep_map = f"---\n{nested}---\n"
+    with pytest.raises(FileFormatError, match=str(MAX_FRONTMATTER_DEPTH)):
+        card_from_text(deep_map)
+
+    huge_int = card_to_text(make_card()).replace(
+        "revision: 1", "revision: " + "1" * 5000
+    )
+    with pytest.raises(FileFormatError, match="YAML"):
+        card_from_text(huge_int)
+
+
+def test_oversized_frontmatter_is_rejected_without_blocking_large_bodies() -> None:
+    oversized_bytes = f"---\ntitle: {'x' * (MAX_FRONTMATTER_BYTES + 1)}\n---\n"
+    with pytest.raises(FileFormatError, match=str(MAX_FRONTMATTER_BYTES)):
+        card_from_text(oversized_bytes)
+
+    oversized_lines = (
+        "---\n" + "id: task-0001\n" * (MAX_FRONTMATTER_LINES + 1) + "---\n"
+    )
+    with pytest.raises(FileFormatError, match=str(MAX_FRONTMATTER_LINES)):
+        card_from_text(oversized_lines)
+
+    # A valid card whose Markdown body exceeds MAX_FRONTMATTER_BYTES and contains
+    # `---`, `&anchor`, `*alias`, and deep brackets still loads cleanly.
+    body = ("&a *a [[[[[[[[[ ]]]]]]]]]\n---\n" * 80_000).strip()
+    assert len(body.encode("utf-8")) > MAX_FRONTMATTER_BYTES
+    large_card = make_card(body=body)
+    assert card_from_text(card_to_text(large_card)) == large_card
+
+
+@pytest.mark.parametrize("title", ["&anchor-looking", "*alias-looking", "A & B * C"])
+def test_titles_with_anchor_or_alias_characters_round_trip(title: str) -> None:
+    card = make_card(title=title)
+    assert card_from_text(card_to_text(card)) == card

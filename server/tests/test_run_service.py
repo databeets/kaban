@@ -10,6 +10,7 @@ import pytest
 
 from kaban.board_service import (
     BoardService,
+    ConflictError,
     ForbiddenError,
     InvalidError,
     NotFoundError,
@@ -286,7 +287,7 @@ class CardWriteFails(MarkdownStore):
         super().save_card(card)
 
 
-def test_a_failed_card_write_leaves_the_run_failed_and_the_card_in_its_lane(
+def test_a_failed_card_write_rolls_back_the_run_and_emits_nothing(
     tmp_path: Path,
 ) -> None:
     store = CardWriteFails(tmp_path)
@@ -296,27 +297,78 @@ def test_a_failed_card_write_leaves_the_run_failed_and_the_card_in_its_lane(
     card = run(service.create_card("alpha", NewCard(title="T"), OWNER))
     card = run(service.move_card("alpha", card.id, "propose", OWNER))
     run(service.claim_run("alpha", card.id, 2, DISPATCHER))
+    runs_file = tmp_path / f"boards/alpha/cards/{card.id}.runs.jsonl"
+    runs_before = runs_file.read_bytes()
     listener = hub.subscribe()
     store.fail_next_card = True
     with pytest.raises(OSError):
         run(service.move_card("alpha", card.id, "inbox", OWNER))
     in_memory = store.get_runs("alpha", card.id).get("r1")
-    assert in_memory is not None and in_memory.state == "failed"
-    runs_file = tmp_path / f"boards/alpha/cards/{card.id}.runs.jsonl"
+    assert in_memory is not None and in_memory.state == "claimed"
+    assert in_memory.end_reason is None
+    assert runs_file.read_bytes() == runs_before
     on_disk = json.loads(runs_file.read_text())
-    assert (on_disk["state"], on_disk["end_reason"]) == ("failed", "card-moved")
+    assert (on_disk["state"], on_disk["end_reason"]) == ("claimed", None)
     assert service.get_card("alpha", card.id).lane == "propose"
-    (event,) = drain(listener)
-    assert isinstance(event, RunChanged) and event.state == "failed"
-    # A restart accepts both files; the visit keeps its failed run.
+    assert drain(listener) == []
+    # A restart accepts both files; the visit keeps its open run.
     reloaded = MarkdownStore(tmp_path)
     reloaded_card = reloaded.get_card("alpha", card.id)
     assert reloaded_card is not None and reloaded_card.lane == "propose"
     visit = reloaded.get_runs("alpha", card.id).run_for(reloaded_card.lane_revision)
-    assert visit is not None and visit.state == "failed"
-    # The move can simply be repeated.
+    assert visit is not None and visit.state == "claimed"
+    # Retrying the move succeeds, ends the run, and publishes both events.
     moved = run(service.move_card("alpha", card.id, "inbox", OWNER))
     assert moved.lane == "inbox"
+    ended = store.get_runs("alpha", card.id).get("r1")
+    assert ended is not None and (ended.state, ended.end_reason) == (
+        "failed",
+        "card-moved",
+    )
+    first, second = drain(listener)
+    assert isinstance(first, RunChanged) and first.state == "failed"
+    assert isinstance(second, Event) and second.lane == "inbox"
+
+
+class CardChangesAfterRunsSave(MarkdownStore):
+    """Simulates a hand edit to the card file right after runs are written."""
+
+    corrupt_on_runs_save = False
+
+    def save_runs(self, board: str, card_id: str, history: RunHistory) -> None:
+        super().save_runs(board, card_id, history)
+        if self.corrupt_on_runs_save:
+            self.corrupt_on_runs_save = False
+            path = self._card_path(board, card_id)
+            path.write_text(
+                path.read_text(encoding="utf-8").replace("title: T", "title: Hand"),
+                encoding="utf-8",
+            )
+
+
+def test_card_file_changed_during_move_rolls_back_the_run_and_emits_nothing(
+    tmp_path: Path,
+) -> None:
+    store = CardChangesAfterRunsSave(tmp_path)
+    hub = EventHub()
+    service = BoardService(store, hub, EventIdGenerator())
+    run(service.create_board("alpha", "Alpha", actor=OWNER))
+    card = run(service.create_card("alpha", NewCard(title="T"), OWNER))
+    card = run(service.move_card("alpha", card.id, "propose", OWNER))
+    run(service.claim_run("alpha", card.id, 2, DISPATCHER))
+    runs_file = tmp_path / f"boards/alpha/cards/{card.id}.runs.jsonl"
+    runs_before = runs_file.read_bytes()
+    listener = hub.subscribe()
+    store.corrupt_on_runs_save = True
+    with pytest.raises(ConflictError):
+        run(service.move_card("alpha", card.id, "inbox", OWNER))
+    in_memory = store.get_runs("alpha", card.id).get("r1")
+    assert in_memory is not None and in_memory.state == "claimed"
+    assert in_memory.end_reason is None
+    assert runs_file.read_bytes() == runs_before
+    assert service.get_card("alpha", card.id).lane == "propose"
+    assert "title: Hand" in (tmp_path / f"boards/alpha/cards/{card.id}.md").read_text()
+    assert drain(listener) == []
 
 
 def test_memory_store_is_still_a_store() -> None:

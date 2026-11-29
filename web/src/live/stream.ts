@@ -307,19 +307,27 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
     };
   }
 
-  // Lost: try at once. Live: the connection may be dead without the browser knowing (the machine
-  // slept, the network changed), so open a fresh one; opening re-reads everything.
-  const retryIfLost = () => {
+  // Lost: try at once. Live on wake/online: the connection may be dead without the browser knowing
+  // (the machine slept, the network changed), so open a fresh one; opening re-reads everything.
+  const reopenIfLostOrLive = () => {
     if (!running) return;
     if (connection.state === "lost" || connection.state === "live") open();
   };
   const onOnline = () => {
-    retryIfLost();
+    reopenIfLostOrLive();
   };
+  // Becoming visible while healthy must not tear down a working stream; reconnect only if the
+  // stream is already lost or has gone silent past the ping timeout while hidden.
   const onVisibility = () => {
-    if (deps.isVisible?.() ?? true) {
-      lastLook = deps.now();
-      retryIfLost();
+    if (!(deps.isVisible?.() ?? true)) return;
+    const current = deps.now();
+    lastLook = current;
+    if (!running) return;
+    if (
+      connection.state === "lost" ||
+      (connection.state === "live" && pinged && current - lastMessageAt >= SILENCE_LIMIT_MS)
+    ) {
+      open();
     }
   };
 
@@ -353,7 +361,7 @@ export function createStream(deps: StreamDeps, handlers: StreamHandlers): Stream
         // A hidden page's timers are slowed by the browser to about one a minute: that gap is not
         // a sleep. Becoming visible is what reopens the stream then.
         const visibleNow = deps.isVisible?.() ?? true;
-        if (gap > WAKE_GAP_MS && visibleNow) retryIfLost();
+        if (gap > WAKE_GAP_MS && visibleNow) reopenIfLostOrLive();
         // A live stream that says nothing for too long may be dead without the browser knowing.
         // A hidden page does not judge: becoming visible opens a fresh stream.
         if (

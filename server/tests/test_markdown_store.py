@@ -1,3 +1,6 @@
+import errno
+import os
+import stat
 from dataclasses import replace
 from pathlib import Path
 
@@ -8,6 +11,8 @@ from kaban.frontmatter import FileFormatError, card_to_text
 from kaban.markdown_store import MarkdownStore
 from kaban.models import Board, Card, StoreError
 from kaban.store import make_store
+from kaban.workflow import DEFAULT_WORKFLOW, parse_workflow
+from tests.workflow_helpers import document_review
 
 STAMP = "2026-11-27T18:02:11Z"
 
@@ -190,3 +195,120 @@ def test_board_folder_with_an_invalid_key_stops_the_start(tmp_path: Path) -> Non
     (tmp_path / "boards" / "alpha").rename(tmp_path / "boards" / "Alpha-1")
     with pytest.raises(StoreError):
         MarkdownStore(tmp_path)
+
+
+def test_save_board_writes_atomically_and_syncs_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replaced: list[tuple[Path, Path]] = []
+    synced_dirs: list[Path] = []
+    real_replace = os.replace
+
+    def spy_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        src_path = Path(src)
+        assert src_path.name == ".board.md.tmp"
+        replaced.append((src_path, Path(dst)))
+        real_replace(src, dst)
+
+    from kaban import markdown_store as store_module
+
+    real_sync_dir = store_module._sync_dir
+
+    def spy_sync_dir(directory: Path) -> None:
+        synced_dirs.append(directory)
+        real_sync_dir(directory)
+
+    monkeypatch.setattr(os, "replace", spy_replace)
+    monkeypatch.setattr(store_module, "_sync_dir", spy_sync_dir)
+
+    store = MarkdownStore(tmp_path)
+    store.save_board(board("alpha"))
+    board_dir = tmp_path / "boards" / "alpha"
+    assert replaced == [(board_dir / ".board.md.tmp", board_dir / "board.md")]
+    assert not (board_dir / ".board.md.tmp").exists()
+    assert board_dir in synced_dirs
+    assert (tmp_path / "boards") in synced_dirs
+    assert MarkdownStore(tmp_path).get_board("alpha") == board("alpha")
+
+
+def test_failed_new_board_cleans_up_directory_so_startup_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = MarkdownStore(tmp_path)
+    real_replace = os.replace
+
+    def fail_board_replace(
+        src: str | os.PathLike[str], dst: str | os.PathLike[str]
+    ) -> None:
+        if Path(dst).name == "board.md":
+            raise OSError("disk full")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_board_replace)
+    with pytest.raises(OSError, match="disk full"):
+        store.save_board(board("alpha"))
+    assert not (tmp_path / "boards" / "alpha").exists()
+    assert store.get_board("alpha") is None
+    assert MarkdownStore(tmp_path).list_boards() == []
+
+    docs = parse_workflow(document_review())
+    with pytest.raises(OSError, match="disk full"):
+        store.save_board(board("docs"), docs)
+    assert not (tmp_path / "boards" / "docs").exists()
+    assert store.get_board("docs") is None
+    assert store.get_workflow("docs") is DEFAULT_WORKFLOW
+    assert MarkdownStore(tmp_path).list_boards() == []
+
+
+def test_failed_existing_board_save_preserves_old_board_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = MarkdownStore(tmp_path)
+    store.save_board(board("alpha"))
+    board_path = tmp_path / "boards" / "alpha" / "board.md"
+    before = board_path.read_bytes()
+
+    def fail_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(OSError, match="disk full"):
+        store.save_board(replace(board("alpha"), name="Updated"))
+    assert board_path.read_bytes() == before
+    assert not (board_path.parent / ".board.md.tmp").exists()
+    assert store.get_board("alpha") == board("alpha")
+
+
+def test_sync_dir_ignores_unsupported_filesystem_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_fsync = os.fsync
+
+    def fail_dir_fsync(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "Invalid argument")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_dir_fsync)
+    docs = parse_workflow(document_review())
+    store = MarkdownStore(tmp_path)
+    store.save_board(board("docs"), docs)
+    store.save_workflow("docs", DEFAULT_WORKFLOW)
+    store.save_card(card("task-0001", board_key="docs", lane="inbox"))
+    store.save_card(
+        replace(card("task-0001", board_key="docs", lane="inbox"), revision=2)
+    )
+    reloaded = MarkdownStore(tmp_path)
+    assert reloaded.get_board("docs") == board("docs")
+    reloaded_card = reloaded.get_card("docs", "task-0001")
+    assert reloaded_card is not None and reloaded_card.revision == 2
+
+
+def test_leftover_board_temporary_file_is_removed_at_start(tmp_path: Path) -> None:
+    store = MarkdownStore(tmp_path)
+    store.save_board(board("alpha"))
+    leftover = tmp_path / "boards" / "alpha" / ".board.md.tmp"
+    leftover.write_text("half a board", encoding="utf-8")
+    reloaded = MarkdownStore(tmp_path)
+    assert not leftover.exists()
+    assert reloaded.get_board("alpha") == board("alpha")

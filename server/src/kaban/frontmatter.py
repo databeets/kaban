@@ -8,6 +8,12 @@ from kaban.models import Board, Card, InvalidValue, StoreError, check_timestamp
 
 FrontmatterValue = str | int | float | list[str]
 
+# Bounds on frontmatter parsing: big enough for any card creatable via the
+# 1 MiB HTTP body limit, while stopping oversized files and deep nesting fast.
+MAX_FRONTMATTER_BYTES = 2_097_152
+MAX_FRONTMATTER_LINES = 100_000
+MAX_FRONTMATTER_DEPTH = 8
+
 
 class FileFormatError(StoreError):
     """A file does not have the format this server writes."""
@@ -137,22 +143,63 @@ def _join(data: dict[str, FrontmatterValue], body: str) -> str:
 
 def _split(text: str) -> tuple[dict[str, Any], str]:
     """Split a file into its frontmatter mapping and its body."""
-    lines = text.split("\n")
+    lines = text.split("\n", MAX_FRONTMATTER_LINES + 2)
     if lines[0] != "---":
         raise FileFormatError("the file does not start with ---")
     try:
         end = lines.index("---", 1)
     except ValueError:
+        if len(lines) > MAX_FRONTMATTER_LINES + 2:
+            raise FileFormatError(
+                f"the frontmatter is longer than {MAX_FRONTMATTER_LINES} lines"
+            ) from None
         raise FileFormatError("the frontmatter has no closing ---") from None
+    if end - 1 > MAX_FRONTMATTER_LINES:
+        raise FileFormatError(
+            f"the frontmatter is longer than {MAX_FRONTMATTER_LINES} lines"
+        )
+    frontmatter = "\n".join(lines[1:end])
+    if len(frontmatter.encode("utf-8", errors="surrogatepass")) > MAX_FRONTMATTER_BYTES:
+        raise FileFormatError(
+            f"the frontmatter is larger than {MAX_FRONTMATTER_BYTES} bytes"
+        )
+    _check_yaml_safety(frontmatter)
     try:
-        data = yaml.safe_load("\n".join(lines[1:end]))
-    except yaml.YAMLError as error:
+        data = yaml.safe_load(frontmatter)
+    except (yaml.YAMLError, ValueError) as error:
         raise FileFormatError(f"the frontmatter is not valid YAML: {error}") from error
     if not isinstance(data, dict):
         raise FileFormatError("the frontmatter is not a mapping")
     body = "\n".join(lines[end + 1 :])
     body = body.removeprefix("\n").removesuffix("\n")
     return data, body
+
+
+def _check_yaml_safety(frontmatter: str) -> None:
+    """Reject YAML anchors, aliases, multiple documents, and excessive nesting."""
+    depth = 0
+    documents = 0
+    try:
+        for event in yaml.parse(frontmatter, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                if documents > 1:
+                    raise FileFormatError("the frontmatter must hold one YAML document")
+            elif isinstance(event, yaml.AliasEvent):
+                raise FileFormatError("the frontmatter must not contain YAML aliases")
+            elif isinstance(event, yaml.NodeEvent) and event.anchor is not None:
+                raise FileFormatError("the frontmatter must not contain YAML anchors")
+            elif isinstance(event, yaml.CollectionStartEvent):
+                depth += 1
+                if depth > MAX_FRONTMATTER_DEPTH:
+                    raise FileFormatError(
+                        "the frontmatter is nested more than "
+                        f"{MAX_FRONTMATTER_DEPTH} levels deep"
+                    )
+            elif isinstance(event, yaml.CollectionEndEvent):
+                depth -= 1
+    except yaml.YAMLError as error:
+        raise FileFormatError(f"the frontmatter is not valid YAML: {error}") from error
 
 
 def _required_str(data: dict[str, Any], key: str) -> str:

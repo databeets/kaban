@@ -1,6 +1,7 @@
 """The operations on boards and cards. Every write runs under one lock."""
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -404,20 +405,24 @@ class BoardService:
     async def _move_ending_run(
         self, moved: Card, ending: tuple[RunHistory, Run], actor: str
     ) -> None:
-        """Write the ended run, then the moved card; publish the run's end.
+        """Write the ended run, then the moved card; publish only if both succeed.
 
         The runs file goes first: a crash between the two writes leaves the run
         `failed` and the card in its lane, which a restart accepts and which
-        never lets the same visit run twice. If the card write fails, the run
-        has ended all the same (the store holds what it wrote), so its event is
-        still published before the error goes on.
+        never lets the same visit run twice. If saving the card fails in-process,
+        the runs file is rolled back before the error propagates, and no event
+        is published unless both writes succeed.
         """
+        prior = self._store.get_runs(moved.board, moved.id)
         history, run = ending
         await self._save_runs(moved.board, moved.id, history)
         try:
             await self._save_card(moved)
-        finally:
-            self._publish_run(run, at=moved.updated, actor=actor)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await self._save_runs(moved.board, moved.id, prior)
+            raise
+        self._publish_run(run, at=moved.updated, actor=actor)
 
     async def replace_workflow(
         self, board: str, workflow: Workflow, actor: ActorClaim

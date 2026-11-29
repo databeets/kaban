@@ -340,15 +340,20 @@ describe("both kinds of event reach the handler", () => {
 });
 
 describe("a connection that may be dead without the browser knowing", () => {
-  test("coming back online or visible while live opens a fresh stream", () => {
-    const { stream, sources, windowTarget, documentTarget } = setup();
+  test("coming back online while live opens a fresh stream; becoming visible while healthy does not", () => {
+    const { stream, sources, windowTarget, documentTarget, handlers } = setup();
     stream.start();
     sources[0]?.open();
+    expect(handlers.opens).toBe(1);
     windowTarget.dispatchEvent(new Event("online"));
     expect(sources).toHaveLength(2);
     expect(sources[0]?.closed).toBe(true);
+    sources[1]?.open();
+    expect(handlers.opens).toBe(2);
     documentTarget.dispatchEvent(new Event("visibilitychange"));
-    expect(sources).toHaveLength(3);
+    expect(sources).toHaveLength(2);
+    expect(sources[1]?.closed).toBe(false);
+    expect(handlers.opens).toBe(2);
   });
 
   test("a long gap between two looks (the machine slept) opens a fresh stream", () => {
@@ -365,10 +370,45 @@ describe("a connection that may be dead without the browser knowing", () => {
 });
 
 describe("a hidden page", () => {
-  test("a timer gap alone never reopens the stream; becoming visible does, once", () => {
+  test("a healthy hidden page with pings never reopens on timer gaps or tab switches", () => {
+    const { stream, sources, documentTarget, handlers } = setup();
+    stream.start();
+    sources[0]?.open();
+    // Repeated quick tab switches (before and after pings arrive) keep the healthy stream.
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      visible.value = false;
+      documentTarget.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersByTime(2_000);
+      visible.value = true;
+      documentTarget.dispatchEvent(new Event("visibilitychange"));
+    }
+    expect(sources).toHaveLength(1);
+    expect(handlers.opens).toBe(1);
+
+    // Even after 10 minutes hidden with pings still arriving, becoming visible keeps the stream.
+    visible.value = false;
+    documentTarget.dispatchEvent(new Event("visibilitychange"));
+    for (let minute = 0; minute < 10; minute += 1) {
+      vi.setSystemTime(Date.now() + 60_000);
+      vi.advanceTimersByTime(5_000);
+      sources[0]?.send(PING, "stream.ping");
+    }
+    expect(sources).toHaveLength(1);
+    visible.value = true;
+    documentTarget.dispatchEvent(new Event("visibilitychange"));
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.closed).toBe(false);
+    expect(handlers.opens).toBe(1);
+    // The gap it saw while hidden is not counted again once visible.
+    vi.advanceTimersByTime(5_000);
+    expect(sources).toHaveLength(1);
+  });
+
+  test("a timer gap alone never reopens the stream; becoming visible after silence does, once", () => {
     const { stream, sources, documentTarget } = setup();
     stream.start();
     sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
     visible.value = false;
     documentTarget.dispatchEvent(new Event("visibilitychange"));
     // A hidden tab's timers run about once a minute: every tick looks like a long gap.
@@ -618,10 +658,11 @@ describe("a silent stream counts as lost", () => {
     expect(states.at(-1)?.state).toBe("lost");
   });
 
-  test("a hidden page stays live and opens nothing; becoming visible reopens", () => {
+  test("a hidden page stays live and opens nothing; becoming visible after silence reopens", () => {
     const { stream, sources, states, documentTarget } = setup();
     stream.start();
     sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
     visible.value = false;
     documentTarget.dispatchEvent(new Event("visibilitychange"));
     vi.advanceTimersByTime(60_000);

@@ -362,3 +362,27 @@ describe("a stream that goes silent without closing", () => {
     expect(server.callsOf("listCards").length).toBeGreaterThan(listsBefore);
   });
 });
+
+describe("switching browser tabs while healthy", () => {
+  afterEach(() => {
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  });
+
+  test("keeps the live stream open and triggers no API storm on return", async () => {
+    const { server, page } = await open([makeCard({ id: A })], ["alpha", "beta"]);
+    await settle(8);
+    act(() => {
+      page.source().ping();
+    });
+    const callsBefore = server.calls.length;
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle(8);
+    expect(page.sources).toHaveLength(1);
+    expect(page.sources[0]?.closed).toBe(false);
+    expect(indicator()).toBe("Live");
+    expect(server.calls.length).toBe(callsBefore);
+  });
+});
