@@ -10,8 +10,15 @@ import { useFeedback } from "../ui/notices";
 import type { WorkflowEntries, WorkflowStore } from "../workflow/store";
 import type { LaneSlug, Workflow } from "../workflow/types";
 import { Entry } from "./Entry";
-import { GROUP_NAMES, askedStillHolds, decisionBoards, entryKey, entrySelector } from "./model";
-import type { Asked } from "./model";
+import {
+  GROUP_NAMES,
+  askedStillHolds,
+  notYetShown,
+  decisionBoards,
+  entryKey,
+  entrySelector,
+} from "./model";
+import type { Asked, Decided } from "./model";
 import { useOverview } from "./useOverview";
 
 /** The element of the page's heading, which takes the focus when nothing else on the page can. */
@@ -107,6 +114,18 @@ export function OverviewPage({
   );
   /** Decisions in flight, by entry key. */
   const [pending, setPending] = useState<Record<string, true>>({});
+  /**
+   * Decisions whose move succeeded while the list still shows the card as it was: their buttons
+   * stay disabled until an answer shows the card changed or gone, so a second click cannot send
+   * the old revision again.
+   */
+  const [decided, setDecided] = useState<Record<string, Decided>>({});
+  const [decidedFor, setDecidedFor] = useState(answer);
+  if (decidedFor !== answer) {
+    setDecidedFor(answer);
+    const kept = notYetShown(decided, answer);
+    if (Object.keys(kept).length !== Object.keys(decided).length) setDecided(kept);
+  }
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -203,10 +222,18 @@ export function OverviewPage({
     focusEntryOrHeading(before.board, before.id);
   }, [panelFor]);
 
+  /** The entry still shows the card as it was before a decision on it succeeded. */
+  const awaitsList = (entry: OverviewEntry): boolean => {
+    const was = decided[entryKey(entry.card.board, entry.card.id)];
+    return (
+      was !== undefined && was.revision === entry.card.revision && was.lane === entry.card.lane
+    );
+  };
+
   const start = (entry: OverviewEntry, to: LaneSlug, workflow: Workflow) => {
     const { card } = entry;
     const key = entryKey(card.board, card.id);
-    if (locked || pending[key] === true) return;
+    if (locked || pending[key] === true || awaitsList(entry)) return;
     setPending((current) => ({ ...current, [key]: true }));
     void client.moveCard(card.board, card.id, to, card.revision).then((result) => {
       if (!alive.current) return;
@@ -217,6 +244,10 @@ export function OverviewPage({
       });
       const outcome = moveOutcome(card.id, result, addressAdvice);
       if (outcome.ok) {
+        setDecided((current) => ({
+          ...current,
+          [key]: { revision: card.revision, lane: card.lane },
+        }));
         const name = workflow.lanes.find((lane) => lane.slug === to)?.name ?? to;
         announce(movedText(card.id, name));
         request();
@@ -351,7 +382,7 @@ export function OverviewPage({
                             <Decisions
                               entry={entry}
                               workflow={workflowEntries[card.board]?.workflow ?? null}
-                              disabled={locked || pending[key] === true}
+                              disabled={locked || pending[key] === true || awaitsList(entry)}
                               onDecide={(to, button) => {
                                 decide(entry, to, button);
                               }}

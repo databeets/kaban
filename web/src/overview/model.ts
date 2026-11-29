@@ -76,3 +76,32 @@ export function askedStillHolds(asked: Asked, answer: Overview | null): boolean 
     entry !== undefined && entry.card.lane === asked.from && entry.card.revision === asked.revision
   );
 }
+
+/** A decision whose move succeeded: the card as its entry showed it when the decision was made. */
+export interface Decided {
+  revision: number;
+  lane: LaneSlug;
+}
+
+/**
+ * The decisions the answer does not reflect yet: those whose card it still shows at the revision
+ * and in the lane the entry had. The others are dropped (the card changed, or its entry is gone).
+ */
+export function notYetShown(
+  decided: Readonly<Record<string, Decided>>,
+  answer: Overview | null,
+): Record<string, Decided> {
+  const kept: Record<string, Decided> = {};
+  for (const [key, was] of Object.entries(decided)) {
+    const slash = key.indexOf("/");
+    const entry = findEntry(answer, key.slice(0, slash), key.slice(slash + 1));
+    if (
+      entry !== undefined &&
+      entry.card.revision === was.revision &&
+      entry.card.lane === was.lane
+    ) {
+      kept[key] = was;
+    }
+  }
+  return kept;
+}

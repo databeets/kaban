@@ -505,6 +505,32 @@ describe("decisions in the list", () => {
     await settle(6);
   });
 
+  test("after a decision succeeded, its buttons stay disabled until the list shows the change", async () => {
+    const server = servers([onBuild(N, "needs-input", { previous_lane: "propose" })]);
+    const page = await open(server);
+    const computed = server.overview.bind(server);
+    // The next answer is still the list as it was before the move.
+    const stale = computed();
+    server.overview = () => stale;
+    await userEvent.click(screen.getByRole("button", { name: `Move ${N} to Propose` }));
+    await settle(6);
+    expect(server.count("moveCard")).toBe(1);
+    await later(() => {
+      expect(server.count("getOverview")).toBe(2);
+    });
+    await settle(4);
+    const archive = screen.getByRole<HTMLButtonElement>("button", { name: `Move ${N} to Archive` });
+    expect(archive.disabled).toBe(true);
+    await userEvent.click(archive);
+    expect(server.count("moveCard")).toBe(1);
+    // An answer in which the card has moved on: the entry goes with it.
+    server.overview = computed;
+    await page.deliver(server.commentElsewhere(N, "later"));
+    await later(() => {
+      expect(queryEntryIn("Waiting on me", N)).toBeNull();
+    });
+  });
+
   test("the card changed while confirming: the confirmation closes, nothing is sent", async () => {
     const server = servers([onBuild(A, "approve")]);
     server.lastEventId = "evt-0";
