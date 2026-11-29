@@ -53,6 +53,7 @@ export function Composer({
     (values.source.trim() !== "" ? 1 : 0) +
     (values.dependsOn.length > 0 ? 1 : 0);
   const title = useRef<HTMLInputElement>(null);
+  const bodyInput = useRef<HTMLTextAreaElement>(null);
 
   const form = useRef<HTMLFormElement>(null);
   const controls = () =>
@@ -88,9 +89,7 @@ export function Composer({
       ? {}
       : { "aria-invalid": true as const, "aria-describedby": id(`${name}-error`) };
 
-  const onSubmit = (event: FormEvent) => {
-    // Never a native submission: the policy forbids it, and the page must not navigate.
-    event.preventDefault();
+  const submit = () => {
     if (busy || locked) return;
     const built = buildCreateRequest(values);
     if (!built.ok) {
@@ -99,10 +98,11 @@ export function Composer({
         errors: built.errors,
         openMore: built.errors.repo !== undefined || built.errors.source !== undefined,
       });
-      const first = (["title", "dutyName", "goal", "repo", "source"] as const).find(
+      const first = (["title", "body", "dutyName", "goal", "repo", "source"] as const).find(
         (name) => built.errors[name] !== undefined,
       );
       if (first === "title") title.current?.focus();
+      else if (first === "body") bodyInput.current?.focus();
       return;
     }
     // The fields are cleared at once, so what is typed while the answer is awaited is the next
@@ -122,6 +122,12 @@ export function Composer({
       // Named by its title: the form may already hold the next card by now.
       notify(`Could not add "${isolate(built.body.title)}": ${failureText(result)}${advice}`);
     });
+  };
+
+  const onSubmit = (event: FormEvent) => {
+    // Never a native submission: the policy forbids it, and the page must not navigate.
+    event.preventDefault();
+    submit();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
@@ -165,6 +171,31 @@ export function Composer({
               set("title", event.target.value);
             }}
             {...errorProps("title")}
+          />
+        </Row>
+        <Row
+          label="Description"
+          htmlFor={id("body")}
+          error={errors.body}
+          errorId={id("body-error")}
+        >
+          <textarea
+            id={id("body")}
+            ref={bodyInput}
+            rows={3}
+            spellCheck
+            placeholder="Optional description (Markdown)"
+            value={values.body}
+            onChange={(event) => {
+              set("body", event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+            {...errorProps("body")}
           />
         </Row>
         <Row label="Type" htmlFor={id("type")} errorId="" half>

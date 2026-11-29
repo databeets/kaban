@@ -15,6 +15,7 @@ import type {
   Overview,
   OverviewEntry,
   OverviewGroupId,
+  Run,
   RunChangedEvent,
   StreamEvent,
   WorkflowReplacedEvent,
@@ -78,6 +79,7 @@ type Kind =
   | "getWorkflow"
   | "listComments"
   | "addComment"
+  | "listRuns"
   | "getOverview";
 
 export interface Call {
@@ -314,6 +316,13 @@ export class FakeServer {
     };
   }
 
+  /** The runs of each card by id, newest first. */
+  runs: Record<string, Run[]> = {};
+
+  runsOf(id: string): Run[] {
+    return this.runs[id] ?? [];
+  }
+
   /** Changes a card's run as a dispatcher would, returning the `run.changed` event. */
   runElsewhere(id: string, run: CardRun | null): RunChangedEvent {
     const card = this.cards.find((candidate) => candidate.id === id);
@@ -381,7 +390,8 @@ export class FakeServer {
           depends_on: fields.depends_on ?? [],
         });
         this.cards.push(card);
-        return { ok: true, value: { ...card, body: "" } };
+        if (fields.body !== undefined) this.bodies[id] = fields.body;
+        return { ok: true, value: { ...card, body: fields.body ?? "" } };
       });
     },
     moveCard: (board, id, lane, revision) => {
@@ -431,6 +441,15 @@ export class FakeServer {
     listComments: (board, id) => this.commentCalls.listComments(board, id),
     addComment: (board, id, text, answers) =>
       this.commentCalls.addComment(board, id, text, answers),
+    listRuns: (board, id) => {
+      this.calls.push({ kind: "listRuns", board, id });
+      return this.answer("listRuns", () => {
+        if (!this.cards.some((card) => card.id === id && card.board === board)) {
+          return { ok: false, kind: "refused", status: 404, error: "card not found" };
+        }
+        return { ok: true, value: this.runsOf(id).map((run) => ({ ...run })) };
+      });
+    },
     editCard: (board, id, fields) => {
       this.calls.push({ kind: "editCard", board, id, revision: fields.revision, body: fields });
       return this.answer("editCard", () => {

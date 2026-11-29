@@ -172,6 +172,61 @@ describe("the create request", () => {
     const form = screen.getByRole("form", { name: "New card" });
     expect(fireEvent.submit(form)).toBe(false);
   });
+
+  test("description sends body when non-empty, clears both fields, and keeps focus on Title", async () => {
+    const { server, user } = await openComposer();
+    const description = screen.getByLabelText<HTMLTextAreaElement>("Description");
+    await user.type(title(), "Write migration guide");
+    await user.type(description, "## Steps{Enter}- First step");
+    await user.click(screen.getByRole("button", { name: "Add card" }));
+    await settle();
+    expect(sent(server)).toEqual([
+      { title: "Write migration guide", body: "## Steps\n- First step" },
+    ]);
+    expect(title().value).toBe("");
+    expect(description.value).toBe("");
+    expect(document.activeElement).toBe(title());
+  });
+
+  test("whitespace-only description omits body from the create request", async () => {
+    const { server, user } = await openComposer();
+    await user.type(title(), "Quick task");
+    await user.type(screen.getByLabelText("Description"), "   {Enter}  ");
+    await user.click(screen.getByRole("button", { name: "Add card" }));
+    await settle();
+    expect(sent(server)).toEqual([{ title: "Quick task" }]);
+  });
+
+  test("Control with Enter in Description submits the card", async () => {
+    const { server, user } = await openComposer();
+    await user.type(title(), "Shortcut task");
+    await user.type(screen.getByLabelText("Description"), "Details{Control>}{Enter}{/Control}");
+    await settle();
+    expect(sent(server)).toEqual([{ title: "Shortcut task", body: "Details" }]);
+  });
+
+  test("a control character in Description is rejected and sends nothing", async () => {
+    const { server, user } = await openComposer();
+    await user.type(title(), "Has bad char");
+    const description = screen.getByLabelText("Description");
+    await user.click(description);
+    await user.paste("line\u0007bell");
+    await user.click(screen.getByRole("button", { name: "Add card" }));
+    expect(description.getAttribute("aria-invalid")).toBe("true");
+    expect(server.count("createCard")).toBe(0);
+  });
+
+  test("a failed create restores both Title and Description", async () => {
+    const { server, user } = await openComposer();
+    server.failNext("createCard", { ok: false, kind: "unreachable" });
+    const description = screen.getByLabelText<HTMLTextAreaElement>("Description");
+    await user.type(title(), "Retry me");
+    await user.type(description, "Keep this text");
+    await user.click(screen.getByRole("button", { name: "Add card" }));
+    await settle(6);
+    expect(title().value).toBe("Retry me");
+    expect(description.value).toBe("Keep this text");
+  });
 });
 
 describe("input is checked before sending", () => {

@@ -7,6 +7,7 @@ import { formatStamp, relativeTime } from "../board/format";
 import { useFeedback } from "../ui/notices";
 import { ANSWERED_ELSEWHERE_MESSAGE, answeredQuestions } from "./comments";
 import type { FieldState, SendNotice, Target } from "./comments";
+import { MarkdownView } from "./MarkdownView";
 import type { PanelComments } from "./useComments";
 
 /** The lane a card can be sent back to together with an answer, by its slug and its name. */
@@ -217,7 +218,9 @@ export function CommentsSection({
             {formatStamp(comment.created)}
           </time>
         </div>
-        <p className="cm-text">{comment.text}</p>
+        <div className="cm-text">
+          <MarkdownView text={comment.text} />
+        </div>
         {open ? (
           <div className="cm-open-row">
             <span className="cm-open">Open question</span>

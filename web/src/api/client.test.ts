@@ -559,3 +559,51 @@ describe("a card's run", () => {
     expect((await listed({ ...card, run: { ...run, state: "paused" } }))?.run).toBeNull();
   });
 });
+
+describe("listing a card's runs", () => {
+  const fullRun = {
+    id: "r2",
+    board: "alpha",
+    card: "task-0001",
+    lane: "implement",
+    lane_revision: 3,
+    state: "done",
+    skill: "implement-change",
+    runner: "coder-1",
+    claimed_by: "dispatcher",
+    reporter: "coder-1",
+    claimed: "2026-01-01T00:00:00Z",
+    started: "2026-01-01T00:00:10Z",
+    ended: "2026-01-01T00:02:10Z",
+    end_reason: "reported",
+    ended_by: "coder-1",
+    cost_usd: 0.42,
+    question: null,
+    note: "All tests pass.",
+  };
+
+  test("GETs the runs route and parses full run records", async () => {
+    const { client, calls } = setup(() => Promise.resolve(reply(200, { runs: [fullRun] })));
+    const result = await client.listRuns("alpha", "task-0001");
+    expect(calls[0]?.path).toBe("/api/v1/boards/alpha/cards/task-0001/runs");
+    expect(calls[0]?.init.method).toBe("GET");
+    expect(result).toEqual({ ok: true, value: [fullRun] });
+  });
+
+  test("rejects malformed run payloads as unreachable and 404 as refused", async () => {
+    const badState = setup(() =>
+      Promise.resolve(reply(200, { runs: [{ ...fullRun, state: "bogus" }] })),
+    );
+    expect(await badState.client.listRuns("alpha", "task-0001")).toEqual({
+      ok: false,
+      kind: "unreachable",
+    });
+    const missing = setup(() => Promise.resolve(reply(404, { error: "card not found" })));
+    expect(await missing.client.listRuns("alpha", "task-0001")).toEqual({
+      ok: false,
+      kind: "refused",
+      status: 404,
+      error: "card not found",
+    });
+  });
+});

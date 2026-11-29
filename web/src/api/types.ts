@@ -154,6 +154,7 @@ export interface BoardCreate {
 export interface CardCreate {
   title: string;
   actor: string;
+  body?: string;
   type?: string;
   goal?: string;
   impact?: number;
@@ -249,10 +250,11 @@ export const boardCreateRequired: readonly (keyof BoardCreate)[] = ["key", "name
 /** Keys of the server's board create schema that this app never sends: the workflow to give it. */
 export const boardCreateUnused: readonly string[] = ["workflow"];
 
-/** The request body schema also lists `body`, `change`, `ai_budget_usd` and `external_ref`. */
+/** The request body schema also lists `change`, `ai_budget_usd` and `external_ref`. */
 export const cardCreateFields: Record<keyof CardCreate, readonly JsonType[]> = {
   title: ["string"],
   actor: ["string"],
+  body: ["string"],
   type: ["string", "null"],
   goal: ["string", "null"],
   impact: ["integer", "null"],
@@ -263,12 +265,7 @@ export const cardCreateFields: Record<keyof CardCreate, readonly JsonType[]> = {
 };
 export const cardCreateRequired: readonly (keyof CardCreate)[] = ["title", "actor"];
 /** Keys of the server's create schema that this app never sends. */
-export const cardCreateUnused: readonly string[] = [
-  "body",
-  "change",
-  "ai_budget_usd",
-  "external_ref",
-];
+export const cardCreateUnused: readonly string[] = ["change", "ai_budget_usd", "external_ref"];
 
 export const cardMoveFields: Record<keyof CardMove, readonly JsonType[]> = {
   lane: ["string"],
@@ -285,7 +282,6 @@ export const cardMoveUnused: readonly string[] = ["lane_revision"];
  */
 export const unusedRoutes: readonly [string, string][] = [
   ["/api/v1/boards/{board}/cards/{card_id}/runs", "post"],
-  ["/api/v1/boards/{board}/cards/{card_id}/runs", "get"],
   ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}", "get"],
   ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}/report", "post"],
   ["/api/v1/boards/{board}/open-runs", "get"],
@@ -369,6 +365,53 @@ export const RUN_STATES: readonly CardRun["state"][] = [
   "needs-input",
   "failed",
 ];
+
+export type RunEndReason = "reported" | "card-moved";
+
+export const RUN_END_REASONS: readonly RunEndReason[] = ["reported", "card-moved"];
+
+/** A full run record, as `GET /api/v1/boards/{board}/cards/{card_id}/runs` returns it. */
+export interface Run {
+  id: string;
+  board: string;
+  card: string;
+  lane: LaneSlug;
+  lane_revision: number;
+  state: CardRun["state"];
+  skill: string | null;
+  runner: string | null;
+  claimed_by: string;
+  reporter: string | null;
+  claimed: string;
+  started: string | null;
+  ended: string | null;
+  end_reason: RunEndReason | null;
+  ended_by: string | null;
+  cost_usd: number | null;
+  question: string | null;
+  note: string | null;
+}
+
+export const runFields: Record<keyof Run, readonly JsonType[]> = {
+  id: ["string"],
+  board: ["string"],
+  card: ["string"],
+  lane: ["string"],
+  lane_revision: ["integer"],
+  state: ["string"],
+  skill: ["string", "null"],
+  runner: ["string", "null"],
+  claimed_by: ["string"],
+  reporter: ["string", "null"],
+  claimed: ["string"],
+  started: ["string", "null"],
+  ended: ["string", "null"],
+  end_reason: ["string", "null"],
+  ended_by: ["string", "null"],
+  cost_usd: ["number", "null"],
+  question: ["string", "null"],
+  note: ["string", "null"],
+};
 
 // The overview (add-overview, add-web-overview)
 

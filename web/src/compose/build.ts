@@ -1,10 +1,11 @@
 import type { CardCreate } from "../api/types";
-import { dutyNameProblem, textProblem, titleProblem } from "../api/text";
+import { bodyProblem, dutyNameProblem, textProblem, titleProblem } from "../api/text";
 
-export type FieldName = "title" | "dutyName" | "goal" | "repo" | "source";
+export type FieldName = "title" | "body" | "dutyName" | "goal" | "repo" | "source";
 
 export interface ComposerValues {
   title: string;
+  body: string;
   /** "" (none), "change", "note" or "duty". */
   type: string;
   dutyName: string;
@@ -20,6 +21,7 @@ export interface ComposerValues {
 
 export const emptyValues: ComposerValues = {
   title: "",
+  body: "",
   type: "",
   dutyName: "",
   goal: "",
@@ -45,6 +47,8 @@ export function buildCreateRequest(values: ComposerValues): Built {
 
   const titleMessage = titleProblem(values.title);
   if (titleMessage !== undefined) errors.title = titleMessage;
+  const bodyMessage = bodyProblem(values.body);
+  if (bodyMessage !== undefined) errors.body = bodyMessage;
   if (values.type === "duty") {
     const dutyMessage = dutyNameProblem(values.dutyName);
     if (dutyMessage !== undefined) errors.dutyName = dutyMessage;
@@ -60,6 +64,7 @@ export function buildCreateRequest(values: ComposerValues): Built {
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 
   const body: Omit<CardCreate, "actor"> = { title };
+  if (values.body.trim() !== "") body.body = values.body;
   if (values.type === "change" || values.type === "note") body.type = values.type;
   if (values.type === "duty") body.type = `duty:${dutyName}`;
   if (goal !== "") body.goal = goal;

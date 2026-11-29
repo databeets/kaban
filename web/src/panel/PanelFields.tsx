@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { CARD_ID } from "../api/ids";
 import type { Card } from "../api/types";
@@ -7,6 +7,7 @@ import { DependencyPicker } from "../compose/DependencyPicker";
 import { Row } from "../ui/Field";
 import { FIELD_LABEL, openConflicts, valuesFromCard } from "./draft";
 import type { FieldKey, PanelState, Problems, Values } from "./draft";
+import { MarkdownView, safeHttpUrl } from "./MarkdownView";
 
 /** The cards that would close a loop if the edited card depended on them. */
 function dependentsOf(cards: readonly Card[], id: string): Set<string> {
@@ -75,6 +76,7 @@ export function PanelFields({
   onTakeCurrent: (key: FieldKey) => void;
 }) {
   const ids = useId();
+  const [previewBody, setPreviewBody] = useState(false);
   const { base, draft, saving, problems } = state;
   if (base === null || draft === null) return null;
 
@@ -177,6 +179,8 @@ export function PanelFields({
   const goals = distinct(cards.map((card) => card.goal));
   const repos = distinct(cards.map((card) => card.repo));
   const sources = distinct(cards.map((card) => card.source));
+  const sourceHref = safeHttpUrl(draft.source);
+  const showingPreview = previewBody && problems.body === undefined;
 
   return (
     <div className="cf-grid pn-grid">
@@ -274,6 +278,20 @@ export function PanelFields({
         error={errorFor("source")}
         errorId={name("source-error")}
         half
+        {...(sourceHref === null
+          ? {}
+          : {
+              action: (
+                <a
+                  className="pn-source-link"
+                  href={sourceHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open source
+                </a>
+              ),
+            })}
       >
         {text(
           "source",
@@ -391,19 +409,41 @@ export function PanelFields({
         htmlFor={name("body")}
         error={errorFor("body")}
         errorId={name("body-error")}
+        action={
+          <button
+            type="button"
+            className="btn pn-mode-btn"
+            aria-pressed={showingPreview}
+            onClick={() => {
+              setPreviewBody((value) => !value);
+            }}
+          >
+            {showingPreview ? "Edit" : "Preview"}
+          </button>
+        }
       >
-        <textarea
-          id={name("body")}
-          className="pn-text"
-          rows={12}
-          readOnly={saving}
-          spellCheck
-          value={draft.body}
-          onChange={(event) => {
-            onEdit({ body: event.target.value });
-          }}
-          {...invalid("body", "body")}
-        />
+        {showingPreview ? (
+          <div className="pn-preview" aria-label="Text preview">
+            {draft.body.trim() === "" ? (
+              <p className="pn-preview-empty">Nothing written yet.</p>
+            ) : (
+              <MarkdownView text={draft.body} />
+            )}
+          </div>
+        ) : (
+          <textarea
+            id={name("body")}
+            className="pn-text"
+            rows={12}
+            readOnly={saving}
+            spellCheck
+            value={draft.body}
+            onChange={(event) => {
+              onEdit({ body: event.target.value });
+            }}
+            {...invalid("body", "body")}
+          />
+        )}
         {open.includes("body") ? (
           <div
             className="pn-current body"

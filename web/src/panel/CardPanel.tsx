@@ -13,8 +13,10 @@ import type { Notice } from "./draft";
 import { CommentsSection } from "./CommentsSection";
 import type { SendBack } from "./CommentsSection";
 import { PanelFields } from "./PanelFields";
+import { RunsSection } from "./RunsSection";
 import type { PanelCard } from "./usePanelCard";
 import type { PanelComments } from "./useComments";
+import type { PanelRuns } from "./useRuns";
 
 function NoticeText({ notice }: { notice: Notice }): ReactNode {
   switch (notice.kind) {
@@ -84,6 +86,7 @@ export function CardPanel({
   onMove,
   root,
   comments,
+  runs,
   closeAsks,
 }: {
   id: string;
@@ -109,6 +112,8 @@ export function CardPanel({
   root: HTMLElement;
   /** The card's comments (add-card-comments). */
   comments: PanelComments;
+  /** The card's run history, newest first. */
+  runs: PanelRuns;
   /** Closing asks first: a field differs, or a comment or an answer holds typed text. */
   closeAsks: boolean;
 }) {
@@ -350,6 +355,7 @@ export function CardPanel({
             onEdit={panel.edit}
             onTakeCurrent={panel.takeCurrent}
           />
+          <RunsSection id={id} runs={runs} view={view} now={now} />
           <CommentsSection
             id={id}
             comments={comments}

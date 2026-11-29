@@ -30,7 +30,9 @@ import {
   overviewEntryFields,
   overviewFields,
   overviewGroupFields,
+  RUN_END_REASONS,
   RUN_STATES,
+  runFields,
   STUCK_REASONS,
   unusedRoutes,
 } from "./types";
@@ -200,6 +202,7 @@ test("with identity on, every write the app makes declares the token and its ref
     ["/api/v1/boards", "get"],
     ["/api/v1/boards/{board}/cards", "get"],
     ["/api/v1/boards/{board}/cards/{card_id}", "get"],
+    ["/api/v1/boards/{board}/cards/{card_id}/runs", "get"],
   ] as const) {
     expect(identityOperation(path, method).security, `${method} ${path}`).toBeUndefined();
   }
@@ -376,6 +379,7 @@ test("every route of the API is one the page calls or one it knowingly leaves al
     ["/api/v1/events/stream", "get"],
     ["/api/v1/boards/{board}/cards/{card_id}/comments", "get"],
     ["/api/v1/boards/{board}/cards/{card_id}/comments", "post"],
+    ["/api/v1/boards/{board}/cards/{card_id}/runs", "get"],
     ["/api/v1/overview", "get"],
   ];
   const known = [...called, ...unusedRoutes].map(([path, method]) => `${method} ${path}`).sort();
@@ -416,5 +420,33 @@ describe("the overview's schemas name the keys the page reads", () => {
     const reasons = schemas["EntryOut"]?.properties?.["reasons"] as Schema & { items?: Schema };
     expect(reasons.items?.enum).toEqual([...STUCK_REASONS]);
     expect(schemas["RunSummaryOut"]?.properties?.["state"]?.enum).toEqual([...RUN_STATES]);
+  });
+});
+
+describe("the runs list schema matches Run", () => {
+  const schemas = (snapshot as unknown as { components: { schemas: Record<string, Schema> } })
+    .components.schemas;
+  const keysOf = (name: string) => Object.keys(schemas[name]?.properties ?? {}).sort();
+  const typesOf = (name: string, key: string) =>
+    jsonTypes(schemas[name]?.properties?.[key] ?? {}).sort();
+
+  test("the answer of GET /api/v1/boards/{board}/cards/{card_id}/runs is RunsOut", () => {
+    const content = operation("/api/v1/boards/{board}/cards/{card_id}/runs", "get").responses["200"]
+      ?.content;
+    expect(content?.["application/json"]?.schema.$ref).toBe("#/components/schemas/RunsOut");
+    const runsProp = schemas["RunsOut"]?.properties?.["runs"] as Schema & { items?: Schema };
+    expect(runsProp.items?.$ref).toBe("#/components/schemas/RunOut");
+  });
+
+  test("RunOut has exactly the keys and JSON types of Run", () => {
+    expect(keysOf("RunOut")).toEqual(Object.keys(runFields).sort());
+    for (const [key, types] of Object.entries(runFields)) {
+      expect(typesOf("RunOut", key), `RunOut.${key}`).toEqual([...types].sort());
+    }
+    expect(schemas["RunOut"]?.properties?.["state"]?.enum).toEqual([...RUN_STATES]);
+    const endReason = schemas["RunOut"]?.properties?.["end_reason"]?.anyOf?.find(
+      (part) => part.type === "string",
+    );
+    expect(endReason?.enum).toEqual([...RUN_END_REASONS]);
   });
 });

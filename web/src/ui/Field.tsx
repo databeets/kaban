@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 export function Row({
   label,
   htmlFor,
+  action,
   error,
   errorId,
   half = false,
@@ -11,6 +12,8 @@ export function Row({
 }: {
   label: string;
   htmlFor: string;
+  /** Optional compact control or link placed beside the label. */
+  action?: ReactNode;
   /** Shares a row with the next field. */
   half?: boolean;
   error?: string | undefined;
@@ -19,7 +22,14 @@ export function Row({
 }) {
   return (
     <div className={half ? "cf-field half" : "cf-field"}>
-      <label htmlFor={htmlFor}>{label}</label>
+      {action === undefined ? (
+        <label htmlFor={htmlFor}>{label}</label>
+      ) : (
+        <div className="cf-label-row">
+          <label htmlFor={htmlFor}>{label}</label>
+          {action}
+        </div>
+      )}
       <div className="cf-cell">
         {children}
         {error !== undefined ? (

@@ -19,10 +19,12 @@ import type {
   Overview,
   OverviewEntry,
   OverviewGroup,
+  Run,
   StuckReason,
 } from "./types";
 import {
   OVERVIEW_GROUPS,
+  RUN_END_REASONS,
   RUN_STATES,
   STUCK_REASONS,
   boardFields,
@@ -33,6 +35,7 @@ import {
   overviewEntryFields,
   overviewFields,
   overviewGroupFields,
+  runFields,
 } from "./types";
 
 export const ACTOR = "owner";
@@ -247,6 +250,34 @@ function readComment(value: unknown): Comment | undefined {
   return { id, kind, answers, author, created, text };
 }
 
+/** A full run record from an answer, or `undefined` when it is malformed. */
+function readRun(value: unknown): Run | undefined {
+  if (!matchesShape(value, runFields)) return undefined;
+  const run = value as Run;
+  if (!isLaneSlug(run.lane) || !RUN_STATES.includes(run.state)) return undefined;
+  if (run.end_reason !== null && !RUN_END_REASONS.includes(run.end_reason)) return undefined;
+  return {
+    id: run.id,
+    board: run.board,
+    card: run.card,
+    lane: run.lane,
+    lane_revision: run.lane_revision,
+    state: run.state,
+    skill: run.skill,
+    runner: run.runner,
+    claimed_by: run.claimed_by,
+    reporter: run.reporter,
+    claimed: run.claimed,
+    started: run.started,
+    ended: run.ended,
+    end_reason: run.end_reason,
+    ended_by: run.ended_by,
+    cost_usd: run.cost_usd,
+    question: run.question,
+    note: run.note,
+  };
+}
+
 function readCardCreated(value: unknown): CardCreated | undefined {
   if (!matchesShape(value, cardCreatedFields)) return undefined;
   const card = readCard(value);
@@ -291,6 +322,8 @@ export interface Client {
     text: string,
     answers?: string,
   ) => Promise<ApiResult<Comment>>;
+  /** A card's runs, newest first. */
+  listRuns: (board: string, id: string) => Promise<ApiResult<Run[]>>;
 }
 
 export function createClient(
@@ -454,6 +487,13 @@ export function createClient(
         readComment,
       );
     },
+    listRuns: (board, id) =>
+      request("GET", `/api/v1/boards/${enc(board)}/cards/${enc(id)}/runs`, undefined, (json) => {
+        const runs = field(json, "runs");
+        if (!Array.isArray(runs)) return undefined;
+        const read = runs.map(readRun);
+        return read.every((run) => run !== undefined) ? read : undefined;
+      }),
   };
 }
 

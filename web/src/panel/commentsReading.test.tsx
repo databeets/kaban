@@ -80,20 +80,26 @@ describe("comments in order", () => {
   });
 });
 
-describe("comment text is plain text", () => {
-  test("markup is shown as typed, on its lines, and nothing is fetched", async () => {
-    const text = '**Bold** <img src="/y.png">\n[link](http://example.com)';
+describe("comment text renders safe Markdown", () => {
+  test("formats bold and http(s) links, keeps raw HTML as text, and blocks unsafe schemes", async () => {
+    const text =
+      '**Bold** <img src="/y.png">\n[safe](https://example.com/doc) [bad](javascript:alert(1))';
     await openPanel({
       before: (s) => {
         s.commentElsewhere(A, text);
       },
     });
-    const shown = itemFor("c1").querySelector(".cm-text");
-    expect(shown?.textContent).toBe(text);
-    // One text node, line feed included: the stylesheet keeps its lines (`white-space: pre-wrap`).
-    expect(shown?.childNodes).toHaveLength(1);
+    const shown = itemFor("c1").querySelector(".cm-text") as HTMLElement;
+    expect(shown.querySelector("strong")?.textContent).toBe("Bold");
+    expect(shown.textContent).toContain('<img src="/y.png">');
     expect(dialog().querySelector("img")).toBeNull();
-    expect(within(dialog()).queryByRole("link")).toBeNull();
+    const links = within(shown).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0]?.textContent).toBe("safe");
+    expect(links[0]?.getAttribute("href")).toBe("https://example.com/doc");
+    expect(links[0]?.getAttribute("target")).toBe("_blank");
+    expect(links[0]?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(shown.textContent).toContain("bad");
   });
 });
 

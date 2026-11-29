@@ -35,5 +35,6 @@ export function watchAccessToken(
     listComments: (board, id) => client.listComments(board, id),
     addComment: (board, id, text, answers) =>
       client.addComment(board, id, text, answers).then(watched),
+    listRuns: (board, id) => client.listRuns(board, id),
   };
 }

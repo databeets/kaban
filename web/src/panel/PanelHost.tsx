@@ -8,6 +8,7 @@ import { CardPanel } from "./CardPanel";
 import { useComments } from "./useComments";
 import { usePanelCard } from "./usePanelCard";
 import type { PanelSync } from "./usePanelCard";
+import { useRuns } from "./useRuns";
 
 /**
  * One open card: its state machine and its dialog. Rendered with the card's id as its `key`, so
@@ -74,6 +75,7 @@ export function PanelHost({
     locked,
     cardGone: panel.state.phase === "gone",
   });
+  const runs = useRuns({ board, id, bus });
   // Typed comment or answer text asks before closing too, without counting as unsaved fields.
   const dirty = panel.dirty || comments.typed;
   useEffect(() => {
@@ -115,6 +117,7 @@ export function PanelHost({
       onMove={(lane, revision, focusBack) => requestMove(id, lane, true, revision, focusBack)}
       root={root}
       comments={comments}
+      runs={runs}
       closeAsks={dirty}
     />
   );
