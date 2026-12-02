@@ -21,6 +21,7 @@ JSON = {"Content-Type": "application/json"}
 CARD_KEYS = {
     "id", "board", "title", "lane", "type", "goal", "impact", "urgency", "source",
     "repo", "change", "depends_on", "ai_budget_usd", "external_ref",
+    "start_date", "due_date", "parent_id",
     "eta", "eta_status", "eta_note", "eta_updated", "revision",
     "lane_revision", "previous_lane", "created", "updated",
     # add-card-comments: the two comment keys on every card; add-runs: `run`.
@@ -37,6 +38,8 @@ EVERY_FIELD: dict[str, Any] = {
     "change": "c",
     "ai_budget_usd": 2.5,
     "external_ref": "ABC-1",
+    "start_date": "2026-12-01",
+    "due_date": "2026-12-10",
 }
 
 
@@ -213,11 +216,14 @@ def test_unset_fields_and_budget_is_a_number(client: TestClient) -> None:
 def test_every_field_round_trips_through_api(client: TestClient) -> None:
     make_board(client)
     first = make_card(client)
-    second = make_card(client, depends_on=[first["id"]], **EVERY_FIELD)
+    second = make_card(
+        client, depends_on=[first["id"]], parent_id=first["id"], **EVERY_FIELD
+    )
     read = client.get(f"/api/v1/boards/alpha/cards/{second['id']}").json()
     for key, value in EVERY_FIELD.items():
         assert read[key] == value
     assert read["depends_on"] == [first["id"]]
+    assert read["parent_id"] == first["id"]
 
 
 def test_null_optional_fields_mean_unset(client: TestClient) -> None:

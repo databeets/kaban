@@ -72,6 +72,9 @@ def held(
     title: str = "A card",
     eta_status: str | None = None,
     eta_note: str | None = None,
+    start_date: str | None = None,
+    due_date: str | None = None,
+    parent_id: str | None = None,
 ) -> HeldCard:
     card_id = f"task-{number:04d}"
     stamp = entered or ago(minutes=1)
@@ -87,6 +90,9 @@ def held(
         lane_entered=stamp,
         eta_status=eta_status,
         eta_note=eta_note,
+        start_date=start_date,
+        due_date=due_date,
+        parent_id=parent_id,
     )
     entry: dict[str, Any] = {
         "id": card_id,
@@ -98,6 +104,12 @@ def held(
         entry["eta_status"] = eta_status
     if eta_note is not None:
         entry["eta_note"] = eta_note
+    if start_date is not None:
+        entry["start_date"] = start_date
+    if due_date is not None:
+        entry["due_date"] = due_date
+    if parent_id is not None:
+        entry["parent_id"] = parent_id
     return HeldCard(
         board=board,
         workflow=workflow,
@@ -580,3 +592,36 @@ def test_one_group_and_a_limit_build_only_what_is_returned() -> None:
     built.clear()
     answer(cards, group="recently-done")
     assert built == ["task-0021"]
+
+
+def test_overdue_and_due_soon_metadata() -> None:
+    # NOW is 2026-11-28.
+    cards = [
+        held(1, "approve", due_date="2026-11-27"),  # overdue (1 day late)
+        held(2, "inbox", due_date="2026-11-26"),  # overdue in queue lane
+        held(3, "approve", due_date="2026-11-28"),  # due today -> due_soon
+        held(4, "approve", due_date="2026-12-01"),  # 3 days out -> due_soon
+        held(5, "approve", due_date="2026-12-02"),  # 4 days out -> normal
+        held(6, "archive", due_date="2026-11-20"),  # done lane -> never overdue
+    ]
+    body = answer(cards)
+    # Only non-done overdue cards appear in top-level overdue, earliest due_date first.
+    assert [e["card"]["id"] for e in body["overdue"]] == ["task-0002", "task-0001"]
+    assert body["overdue"][0]["overdue"] is True
+    assert "due_soon" not in body["overdue"][0]
+
+    assert entry_of(body, "waiting-on-me", "task-0001")["overdue"] is True
+    assert entry_of(body, "waiting-on-me", "task-0003")["due_soon"] is True
+    assert entry_of(body, "waiting-on-me", "task-0004")["due_soon"] is True
+    normal = entry_of(body, "waiting-on-me", "task-0005")
+    assert "overdue" not in normal and "due_soon" not in normal
+    done = entry_of(body, "recently-done", "task-0006")
+    assert "overdue" not in done and "due_soon" not in done
+
+    # Single-group reads omit top-level overdue; limit=0 builds no entries.
+    single = answer(cards, group="waiting-on-me")
+    assert "overdue" not in single
+    counted_cards, built = counted(cards)
+    zero = answer(counted_cards, limit=0)
+    assert built == []
+    assert zero["overdue"] == []

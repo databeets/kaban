@@ -14,6 +14,8 @@ import type { Board as BoardInfo, Card } from "../api/types";
 import { LaneNavigator } from "../app/LaneNavigator";
 import type { NavigatorEntry } from "../app/LaneNavigator";
 import { addressAdvice, useDeps } from "../app/deps";
+import { readBoardViewMode, writeBoardViewMode } from "../app/storage";
+import type { BoardViewMode } from "../app/storage";
 import { Composer } from "../compose/Composer";
 import { draftReducer, initialDraft } from "../compose/draft";
 import type { EventBus } from "../live/bus";
@@ -31,6 +33,7 @@ import type { BoardFilter } from "./FilterBar";
 import { GateConfirm } from "./GateConfirm";
 import { LaneView, railSideOf } from "./Lane";
 import { MoveExplainer } from "./MoveExplainer";
+import { Timeline } from "./Timeline";
 import { BoardContext } from "./context";
 import type { BoardApi } from "./context";
 import { countText, deriveBoard } from "./derive";
@@ -129,7 +132,28 @@ export function Board({
     workflow: Workflow;
   } | null>(null);
   const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER);
+  const [viewMode, setViewMode] = useState<BoardViewMode>(() => {
+    if (!panelOnly && window.location.hash === "#timeline") return "timeline";
+    return readBoardViewMode(board.key) ?? "board";
+  });
   const [navigatorShown, setNavigatorShown] = useState(false);
+
+  useEffect(() => {
+    if (panelOnly) return;
+    const targetHash = viewMode === "timeline" ? "#timeline" : "";
+    if (window.location.hash !== targetHash) {
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${window.location.search}${targetHash}`,
+      );
+    }
+  }, [panelOnly, viewMode, openCardId]);
+
+  const changeViewMode = (mode: BoardViewMode) => {
+    setViewMode(mode);
+    writeBoardViewMode(board.key, mode);
+  };
   const [, setLayoutTick] = useState(0);
   const boardRef = useRef<HTMLElement>(null);
   const afterRender = useRef<(() => void) | null>(null);
@@ -184,6 +208,10 @@ export function Board({
   const view = useMemo(() => deriveBoard(state, now, mono), [state, now, mono]);
   const filtering = isFilterActive(filter);
   const displayView = useMemo(() => filterBoardView(view, filter), [view, filter]);
+  const filteredCards = useMemo(
+    () => displayView.workflow.lanes.flatMap((lane) => displayView.lanes[lane.slug] ?? []),
+    [displayView],
+  );
   const drawn = state.loaded && state.workflow !== null;
   const laneKey = view.workflow.lanes.map((lane) => lane.slug).join(",");
   useEffect(() => {
@@ -714,6 +742,7 @@ export function Board({
         sync={sync}
         movedRef={panelMoved}
         requestMove={requestMoveLatest}
+        onOpenCard={onOpenCard}
         onClose={onCloseCard}
         onConfirmDiscard={onConfirmDiscard ?? onCloseCard}
         onCancelAsk={onCancelAsk ?? (() => undefined)}
@@ -875,10 +904,44 @@ export function Board({
     />
   ) : undefined;
 
+  const handleScheduleSave = async (
+    card: Card,
+    next: { start_date: string | null; due_date: string | null },
+  ): Promise<void> => {
+    if (locked) return;
+    const result = await client.editCard(board.key, card.id, {
+      revision: card.revision,
+      start_date: next.start_date,
+      due_date: next.due_date,
+    });
+    if (!alive.current) return;
+    if (result.ok) {
+      dispatch({ type: "cardSaved", card: listCardOf(result.value), now: clockSource.mono() });
+      announce(`Updated schedule for ${card.id}.`);
+      return;
+    }
+    if (result.kind === "conflict") {
+      if (result.card !== null) {
+        dispatch({ type: "cardRead", card: listCardOf(result.card), now: clockSource.mono() });
+      } else {
+        rereadRef.current?.();
+      }
+      notify(`Could not update ${card.id}: this card changed elsewhere.`, card.id);
+      return;
+    }
+    if (result.kind === "unreachable") {
+      notify(`Could not reach the Kaban server to save ${card.id}.`, card.id);
+      return;
+    }
+    notify(result.error, card.id);
+  };
+
   return (
     <>
       <BoardContext.Provider value={api}>
-        {navigatorShown ? <LaneNavigator entries={entries} onGo={goToLane} /> : null}
+        {viewMode === "board" && navigatorShown ? (
+          <LaneNavigator entries={entries} onGo={goToLane} />
+        ) : null}
         <FilterBar
           filter={filter}
           repos={repos}
@@ -888,18 +951,41 @@ export function Board({
           onClear={() => {
             setFilter(EMPTY_FILTER);
           }}
+          viewMode={viewMode}
+          onViewModeChange={changeViewMode}
         />
-        <main className="board" ref={boardRef} aria-label={`${board.name} board`}>
-          {view.workflow.lanes.map((lane, index) => (
-            <LaneView
-              key={lane.slug}
-              lane={lane}
-              railSide={railSideOf(view.workflow.lanes, index)}
-              boardEmpty={cards.length === 0}
-              top={lane.slug === view.workflow.start ? composer : undefined}
+        {viewMode === "timeline" ? (
+          <>
+            {composer !== undefined ? <div className="tl-composer">{composer}</div> : null}
+            <Timeline
+              boardName={board.name}
+              cards={filteredCards}
+              allCardsCount={cards.length}
+              filtering={filtering}
+              workflow={view.workflow}
+              now={now}
+              locked={locked}
+              openCardId={openCardId}
+              onOpenCard={(id) => {
+                setExplainer(null);
+                onOpenCard(id);
+              }}
+              onScheduleSave={handleScheduleSave}
             />
-          ))}
-        </main>
+          </>
+        ) : (
+          <main className="board" ref={boardRef} aria-label={`${board.name} board`}>
+            {view.workflow.lanes.map((lane, index) => (
+              <LaneView
+                key={lane.slug}
+                lane={lane}
+                railSide={railSideOf(view.workflow.lanes, index)}
+                boardEmpty={cards.length === 0}
+                top={lane.slug === view.workflow.start ? composer : undefined}
+              />
+            ))}
+          </main>
+        )}
         {openCardId !== null && gate !== null ? createPortal(gate, panelRoot) : gate}
         {disallowedPopup}
       </BoardContext.Provider>

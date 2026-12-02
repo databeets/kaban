@@ -95,8 +95,9 @@ from --body-file are refused; to empty the body on purpose, use --body "".
 
 EDIT_EPILOG = """\
 --clear takes the name of an optional field: type, goal, impact, urgency,
-source, repo, change, depends-on, ai-budget-usd or external-ref, or the same
-with _ in place of -. The title and the body cannot be cleared.
+source, repo, change, depends-on, ai-budget-usd, external-ref, start-date,
+due-date or parent-id, or the same with _ in place of -. The title and the body
+cannot be cleared.
 
 An id that starts with - goes after --: kaban card edit --latest --title X -- -x
 """
@@ -199,6 +200,21 @@ def _add_field_options(parser: argparse.ArgumentParser) -> None:
         action="append",
         metavar="ID",
         help="id of a card this one depends on; may be repeated",
+    )
+    parser.add_argument(
+        "--start-date",
+        metavar="YYYY-MM-DD",
+        help="planned start date (YYYY-MM-DD)",
+    )
+    parser.add_argument(
+        "--due-date",
+        metavar="YYYY-MM-DD",
+        help="due date (YYYY-MM-DD)",
+    )
+    parser.add_argument(
+        "--parent-id",
+        metavar="ID",
+        help="id of the parent card on the same board",
     )
 
 

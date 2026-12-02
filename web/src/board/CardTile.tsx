@@ -8,6 +8,8 @@ import { BlockerChip, DependencyRef } from "./DependencyRef";
 import { Meter } from "./Meter";
 import { MoveMenu } from "./MoveMenu";
 import { useBoardApi } from "./context";
+import { scheduleMarker } from "./schedule";
+import type { ScheduleMarker } from "./schedule";
 import {
   cardSelector,
   formatBudget,
@@ -218,6 +220,22 @@ function EtaMark({ card, now }: { card: Card; now: number }) {
   );
 }
 
+function DateMark({ marker }: { marker: ScheduleMarker | null }) {
+  if (marker === null) return null;
+  return (
+    <div className="c-date-row">
+      <span
+        className={`c-date date-${marker.tone}`}
+        data-date-tone={marker.tone}
+        title={marker.title}
+      >
+        <Icon name="calendar" />
+        <span>{marker.label}</span>
+      </span>
+    </div>
+  );
+}
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
@@ -333,10 +351,13 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
   // What the name leaves out: state, blockers and the keys that move the card, as a description.
   const run = runMarker(card.run);
   const eta = etaMarker(card, now);
+  const laneKind = view.workflow.lanes.find((candidate) => candidate.slug === lane)?.kind;
+  const dateBadge = scheduleMarker(card, laneKind, now);
   const description = [
     moving ? "This card is moving." : "",
     run !== null ? `Run: ${run.description}.` : "",
     eta !== null ? `${eta.description}.` : "",
+    dateBadge !== null ? `${dateBadge.description}.` : "",
     marker !== undefined ? `Marked ${marker.kind}.` : "",
     openQuestions === 1 ? "Has an open question." : "",
     openQuestions > 1 ? `Has ${String(openQuestions)} open questions.` : "",
@@ -393,6 +414,7 @@ export function CardTile({ card, inBlocked }: { card: Card; inBlocked: boolean }
       </div>
       <RunMark run={card.run} now={now} />
       <EtaMark card={card} now={now} />
+      <DateMark marker={dateBadge} />
       {showBlockers ? (
         <div className="c-wait" role="group" aria-label="Blocked by">
           <Icon name="lock" />

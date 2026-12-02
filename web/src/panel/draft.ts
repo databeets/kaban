@@ -2,6 +2,7 @@ import { ACTOR } from "../api/client";
 import type { Failure } from "../api/client";
 import { bodyProblem, dutyNameProblem, textProblem, titleProblem } from "../api/text";
 import type { Card, CardDetail, CardEdit, CardEtaEvent, EditableField } from "../api/types";
+import { parseIsoDate } from "../board/schedule";
 
 /** The server's limit on a request body, which an edit is checked against before it is sent. */
 export const MAX_EDIT_BYTES = 1_048_576;
@@ -21,6 +22,9 @@ export const FIELD_ORDER: readonly FieldKey[] = [
   "change",
   "external_ref",
   "ai_budget_usd",
+  "start_date",
+  "due_date",
+  "parent_id",
   "depends_on",
   "body",
 ];
@@ -36,6 +40,9 @@ export const FIELD_LABEL: Record<FieldKey, string> = {
   change: "Change",
   external_ref: "External reference",
   ai_budget_usd: "AI budget",
+  start_date: "Start date",
+  due_date: "Due date",
+  parent_id: "Parent",
   depends_on: "Depends on",
   body: "Text",
 };
@@ -56,6 +63,11 @@ export interface Values {
   externalRef: string;
   /** US dollars as typed. */
   budget: string;
+  /** Calendar date YYYY-MM-DD or "". */
+  startDate: string;
+  dueDate: string;
+  /** Parent card ID or "". */
+  parentId: string;
   dependsOn: string[];
   body: string;
 }
@@ -77,6 +89,9 @@ export function valuesFromCard(card: CardDetail): Values {
     change: card.change ?? "",
     externalRef: card.external_ref ?? "",
     budget: card.ai_budget_usd === null ? "" : String(card.ai_budget_usd),
+    startDate: card.start_date ?? "",
+    dueDate: card.due_date ?? "",
+    parentId: card.parent_id ?? "",
     dependsOn: [...card.depends_on],
     body: card.body,
   };
@@ -118,6 +133,12 @@ function apiValue(values: Values, key: FieldKey, send: boolean): unknown {
       if (text === "") return null;
       return BUDGET.test(text) ? Number(text) : text;
     }
+    case "start_date":
+      return orNull(values.startDate);
+    case "due_date":
+      return orNull(values.dueDate);
+    case "parent_id":
+      return orNull(values.parentId);
     case "depends_on":
       return [...values.dependsOn];
     case "body":
@@ -150,6 +171,8 @@ export function patchBody(base: CardDetail, draft: Values): Omit<CardEdit, "acto
 export type Problems = Partial<Record<FieldKey | "dutyName", string>>;
 
 export const BUDGET_MESSAGE = "Enter an amount of 0 or more, or leave it empty.";
+export const DATE_MESSAGE = "Enter a valid calendar date (YYYY-MM-DD).";
+export const DATE_ORDER_MESSAGE = "Start date must be on or before due date.";
 export const SIZE_MESSAGE = "Too long to save: a card edit can be at most 1 MB.";
 
 /** Checks the fields that would be sent, with the messages of the add-card form. */
@@ -170,6 +193,29 @@ export function check(base: CardDetail, draft: Values): Problems {
   if (changed.has("ai_budget_usd")) {
     const text = draft.budget.trim();
     if (text !== "" && !BUDGET.test(text)) note("ai_budget_usd", BUDGET_MESSAGE);
+  }
+  const trimmedStart = draft.startDate.trim();
+  const trimmedDue = draft.dueDate.trim();
+  const startDay = trimmedStart === "" ? null : parseIsoDate(trimmedStart);
+  const dueDay = trimmedDue === "" ? null : parseIsoDate(trimmedDue);
+  if (changed.has("start_date") && trimmedStart !== "" && startDay === null) {
+    note("start_date", DATE_MESSAGE);
+  }
+  if (changed.has("due_date") && trimmedDue !== "" && dueDay === null) {
+    note("due_date", DATE_MESSAGE);
+  }
+  if (
+    (changed.has("start_date") || changed.has("due_date")) &&
+    startDay !== null &&
+    dueDay !== null &&
+    startDay > dueDay
+  ) {
+    const target: FieldKey =
+      changed.has("due_date") && !changed.has("start_date") ? "due_date" : "start_date";
+    note(target, DATE_ORDER_MESSAGE);
+  }
+  if (changed.has("parent_id") && draft.parentId.trim() === base.id) {
+    note("parent_id", "A card cannot be its own parent.");
   }
   if (changed.has("body")) note("body", bodyProblem(draft.body));
   return problems;
@@ -214,6 +260,15 @@ function copyField(target: Values, source: Values, key: FieldKey): void {
       break;
     case "ai_budget_usd":
       target.budget = source.budget;
+      break;
+    case "start_date":
+      target.startDate = source.startDate;
+      break;
+    case "due_date":
+      target.dueDate = source.dueDate;
+      break;
+    case "parent_id":
+      target.parentId = source.parentId;
       break;
     case "depends_on":
       target.dependsOn = [...source.dependsOn];
@@ -330,6 +385,9 @@ const PROBLEM_OF: Record<keyof Values, readonly (FieldKey | "dutyName")[]> = {
   change: ["change"],
   externalRef: ["external_ref"],
   budget: ["ai_budget_usd"],
+  startDate: ["start_date", "due_date"],
+  dueDate: ["due_date", "start_date"],
+  parentId: ["parent_id"],
   dependsOn: ["depends_on"],
   body: ["body"],
 };
@@ -344,6 +402,9 @@ const KEY_VALUE: Partial<Record<FieldKey, keyof Values>> = {
   change: "change",
   external_ref: "externalRef",
   ai_budget_usd: "budget",
+  start_date: "startDate",
+  due_date: "dueDate",
+  parent_id: "parentId",
   depends_on: "dependsOn",
   body: "body",
 };

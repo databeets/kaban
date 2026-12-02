@@ -707,3 +707,37 @@ def test_a_ping_is_not_an_event_and_does_not_move_last_event(tmp_path: Path) -> 
         assert server.hub.last_id == created.fields["id"]
     assert all(a["last_event"] == created.fields["id"] for a in answers)
     assert all({**a, "at": None} == {**first, "at": None} for a in answers)
+
+
+def test_overview_surfaces_overdue_and_due_soon_through_route(tmp_path: Path) -> None:
+    client, hub, data_dir = build_client(tmp_path)
+    with client:
+        runs = Runs(client, hub, data_dir)
+        runs.board()
+        now = datetime.now(UTC).date()
+        past = (now - timedelta(days=2)).isoformat()
+        soon = (now + timedelta(days=2)).isoformat()
+        overdue_id = client.post(
+            "/api/v1/boards/alpha/cards",
+            json={"title": "Late", "due_date": past, **OWNER},
+        ).json()["id"]
+        soon_id = client.post(
+            "/api/v1/boards/alpha/cards",
+            json={"title": "Soon", "due_date": soon, **OWNER},
+        ).json()["id"]
+        done_id = client.post(
+            "/api/v1/boards/alpha/cards",
+            json={"title": "Done", "due_date": past, **OWNER},
+        ).json()["id"]
+        runs.moved(soon_id, "approve")
+        runs.moved(done_id, "archive")
+
+        body = client.get("/api/v1/overview").json()
+        assert [e["card"]["id"] for e in body["overdue"]] == [overdue_id]
+        assert body["overdue"][0]["overdue"] is True
+        waiting = group(body, "waiting-on-me")["entries"]
+        assert waiting[0]["card"]["id"] == soon_id
+        assert waiting[0]["due_soon"] is True
+        done = group(body, "recently-done")["entries"]
+        assert done[0]["card"]["id"] == done_id
+        assert "overdue" not in done[0]

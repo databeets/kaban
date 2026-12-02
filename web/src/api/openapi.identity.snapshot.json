@@ -956,6 +956,39 @@
                       }
                     ],
                     "title": "External Ref"
+                  },
+                  "start_date": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Start Date"
+                  },
+                  "due_date": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Due Date"
+                  },
+                  "parent_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Parent Id"
                   }
                 },
                 "required": ["title"],
@@ -1516,6 +1549,39 @@
                       }
                     ],
                     "title": "External Ref"
+                  },
+                  "start_date": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Start Date"
+                  },
+                  "due_date": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Due Date"
+                  },
+                  "parent_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Parent Id"
                   }
                 },
                 "required": ["revision"],
@@ -4067,6 +4133,28 @@
             },
             "type": "array",
             "title": "Reasons"
+          },
+          "overdue": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overdue"
+          },
+          "due_soon": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Soon"
           }
         },
         "type": "object",
@@ -4274,6 +4362,20 @@
             },
             "type": "array",
             "title": "Groups"
+          },
+          "overdue": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EntryOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overdue"
           }
         },
         "type": "object",

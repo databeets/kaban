@@ -181,6 +181,9 @@ CARD_FIELDS = (
     "depends_on",
     "ai_budget_usd",
     "external_ref",
+    "start_date",
+    "due_date",
+    "parent_id",
 )
 
 
@@ -207,11 +210,23 @@ def card_add(args: argparse.Namespace, env: Environment) -> None:
 
 def card_show(args: argparse.Namespace, env: Environment) -> None:
     board = settings.board_key(args.board, env)
-    card = _client(args, env).get_card(board, args.id)
+    client = _client(args, env)
+    card = client.get_card(board, args.id)
     if args.json:
         output.print_json(card)
-    else:
-        output.print_text(output.card_details(card))
+        return
+    children: list[JsonObject] = []
+    try:
+        listed = client.list_cards(board)["cards"]
+        children = [
+            item
+            for item in listed
+            if isinstance(item, dict) and item.get("parent_id") == card.get("id")
+        ]
+    except UnexpectedAnswer:
+        # Tolerate minimal single-card stand-ins that only serve GET /cards/{id}.
+        children = []
+    output.print_text(output.card_details(card, children))
 
 
 def _clearable(name: str) -> str:

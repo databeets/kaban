@@ -109,6 +109,12 @@ def test_a_revision_that_is_not_a_positive_integer_is_exit_2(
         (("--repo", "kaban"), {"repo": "kaban"}),
         (("--change", "add-x"), {"change": "add-x"}),
         (("--external-ref", "ABC-1"), {"external_ref": "ABC-1"}),
+        (("--start-date", "2026-12-01"), {"start_date": "2026-12-01"}),
+        (("--due-date", "2026-12-15"), {"due_date": "2026-12-15"}),
+        (("--parent-id", "task-0002"), {"parent_id": "task-0002"}),
+        (("--start-date", ""), {"start_date": ""}),
+        (("--due-date", ""), {"due_date": ""}),
+        (("--parent-id", ""), {"parent_id": ""}),
         (("--impact", "2"), {"impact": 2}),
         (("--urgency", "-1"), {"urgency": -1}),
         (("--ai-budget-usd", "2.5"), {"ai_budget_usd": 2.5}),
@@ -152,6 +158,12 @@ def test_each_option_is_sent_as_its_field_and_nothing_else(
         ("ai_budget_usd", "ai_budget_usd"),
         ("external-ref", "external_ref"),
         ("external_ref", "external_ref"),
+        ("start-date", "start_date"),
+        ("start_date", "start_date"),
+        ("due-date", "due_date"),
+        ("due_date", "due_date"),
+        ("parent-id", "parent_id"),
+        ("parent_id", "parent_id"),
     ],
 )
 def test_clear_sends_null_for_either_spelling(
@@ -478,9 +490,7 @@ def test_the_pair_message_comes_from_card_edit_only(
         capsys, "card", "show", "--", "--revision --latest", url=server.url, env=ENV
     )
     assert "exactly one of" not in other.err
-    assert [s.target for s in server.seen] == [
-        "/api/v1/boards/alpha/cards/--revision%20--latest"
-    ]
+    assert server.seen[0].target == "/api/v1/boards/alpha/cards/--revision%20--latest"
     neither = edit(capsys, server, "--title", "X")
     assert (
         neither.code == 2 and "exactly one of --revision N and --latest" in neither.err

@@ -22,6 +22,10 @@ export interface Card {
   depends_on: string[];
   ai_budget_usd: number | null;
   external_ref: string | null;
+  /** ISO calendar dates (`YYYY-MM-DD`) and optional same-board parent card ID (project scheduling). */
+  start_date: string | null;
+  due_date: string | null;
+  parent_id: string | null;
   revision: number;
   /**
    * The revision at which the card entered its lane. Read as optional and not checked, so that an
@@ -225,6 +229,9 @@ export interface CardCreate {
   source?: string;
   repo?: string;
   depends_on?: string[];
+  start_date?: string;
+  due_date?: string;
+  parent_id?: string;
 }
 
 export interface CardMove {
@@ -250,6 +257,9 @@ export interface CardEdit {
   depends_on?: string[];
   ai_budget_usd?: number | null;
   external_ref?: string | null;
+  start_date?: string | null;
+  due_date?: string | null;
+  parent_id?: string | null;
 }
 
 /** The fields of `CardEdit` other than `revision` and `actor`. */
@@ -274,6 +284,9 @@ export const boardFields: Record<keyof Board, readonly JsonType[]> = {
 
 /** The keys of a card that are read as optional, and so not part of its checked shape. */
 type OptionalCardKey =
+  | "start_date"
+  | "due_date"
+  | "parent_id"
   | "lane_revision"
   | "previous_lane"
   | "comment_count"
@@ -333,6 +346,9 @@ export const cardCreateFields: Record<keyof CardCreate, readonly JsonType[]> = {
   source: ["string", "null"],
   repo: ["string", "null"],
   depends_on: ["array"],
+  start_date: ["string", "null"],
+  due_date: ["string", "null"],
+  parent_id: ["string", "null"],
 };
 export const cardCreateRequired: readonly (keyof CardCreate)[] = ["title", "actor"];
 /** Keys of the server's create schema that this app never sends. */
@@ -386,6 +402,9 @@ export const cardEditFields: Record<keyof CardEdit, readonly JsonType[]> = {
   depends_on: ["array", "null"],
   ai_budget_usd: ["number", "null"],
   external_ref: ["string", "null"],
+  start_date: ["string", "null"],
+  due_date: ["string", "null"],
+  parent_id: ["string", "null"],
 };
 export const cardEditRequired: readonly (keyof CardEdit)[] = ["revision", "actor"];
 
@@ -525,6 +544,8 @@ export interface OverviewEntry {
   lane_name: string;
   lane_entered: string;
   reasons: StuckReason[];
+  overdue?: boolean | null;
+  due_soon?: boolean | null;
 }
 
 export interface OverviewGroup {
@@ -540,12 +561,14 @@ export interface Overview {
   /** The id of the latest event the answer reflects, or `null` when the server has emitted none. */
   last_event: string | null;
   groups: OverviewGroup[];
+  overdue?: OverviewEntry[] | null;
 }
 
 export const overviewFields: Record<keyof Overview, readonly JsonType[]> = {
   at: ["string"],
   last_event: ["string", "null"],
   groups: ["array"],
+  overdue: ["array", "null"],
 };
 export const overviewGroupFields: Record<keyof OverviewGroup, readonly JsonType[]> = {
   group: ["string"],
@@ -558,4 +581,6 @@ export const overviewEntryFields: Record<keyof OverviewEntry, readonly JsonType[
   lane_name: ["string"],
   lane_entered: ["string"],
   reasons: ["array"],
+  overdue: ["boolean", "null"],
+  due_soon: ["boolean", "null"],
 };

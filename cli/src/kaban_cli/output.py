@@ -7,7 +7,7 @@ error and nothing is written to standard output when a command fails.
 
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from kaban_client.errors import UnexpectedAnswer
@@ -67,6 +67,9 @@ SHOWN_FIELDS = (
     "depends_on",
     "ai_budget_usd",
     "external_ref",
+    "start_date",
+    "due_date",
+    "parent_id",
     "revision",
     "lane_revision",
     "created",
@@ -85,11 +88,22 @@ def _shown_value(card: JsonObject, key: str) -> str:
     return safe(str(value))
 
 
-def card_details(card: JsonObject) -> str:
-    """Every field on its own `name: value` line, then, for a card with text,
-    an empty line and the whole body. Ends with a line feed; the caller writes
-    it as it is."""
+def _format_child(child: JsonObject) -> str:
+    cid = safe(str(child.get("id", "")))
+    lane = safe(str(child.get("lane", "")))
+    title = safe(str(child.get("title", "")))
+    return f"{cid} ({lane}: {title})" if lane else f"{cid}: {title}"
+
+
+def card_details(card: JsonObject, children: Sequence[JsonObject] = ()) -> str:
+    """Every field on its own `name: value` line, optional child cards if
+    present, then, for a card with text, an empty line and the whole body. Ends
+    with a line feed; the caller writes it as it is."""
     lines = [f"{key}: {_shown_value(card, key)}" for key in SHOWN_FIELDS]
+    if children:
+        lines.append(
+            "children: " + ", ".join(_format_child(child) for child in children)
+        )
     text = "\n".join(lines) + "\n"
     body = card.get("body")
     if isinstance(body, str) and body != "":

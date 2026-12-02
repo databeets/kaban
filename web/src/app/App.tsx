@@ -895,7 +895,9 @@ function Shell() {
               openCardId={route.id}
               askSeq={askSeq}
               askTargetLabel={askTargetLabel}
-              onOpenCard={() => undefined}
+              onOpenCard={(childId) => {
+                openOverviewCard(overviewBoard.key, childId);
+              }}
               onCloseCard={closeCard}
               onConfirmDiscard={confirmDiscard}
               onCancelAsk={cancelAsk}

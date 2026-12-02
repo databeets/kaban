@@ -19,6 +19,7 @@ from tests.helpers import (
 CARD_KEYS = {
     "id", "board", "title", "lane", "type", "goal", "impact", "urgency", "source",
     "repo", "change", "depends_on", "ai_budget_usd", "external_ref",
+    "start_date", "due_date", "parent_id",
     "eta", "eta_status", "eta_note", "eta_updated", "revision",
     "lane_revision", "previous_lane", "created", "updated",
     # add-card-comments: the two comment keys on every card; add-runs: `run`.
@@ -113,11 +114,13 @@ def test_edit_title_keeps_the_other_fields(alpha: TestClient) -> None:
 
 def test_edit_every_field_at_once(alpha: TestClient) -> None:
     other = make_card(alpha)
+    parent = make_card(alpha)
     card = make_card(alpha)
     fields: dict[str, Any] = {
         "title": "T2", "body": "B2", "type": "duty:triage", "goal": "g", "impact": 3,
         "urgency": 1, "source": "s", "repo": "r", "change": "c",
         "depends_on": [other["id"]], "ai_budget_usd": 2.5, "external_ref": "x-1",
+        "start_date": "2026-12-01", "due_date": "2026-12-15", "parent_id": parent["id"],
     }  # fmt: skip
     edited = edit(alpha, card, **fields).json()
     assert {name: edited[name] for name in fields} == fields
@@ -186,14 +189,91 @@ def test_two_clients_on_the_same_revision(alpha: TestClient) -> None:
 
 
 def test_null_clears_an_optional_field(alpha: TestClient, data_dir: Path) -> None:
-    card = make_card(alpha, impact=2, depends_on=[make_card(alpha)["id"]])
-    cleared = edit(alpha, card, impact=None, depends_on=None, body=None).json()
+    parent = make_card(alpha)
+    card = make_card(
+        alpha,
+        impact=2,
+        depends_on=[make_card(alpha)["id"]],
+        start_date="2026-12-01",
+        due_date="2026-12-10",
+        parent_id=parent["id"],
+    )
+    cleared = edit(
+        alpha,
+        card,
+        impact=None,
+        depends_on=None,
+        body=None,
+        start_date=None,
+        due_date=None,
+        parent_id=None,
+    ).json()
     assert cleared["impact"] is None and cleared["depends_on"] == []
     assert cleared["body"] == ""
+    assert (
+        cleared["start_date"],
+        cleared["due_date"],
+        cleared["parent_id"],
+    ) == (None, None, None)
     with TestClient(build_app(data_dir), base_url="http://localhost") as fresh:
         reloaded = fresh.get(card_url(card)).json()
     assert reloaded["impact"] is None and reloaded["depends_on"] == []
     assert reloaded["body"] == ""
+    assert (
+        reloaded["start_date"],
+        reloaded["due_date"],
+        reloaded["parent_id"],
+    ) == (None, None, None)
+
+
+def test_empty_string_clears_schedule_and_parent(alpha: TestClient) -> None:
+    parent = make_card(alpha)
+    card = make_card(
+        alpha,
+        start_date="2026-12-01",
+        due_date="2026-12-10",
+        parent_id=parent["id"],
+    )
+    cleared = edit(alpha, card, start_date="", due_date="", parent_id="").json()
+    assert (
+        cleared["start_date"],
+        cleared["due_date"],
+        cleared["parent_id"],
+    ) == (None, None, None)
+
+
+def test_schedule_and_parent_validation_on_edit(
+    alpha: TestClient, data_dir: Path
+) -> None:
+    a = make_card(alpha, start_date="2026-12-05", due_date="2026-12-10")
+    b = make_card(alpha, parent_id=a["id"])
+    c = make_card(alpha, parent_id=b["id"])
+    make_board(alpha, "beta")
+    foreign = make_card(alpha, "beta")
+
+    before = snapshot(data_dir)
+    # Editing only start_date past existing due_date is refused.
+    assert_error(edit(alpha, a, start_date="2026-12-11"), 400)
+    # Editing only due_date earlier than existing start_date is refused.
+    assert_error(edit(alpha, a, due_date="2026-12-04"), 400)
+    # Bad calendar dates & timestamps are refused.
+    for bad in ("2026-02-30", "2026-12-01T00:00:00Z", "20261201", "not-a-date"):
+        assert_error(edit(alpha, a, due_date=bad), 400)
+    # Self-parent, missing parent, foreign-board parent, and 2/3-card cycles.
+    assert_error(edit(alpha, a, parent_id=a["id"]), 400)
+    assert_error(edit(alpha, a, parent_id="task-9999"), 400)
+    assert_error(edit(alpha, a, parent_id=foreign["id"]), 400)
+    assert_error(edit(alpha, a, parent_id=b["id"]), 400)
+    assert_error(edit(alpha, a, parent_id=c["id"]), 400)
+    assert snapshot(data_dir) == before
+
+    # Clearing due_date while advancing start_date in the same PATCH succeeds.
+    advanced = edit(alpha, a, start_date="2026-12-20", due_date=None)
+    assert advanced.status_code == 200
+    assert (advanced.json()["start_date"], advanced.json()["due_date"]) == (
+        "2026-12-20",
+        None,
+    )
 
 
 @pytest.mark.parametrize("name", ["title", "revision", "actor"])

@@ -28,6 +28,7 @@ export function PanelHost({
   sync,
   movedRef,
   requestMove,
+  onOpenCard,
   onClose,
   onConfirmDiscard,
   onCancelAsk,
@@ -56,6 +57,7 @@ export function PanelHost({
     revision?: number,
     focusBack?: HTMLElement,
   ) => string | null;
+  onOpenCard?: (id: string) => void;
   onClose: () => void;
   onConfirmDiscard?: () => void;
   onCancelAsk?: () => void;
@@ -121,6 +123,7 @@ export function PanelHost({
       canMove={boardCard !== undefined && !moving}
       askSeq={askSeq}
       askTargetLabel={askTargetLabel}
+      {...(onOpenCard === undefined ? {} : { onOpenCard })}
       onClose={onClose}
       onConfirmDiscard={onConfirmDiscard ?? onClose}
       onCancelAsk={onCancelAsk ?? (() => undefined)}

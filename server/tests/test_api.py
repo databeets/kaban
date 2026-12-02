@@ -89,6 +89,7 @@ def test_create_card_has_every_field(client: TestClient, tmp_path: Path) -> None
     assert set(card) == {
         "id", "board", "title", "lane", "type", "goal", "impact", "urgency",
         "source", "repo", "change", "depends_on", "ai_budget_usd", "external_ref",
+        "start_date", "due_date", "parent_id",
         "eta", "eta_status", "eta_note", "eta_updated",
         "revision", "lane_revision", "previous_lane", "created", "updated",
         "comment_count", "open_questions", "run", "body",
@@ -127,6 +128,11 @@ def test_ids_are_shared_across_boards(client: TestClient) -> None:
         {"impact": True},
         {"ai_budget_usd": -1},
         {"depends_on": ["task-999999"]},
+        {"start_date": "2026-02-30"},
+        {"due_date": "2026-12-01T10:00:00Z"},
+        {"start_date": "2026-12-10", "due_date": "2026-12-05"},
+        {"parent_id": "not-a-card"},
+        {"parent_id": "task-999999"},
     ],
 )
 def test_refused_create_changes_nothing_and_uses_no_number(
@@ -484,8 +490,49 @@ def test_null_for_an_optional_field_means_unset(client: TestClient) -> None:
         ai_budget_usd=None,
         body=None,
         external_ref=None,
+        start_date=None,
+        due_date=None,
+        parent_id=None,
     )
-    assert card["depends_on"] == [] and card["impact"] is None and card["body"] == ""
+    assert (
+        card["depends_on"] == [] and card["impact"] is None and card["body"] == ""
+    )
+    assert (
+        card["start_date"],
+        card["due_date"],
+        card["parent_id"],
+    ) == (None, None, None)
+
+
+def test_create_card_with_schedule_and_parent(client: TestClient) -> None:
+    make_board(client, "alpha")
+    make_board(client, "beta")
+    parent = make_card(
+        client, start_date="2026-12-01", due_date="2026-12-20"
+    )
+    child = make_card(
+        client,
+        start_date="2026-12-02",
+        due_date="2026-12-10",
+        parent_id=parent["id"],
+    )
+    assert (child["start_date"], child["due_date"], child["parent_id"]) == (
+        "2026-12-02",
+        "2026-12-10",
+        parent["id"],
+    )
+    unset = make_card(client, start_date="", due_date="", parent_id="")
+    assert (unset["start_date"], unset["due_date"], unset["parent_id"]) == (
+        None,
+        None,
+        None,
+    )
+    foreign = make_card(client, "beta")
+    resp = client.post(
+        "/api/v1/boards/alpha/cards",
+        json={"title": "Cross", "parent_id": foreign["id"], **OWNER},
+    )
+    assert_error(resp, 400)
 
 
 @pytest.mark.parametrize("field", ["title", "actor"])
@@ -541,6 +588,21 @@ LIBRARY_WORDS = (
             "/api/v1/boards/alpha/cards",
             {"title": "A", "actor": "o", "depends_on": ["task-9999"]},
             "depends_on",
+        ),
+        (
+            "/api/v1/boards/alpha/cards",
+            {"title": "A", "actor": "o", "start_date": "2026-02-30"},
+            "start_date",
+        ),
+        (
+            "/api/v1/boards/alpha/cards",
+            {"title": "A", "actor": "o", "due_date": "bad"},
+            "due_date",
+        ),
+        (
+            "/api/v1/boards/alpha/cards",
+            {"title": "A", "actor": "o", "parent_id": "task-9999"},
+            "parent_id",
         ),
         ("/api/v1/boards", {"key": "A", "name": "n", "actor": "o"}, "key"),
         (

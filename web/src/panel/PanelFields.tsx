@@ -1,7 +1,8 @@
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
-import { CARD_ID } from "../api/ids";
+import { CARD_ID, compareCardIds } from "../api/ids";
 import type { Card } from "../api/types";
+import { descendantIdsOf } from "../board/schedule";
 import { distinct } from "../compose/build";
 import { DependencyPicker } from "../compose/DependencyPicker";
 import { Row } from "../ui/Field";
@@ -51,6 +52,12 @@ function describe(current: Values, key: FieldKey): string {
       return current.externalRef === "" ? "empty" : current.externalRef;
     case "ai_budget_usd":
       return current.budget === "" ? "empty" : `$${current.budget}`;
+    case "start_date":
+      return current.startDate === "" ? "empty" : current.startDate;
+    case "due_date":
+      return current.dueDate === "" ? "empty" : current.dueDate;
+    case "parent_id":
+      return current.parentId === "" ? "none" : current.parentId;
     case "depends_on":
       return current.dependsOn.length === 0 ? "none" : current.dependsOn.join(", ");
     case "body":
@@ -170,6 +177,12 @@ export function PanelFields({
   const candidates = (() => {
     const dependents = dependentsOf(cards, id);
     return cards.filter((card) => card.id !== id && !dependents.has(card.id));
+  })();
+  const parentCandidates = (() => {
+    const descendants = descendantIdsOf(cards, id);
+    return cards
+      .filter((card) => card.id !== id && !descendants.has(card.id))
+      .sort((a, b) => compareCardIds(a.id, b.id));
   })();
   const note = (dependency: string): string => {
     if (!CARD_ID.test(dependency)) return "unreadable dependency";
@@ -386,6 +399,73 @@ export function PanelFields({
           />
         </div>
         {beside("ai_budget_usd")}
+      </Row>
+      <Row
+        label={FIELD_LABEL.start_date}
+        htmlFor={name("start_date")}
+        error={errorFor("start_date")}
+        errorId={name("start_date-error")}
+        half
+      >
+        <input
+          id={name("start_date")}
+          type="date"
+          autoComplete="off"
+          readOnly={saving}
+          value={draft.startDate}
+          onChange={(event) => {
+            onEdit({ startDate: event.target.value });
+          }}
+          {...invalid("start_date", "start_date")}
+        />
+        {beside("start_date")}
+      </Row>
+      <Row
+        label={FIELD_LABEL.due_date}
+        htmlFor={name("due_date")}
+        error={errorFor("due_date")}
+        errorId={name("due_date-error")}
+        half
+      >
+        <input
+          id={name("due_date")}
+          type="date"
+          autoComplete="off"
+          readOnly={saving}
+          value={draft.dueDate}
+          onChange={(event) => {
+            onEdit({ dueDate: event.target.value });
+          }}
+          {...invalid("due_date", "due_date")}
+        />
+        {beside("due_date")}
+      </Row>
+      <Row
+        label={FIELD_LABEL.parent_id}
+        htmlFor={name("parent_id")}
+        error={errorFor("parent_id")}
+        errorId={name("parent_id-error")}
+      >
+        <select
+          id={name("parent_id")}
+          value={draft.parentId}
+          disabled={saving}
+          {...invalid("parent_id", "parent_id")}
+          onChange={(event) => {
+            onEdit({ parentId: event.target.value });
+          }}
+        >
+          <option value="">none</option>
+          {draft.parentId !== "" && !parentCandidates.some((c) => c.id === draft.parentId) ? (
+            <option value={draft.parentId}>{draft.parentId}</option>
+          ) : null}
+          {parentCandidates.map((candidate) => (
+            <option key={candidate.id} value={candidate.id}>
+              {`${candidate.id} — ${candidate.title}`}
+            </option>
+          ))}
+        </select>
+        {beside("parent_id")}
       </Row>
       <Row label={FIELD_LABEL.depends_on} htmlFor={name("deps")} errorId="">
         <DependencyPicker

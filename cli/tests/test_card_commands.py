@@ -198,6 +198,8 @@ def test_card_add_every_field(
         "--source", "agent", "--repo", "kaban", "--change", "add-x",
         "--depends-on", "task-0002", "--depends-on", "task-0001",
         "--ai-budget-usd", "2.5", "--external-ref", "ABC-123",
+        "--start-date", "2026-12-01", "--due-date", "2026-12-15",
+        "--parent-id", "task-0001",
         "--body", "Text", "--actor", "owner",
         url=server.url, env=ENV,
     )  # fmt: skip
@@ -215,6 +217,9 @@ def test_card_add_every_field(
         "depends_on": ["task-0002", "task-0001"],
         "ai_budget_usd": 2.5,
         "external_ref": "ABC-123",
+        "start_date": "2026-12-01",
+        "due_date": "2026-12-15",
+        "parent_id": "task-0001",
         "body": "Text",
     }
 

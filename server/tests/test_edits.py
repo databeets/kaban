@@ -295,6 +295,49 @@ def test_a_diamond_is_not_a_cycle() -> None:
     run(scenario)
 
 
+def test_schedule_and_parent_edits_and_cycles() -> None:
+    async def scenario(s: Setup) -> None:
+        a = await new_card(s, start_date="2026-12-01", due_date="2026-12-10")
+        b = await new_card(s, parent_id=a.id)
+        c = await new_card(s, parent_id=b.id)
+        listener = s.listen()
+        saves = s.store.saves
+
+        # Self, cycle, bad schedule range rejected without write or event.
+        for bad in (
+            {"parent_id": a.id},
+            {"parent_id": b.id},
+            {"parent_id": c.id},
+            {"parent_id": "task-0099"},
+            {"start_date": "2026-12-11"},
+            {"due_date": "2026-11-30"},
+        ):
+            with pytest.raises(InvalidError):
+                await edit(s, a, bad)  # type: ignore[arg-type]
+        assert s.store.saves == saves and drain(listener) == []
+
+        # Valid edit emits card.updated with sorted field names.
+        edited = await edit(
+            s, c, {"start_date": "2026-12-02", "due_date": "2026-12-09"}
+        )
+        [ev] = drain(listener)
+        assert isinstance(ev, UpdatedEvent)
+        assert ev.fields == ("due_date", "start_date")
+        assert (edited.start_date, edited.due_date) == ("2026-12-02", "2026-12-09")
+
+        # Clearing parent_id and dates works cleanly.
+        cleared = await edit(
+            s, edited, {"start_date": None, "due_date": None, "parent_id": None}
+        )
+        assert (cleared.start_date, cleared.due_date, cleared.parent_id) == (
+            None,
+            None,
+            None,
+        )
+
+    run(scenario)
+
+
 def test_move_with_a_revision() -> None:
     async def scenario(s: Setup) -> None:
         card = await new_card(s)

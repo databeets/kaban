@@ -272,6 +272,7 @@ def test_header_on_every_write_and_none_on_reads(
         ("GET", None),
         ("GET", None),
         ("GET", None),
+        ("GET", None),
     ]
 
 

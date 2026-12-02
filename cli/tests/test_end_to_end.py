@@ -240,8 +240,8 @@ def test_show_and_edit_against_the_real_server(
         "title: Old",
         "lane: inbox",
     ]
-    assert "goal: g1" in lines and "impact: -" in lines and len(lines) == 18 + 2
-    assert lines[18:] == ["", "Steps"]
+    assert "goal: g1" in lines and "impact: -" in lines and len(lines) == 21 + 2
+    assert lines[21:] == ["", "Steps"]
     shown_json = as_json(go("card", "show", card_id, "--json"))
     assert shown_json == {**added, "body": "Steps"}
     assert go("card", "show", "task-999999").code == 4
@@ -265,8 +265,62 @@ def test_show_and_edit_against_the_real_server(
         go("card", "edit", card_id, "--latest", "--clear", "goal", "--json")
     )
     assert cleared["goal"] is None and cleared["revision"] == 4
+
+    # schedule & parent relationship + child display on parent show
+    scheduled = as_json(
+        go(
+            "card",
+            "edit",
+            card_id,
+            "--latest",
+            "--start-date",
+            "2026-12-01",
+            "--due-date",
+            "2026-12-20",
+            "--json",
+        )
+    )
+    assert (scheduled["start_date"], scheduled["due_date"]) == (
+        "2026-12-01",
+        "2026-12-20",
+    )
+    child = as_json(
+        go(
+            "card",
+            "add",
+            "Milestone A",
+            "--start-date",
+            "2026-12-05",
+            "--due-date",
+            "2026-12-10",
+            "--parent-id",
+            card_id,
+            "--json",
+        )
+    )
+    assert child["parent_id"] == card_id
+    parent_text = go("card", "show", card_id).out
+    assert "start_date: 2026-12-01\n" in parent_text
+    assert "due_date: 2026-12-20\n" in parent_text
+    assert f"children: {child['id']} (inbox: Milestone A)\n" in parent_text
+    unscheduled_child = as_json(
+        go(
+            "card",
+            "edit",
+            child["id"],
+            "--latest",
+            "--start-date",
+            "",
+            "--clear",
+            "parent-id",
+            "--json",
+        )
+    )
+    assert unscheduled_child["start_date"] is None
+    assert unscheduled_child["parent_id"] is None
+
     same = go("card", "edit", card_id, "--latest", "--title", "New")
-    assert same.out == f"{card_id}\tinbox\trevision 4\tunchanged\n"
+    assert same.out == f"{card_id}\tinbox\trevision 5\tunchanged\n"
 
     # a stale edit: exit 5, and the error holds the card the API has
     stale = go("card", "edit", card_id, "--title", "Late", "--revision", "1", "--json")
@@ -274,14 +328,14 @@ def test_show_and_edit_against_the_real_server(
     error = json.loads(stale.err)
     assert set(error) == {"error", "status", "card"} and error["status"] == 409
     assert error["card"] == as_json(go("card", "show", card_id, "--json"))
-    assert error["card"]["title"] == "New" and error["card"]["revision"] == 4
+    assert error["card"]["title"] == "New" and error["card"]["revision"] == 5
     text = go("card", "edit", card_id, "--title", "Late", "--revision", "1")
-    assert text.code == 5 and "(the card is now at revision 4)" in text.err
+    assert text.code == 5 and "(the card is now at revision 5)" in text.err
 
     # a stale move, then a current one
-    assert go("card", "move", card_id, "propose", "--revision", "3").code == 5
-    moved = go("card", "move", card_id, "propose", "--revision", "4")
-    assert moved.out == f"{card_id}\tpropose\trevision 5\n"
+    assert go("card", "move", card_id, "propose", "--revision", "4").code == 5
+    moved = go("card", "move", card_id, "propose", "--revision", "5")
+    assert moved.out == f"{card_id}\tpropose\trevision 6\n"
 
 
 def test_watch_receives_an_edit_from_the_real_server(

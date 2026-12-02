@@ -88,6 +88,11 @@ for (const { name, map } of themes) {
   const etaRunBg = mix(get("run"), get("card"), 0.1);
   const etaWarnBg = mix(get("warn"), get("card"), 0.1);
   const etaBadBg = mix(get("bad"), get("card"), 0.1);
+  const tlAgentBg = mix(get("run"), get("card"), 0.14);
+  const tlGateBg = mix(get("focus"), get("card"), 0.14);
+  const tlWaitBg = mix(get("ask"), get("card"), 0.14);
+  const tlDoneBg = mix(get("ok"), get("card"), 0.14);
+  const tlOverdueBg = mix(get("bad"), get("card"), 0.14);
   const pairs = [
     { fg: get("ink"), bg: get("bg"), min: 4.5, label: "text on the page" },
     { fg: get("ink"), bg: get("card"), min: 4.5, label: "card title" },
@@ -135,6 +140,14 @@ for (const { name, map } of themes) {
     { fg: get("warn"), bg: etaWarnBg, min: 4.5, label: "ETA delayed or overdue badge" },
     { fg: get("bad"), bg: etaBadBg, min: 4.5, label: "ETA stuck badge" },
     { fg: get("ink2"), bg: get("chip"), min: 4.5, label: "ETA queued badge" },
+    { fg: get("ink2"), bg: get("chip"), min: 4.5, label: "scheduled date badge" },
+    { fg: get("warn"), bg: etaWarnBg, min: 4.5, label: "due-soon date badge" },
+    { fg: get("bad"), bg: etaBadBg, min: 4.5, label: "overdue date badge" },
+    { fg: get("ink"), bg: tlAgentBg, min: 4.5, label: "timeline agent bar label" },
+    { fg: get("ink"), bg: tlGateBg, min: 4.5, label: "timeline gate bar label" },
+    { fg: get("ink"), bg: tlWaitBg, min: 4.5, label: "timeline waiting bar label" },
+    { fg: get("ink"), bg: tlDoneBg, min: 4.5, label: "timeline done bar label" },
+    { fg: get("ink"), bg: tlOverdueBg, min: 4.5, label: "timeline overdue bar label" },
     { fg: get("ink2"), bg: get("card"), min: 4.5, label: "runner name and overview details" },
     { fg: get("ink3"), bg: get("card"), min: 4.5, label: "run and overview times" },
     { fg: get("ink"), bg: get("bg"), min: 4.5, label: "overview heading and group names" },

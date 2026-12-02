@@ -110,17 +110,36 @@ function jsonTypeOf(value: unknown): JsonType | "other" {
   }
 }
 
-function matchesShape(value: unknown, shape: Record<string, readonly JsonType[]>): boolean {
+function matchesShape(
+  value: unknown,
+  shape: Record<string, readonly JsonType[]>,
+  optionalKeys: ReadonlySet<string> = EMPTY_KEYS,
+): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return Object.entries(shape).every(([key, types]) => {
-    const actual = jsonTypeOf(record[key]);
+    const raw = record[key];
+    if (raw === undefined && optionalKeys.has(key)) return true;
+    const actual = jsonTypeOf(raw);
     // An integer is also a number.
     return (
       actual !== "other" &&
       (types.includes(actual) || (actual === "integer" && types.includes("number")))
     );
   });
+}
+
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
+const OPTIONAL_ENTRY_KEYS: ReadonlySet<string> = new Set(["overdue", "due_soon"]);
+const OPTIONAL_OVERVIEW_KEYS: ReadonlySet<string> = new Set(["overdue"]);
+
+function optionalStringOrNull(
+  value: Record<string, unknown>,
+  key: string,
+): { ok: true; value: string | null } | { ok: false } {
+  if (!(key in value) || value[key] === undefined) return { ok: true, value: null };
+  const raw = value[key];
+  return raw === null || typeof raw === "string" ? { ok: true, value: raw } : { ok: false };
 }
 
 function isBoard(value: unknown): value is Board {
@@ -134,8 +153,18 @@ function isBoard(value: unknown): value is Board {
 function readCard(value: unknown): Card | undefined {
   if (!matchesShape(value, cardFields)) return undefined;
   // The comment keys are taken by `commentKeys`, which leaves out malformed ones.
-  const card: Omit<Card, "previous_lane"> & { previous_lane?: unknown } = {
-    ...(value as Omit<Card, "previous_lane"> & { previous_lane?: unknown }),
+  const card: Omit<Card, "previous_lane" | "start_date" | "due_date" | "parent_id"> & {
+    previous_lane?: unknown;
+    start_date?: unknown;
+    due_date?: unknown;
+    parent_id?: unknown;
+  } = {
+    ...(value as Omit<Card, "previous_lane" | "start_date" | "due_date" | "parent_id"> & {
+      previous_lane?: unknown;
+      start_date?: unknown;
+      due_date?: unknown;
+      parent_id?: unknown;
+    }),
   };
   delete card.comment_count;
   delete card.open_questions;
@@ -144,6 +173,11 @@ function readCard(value: unknown): Card | undefined {
   delete card.eta_status;
   delete card.eta_note;
   delete card.eta_updated;
+  const rawRecord = value as Record<string, unknown>;
+  const startDate = optionalStringOrNull(rawRecord, "start_date");
+  const dueDate = optionalStringOrNull(rawRecord, "due_date");
+  const parentId = optionalStringOrNull(rawRecord, "parent_id");
+  if (!startDate.ok || !dueDate.ok || !parentId.ok) return undefined;
   const previous = card.previous_lane ?? null;
   if (previous !== null && !isLaneSlug(previous)) return undefined;
   if (
@@ -156,6 +190,9 @@ function readCard(value: unknown): Card | undefined {
   const run = runOf(value);
   return {
     ...card,
+    start_date: startDate.value,
+    due_date: dueDate.value,
+    parent_id: parentId.value,
     previous_lane: previous,
     ...commentKeys(value),
     ...(run === undefined ? {} : { run }),
@@ -210,14 +247,14 @@ function isGroupId(value: unknown): value is OverviewGroup["group"] {
 }
 
 function readEntry(value: unknown): OverviewEntry | undefined {
-  if (!matchesShape(value, overviewEntryFields)) return undefined;
+  if (!matchesShape(value, overviewEntryFields, OPTIONAL_ENTRY_KEYS)) return undefined;
   const entry = value as Record<string, unknown>;
   const card = readCard(entry["card"]);
   const reasons = entry["reasons"] as unknown[];
   if (card === undefined || !reasons.every((reason) => typeof reason === "string")) {
     return undefined;
   }
-  return {
+  const parsed: OverviewEntry = {
     card,
     board_name: entry["board_name"] as string,
     lane_name: entry["lane_name"] as string,
@@ -227,6 +264,9 @@ function readEntry(value: unknown): OverviewEntry | undefined {
       (STUCK_REASONS as readonly unknown[]).includes(reason),
     ),
   };
+  if (typeof entry["overdue"] === "boolean") parsed.overdue = entry["overdue"];
+  if (typeof entry["due_soon"] === "boolean") parsed.due_soon = entry["due_soon"];
+  return parsed;
 }
 
 /**
@@ -234,7 +274,7 @@ function readEntry(value: unknown): OverviewEntry | undefined {
  * five, at most once, with a whole count and well-formed entries, each with its card.
  */
 export function readOverview(value: unknown): Overview | undefined {
-  if (!matchesShape(value, overviewFields)) return undefined;
+  if (!matchesShape(value, overviewFields, OPTIONAL_OVERVIEW_KEYS)) return undefined;
   const record = value as Record<string, unknown>;
   const groups: OverviewGroup[] = [];
   for (const raw of record["groups"] as unknown[]) {
@@ -251,11 +291,22 @@ export function readOverview(value: unknown): Overview | undefined {
     }
     groups.push({ group: id, count, entries });
   }
-  return {
+  const result: Overview = {
     at: record["at"] as string,
     last_event: record["last_event"] as string | null,
     groups,
   };
+  const rawOverdue = record["overdue"];
+  if (Array.isArray(rawOverdue)) {
+    const overdue: OverviewEntry[] = [];
+    for (const item of rawOverdue) {
+      const entry = readEntry(item);
+      if (entry === undefined) return undefined;
+      overdue.push(entry);
+    }
+    result.overdue = overdue;
+  }
+  return result;
 }
 
 export function isOverview(value: unknown): value is Overview {

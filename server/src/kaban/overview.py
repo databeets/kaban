@@ -10,7 +10,7 @@ imports no web code: the service gathers what it needs in one step and calls
 import calendar
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from kaban.models import Board, Card, card_number, format_timestamp
@@ -37,6 +37,7 @@ REASONS: tuple[str, ...] = (
 OUTCOME_GRACE_S = 60
 # A card in a `done` lane is recently done for this long after it entered it.
 RECENTLY_DONE_S = 7 * 86_400
+DUE_SOON_DAYS = 3
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 
@@ -120,31 +121,45 @@ class _Computed:
     lane_name: str
     entered: int
     reasons: list[str]
+    overdue: bool = False
+    due_soon: bool = False
 
     @property
     def tie(self) -> tuple[str, int]:
         return (self.held.board.key, card_number(self.held.card.id))
 
     def entry(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "card": self.held.entry(),
             "board_name": self.held.board.name,
             "lane_name": self.lane_name,
             "lane_entered": self.held.card.lane_entered,
             "reasons": self.reasons,
         }
+        if self.overdue:
+            data["overdue"] = True
+        elif self.due_soon:
+            data["due_soon"] = True
+        return data
 
 
-def _computed(held: HeldCard, now: int) -> _Computed:
+def _computed(held: HeldCard, now: int, today: str, soon_cutoff: str) -> _Computed:
     lane = held.workflow.lane(held.card.lane)
+    kind = None if lane is None else lane.kind
+    due = held.card.due_date
+    active = kind != "done" and due is not None
+    overdue = active and due is not None and due < today
+    due_soon = active and due is not None and not overdue and due <= soon_cutoff
     return _Computed(
         held=held,
-        kind=None if lane is None else lane.kind,
+        kind=kind,
         # The store never holds a card in a lane its workflow lacks; if it did,
         # the slug stands in for the name.
         lane_name=held.card.lane if lane is None else lane.name,
         entered=seconds(held.card.lane_entered),
         reasons=stuck_reasons(held, now),
+        overdue=overdue,
+        due_soon=due_soon,
     )
 
 
@@ -194,7 +209,10 @@ def compute_overview(
         raise ValueError(f"not a limit: {limit!r}")
     at = format_timestamp(now)
     moment = seconds(at)  # whole seconds, the same for every rule
-    computed = [_computed(held, moment) for held in cards]
+    today_date = datetime.strptime(at[:10], "%Y-%m-%d").date()
+    today_str = today_date.isoformat()
+    soon_cutoff = (today_date + timedelta(days=DUE_SOON_DAYS)).isoformat()
+    computed = [_computed(held, moment, today_str, soon_cutoff) for held in cards]
     groups = []
     for name in GROUPS if group is None else (group,):
         member, time_of = _RULES[name]
@@ -210,4 +228,14 @@ def compute_overview(
                 "entries": [item.entry() for item in members[:limit]],
             }
         )
-    return {"at": at, "last_event": last_event, "groups": groups}
+    answer: dict[str, Any] = {"at": at, "last_event": last_event, "groups": groups}
+    if group is None:
+        overdue_items = sorted(
+            (item for item in computed if item.overdue),
+            key=lambda item: (item.held.card.due_date or "", item.tie),
+        )
+        if overdue_items:
+            answer["overdue"] = (
+                [] if limit == 0 else [item.entry() for item in overdue_items[:limit]]
+            )
+    return answer

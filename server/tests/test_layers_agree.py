@@ -164,3 +164,48 @@ def test_board_key_rules_agree(key: str) -> None:
 def test_dependency_repeat_rule_agrees(ids: list[str]) -> None:
     request = request_ok(CardCreate, {**CARD, "depends_on": ids})
     assert request == card_ok(depends_on=tuple(ids))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-12-01",
+        "2026-02-29",
+        "2024-02-29",
+        "2026-02-30",
+        "20261201",
+        "2026-12-01T00:00:00Z",
+        "2026-1-1",
+        " 2026-12-01",
+        None,
+    ],
+)
+@pytest.mark.parametrize("field", ["start_date", "due_date"])
+def test_date_rules_agree(field: str, value: Any) -> None:
+    request = request_ok(CardCreate, {**CARD, field: value})
+    assert request == card_ok(**{field: value})
+
+
+@pytest.mark.parametrize(
+    ("start", "due"),
+    [
+        ("2026-12-01", "2026-12-01"),
+        ("2026-12-01", "2026-12-02"),
+        ("2026-12-05", "2026-12-01"),
+    ],
+)
+def test_schedule_order_agrees(start: str, due: str) -> None:
+    request = request_ok(CardCreate, {**CARD, "start_date": start, "due_date": due})
+    assert request == card_ok(start_date=start, due_date=due)
+
+
+@pytest.mark.parametrize(
+    "parent", ["task-0002", "task-0001", "task-1", "bad-0001", None]
+)
+def test_parent_id_format_rule_agrees(parent: Any) -> None:
+    request = request_ok(CardCreate, {**CARD, "parent_id": parent})
+    # CardCreate has no card id yet; domain/service enforce parent_id != id.
+    if parent == "task-0001":
+        assert request is True and not card_ok(parent_id=parent)
+    else:
+        assert request == card_ok(parent_id=parent)

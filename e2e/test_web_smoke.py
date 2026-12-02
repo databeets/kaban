@@ -732,3 +732,125 @@ def test_board_delete_refused_while_run_open(
         context.close()
     assert not page_errors, f"Unexpected page errors: {page_errors}"
 
+
+def test_project_planning_and_timeline_view(
+    kaban_server: ServerHandle, page: Page
+) -> None:
+    """Schedules parent+child cards, toggles Timeline Gantt, drags, and schedules."""
+    today = datetime.now().date()
+    d_start = (today - timedelta(days=1)).isoformat()
+    d_due = (today + timedelta(days=4)).isoformat()
+    d_past = (today - timedelta(days=2)).isoformat()
+    d_sched_start = (today + timedelta(days=1)).isoformat()
+    d_sched_due = (today + timedelta(days=6)).isoformat()
+
+    kaban_server.create_board("alpha", name="Alpha project")
+    epic_id: str = kaban_server.create_card("alpha", "Q4 Platform Epic")["id"]
+    kaban_server.move_card("alpha", epic_id, "propose")
+    child_id: str = kaban_server.create_card(
+        "alpha",
+        "Ship schema migration",
+        start_date=d_start,
+        due_date=d_due,
+        parent_id=epic_id,
+    )["id"]
+    milestone_id: str = kaban_server.create_card(
+        "alpha",
+        "Cut release branch",
+        due_date=d_past,
+        parent_id=epic_id,
+    )["id"]
+    unscheduled_id: str = kaban_server.create_card(
+        "alpha",
+        "Write rollout guide",
+    )["id"]
+
+    _open_board(page, kaban_server)
+
+    # Board tiles display overdue/scheduled pills.
+    milestone_tile = _card_in_lane(page, "inbox", milestone_id)
+    expect(milestone_tile.locator("[data-date-tone='overdue']")).to_be_visible()
+    child_tile = _card_in_lane(page, "inbox", child_id)
+    expect(child_tile.locator(".c-date")).to_be_visible()
+
+    # CardPanel displays Subtasks section on parent and allows click-to-open.
+    _card_in_lane(page, "propose", epic_id).locator(".c-title").click()
+    epic_panel = page.locator(f"[data-card-panel='{epic_id}']")
+    expect(epic_panel).to_be_visible()
+    subtasks = epic_panel.get_by_role("list", name=f"Subtasks of {epic_id}")
+    expect(subtasks).to_contain_text(child_id)
+    expect(subtasks).to_contain_text(milestone_id)
+    subtasks.get_by_role("button", name=re.compile(child_id)).click()
+    expect(page.locator(f"[data-card-panel='{child_id}']")).to_be_visible()
+    page.keyboard.press("Escape")
+
+    # Toggle to Timeline view (persists in URL hash & localStorage).
+    timeline_btn = page.get_by_role("button", name="Timeline", exact=True)
+    timeline_btn.click()
+    expect(timeline_btn).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_role("main", name="Alpha project timeline")).to_be_visible()
+    expect(page).to_have_url(f"{kaban_server.url}/boards/alpha#timeline")
+
+    # Hierarchical rows, aggregated parent bar, milestone diamond, Today line.
+    epic_bar = page.locator(
+        f"[data-timeline-bar='{epic_id}'][data-aggregated='true']"
+    )
+    expect(epic_bar).to_be_visible()
+    child_bar = page.locator(f"[data-timeline-bar='{child_id}']")
+    expect(child_bar).to_be_visible()
+    milestone_bar = page.locator(
+        f"[data-timeline-bar='{milestone_id}']"
+        "[data-milestone='true'][data-overdue='true']"
+    )
+    expect(milestone_bar).to_be_visible()
+    expect(page.locator("[data-today-line]")).to_be_visible()
+
+    # Drag child bar right by +80px (+2 days in Week zoom) and verify persistence.
+    child_bar_btn = child_bar.locator("button.tl-bar-btn")
+    bar_box = child_bar_btn.bounding_box()
+    assert bar_box is not None
+    sx = bar_box["x"] + bar_box["width"] / 2
+    sy = bar_box["y"] + bar_box["height"] / 2
+    page.mouse.move(sx, sy)
+    page.mouse.down()
+    page.mouse.move(sx + 80, sy, steps=8)
+    page.mouse.up()
+    shifted_start = (today + timedelta(days=1)).isoformat()
+    shifted_due = (today + timedelta(days=6)).isoformat()
+    expect(child_bar).to_have_attribute("title", re.compile(shifted_start))
+    expect(child_bar).to_have_attribute("data-revision", "2")
+    saved_child = kaban_server.get_card("alpha", child_id)
+    assert saved_child["start_date"] == shifted_start
+    assert saved_child["due_date"] == shifted_due
+
+    # Unscheduled section lists unscheduled card; Schedule opens CardPanel.
+    unscheduled_section = page.get_by_role("region", name="Unscheduled cards")
+    unsched_item = unscheduled_section.locator(
+        f"[data-unscheduled-card='{unscheduled_id}']"
+    )
+    expect(unsched_item).to_be_visible()
+    unsched_item.get_by_role("button", name="Schedule", exact=True).click()
+
+    unsched_panel = page.locator(f"[data-card-panel='{unscheduled_id}']")
+    expect(unsched_panel).to_be_visible()
+    unsched_panel.get_by_label("Start date").fill(d_sched_start)
+    unsched_panel.get_by_label("Due date").fill(d_sched_due)
+    unsched_panel.get_by_role("button", name="Save", exact=True).click()
+    expect(unsched_panel.get_by_text("Saved.", exact=True)).to_be_visible()
+    unsched_panel.get_by_role("button", name="Close", exact=True).click()
+
+    expect(page.locator(f"[data-timeline-bar='{unscheduled_id}']")).to_be_visible()
+    expect(unsched_item).to_have_count(0)
+
+    # Toggle Week / Month zoom and Today jump cleanly, then reload to verify.
+    page.get_by_role("button", name="Month", exact=True).click()
+    expect(page.get_by_role("button", name="Month", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    page.get_by_role("button", name="Today", exact=True).click()
+
+    page.reload()
+    expect(page.get_by_role("main", name="Alpha project timeline")).to_be_visible()
+    expect(page.locator(f"[data-timeline-bar='{unscheduled_id}']")).to_be_visible()
+    assert kaban_server.get_card("alpha", unscheduled_id)["start_date"] == d_sched_start
+    assert kaban_server.get_card("alpha", unscheduled_id)["due_date"] == d_sched_due

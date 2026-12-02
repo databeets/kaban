@@ -40,6 +40,7 @@ from kaban.models import (
     check_eta,
     check_eta_note,
     check_eta_status,
+    check_parent_id,
     format_timestamp,
     utc_now,
 )
@@ -336,6 +337,7 @@ class BoardService:
         async with self._lock:
             self.get_board(board)
             self._check_dependencies(board, new.depends_on)
+            self._check_parent(board, new.parent_id)
             name = self._resolve(actor)
             stamp = format_timestamp(self._now())
             card = self._new_card(board, new, stamp)
@@ -366,6 +368,9 @@ class BoardService:
                 depends_on=new.depends_on,
                 ai_budget_usd=new.ai_budget_usd,
                 external_ref=new.external_ref,
+                start_date=new.start_date,
+                due_date=new.due_date,
+                parent_id=new.parent_id,
             )
         )
 
@@ -397,6 +402,8 @@ class BoardService:
             )
             if "depends_on" in changes:
                 self._check_dependencies(board, edited.depends_on, edited_card=card_id)
+            if "parent_id" in changes:
+                self._check_parent(board, edited.parent_id, edited_card=card_id)
             name = self._resolve(actor)
             self._check_revision(card, revision)
             changed = sorted(
@@ -729,6 +736,32 @@ class BoardService:
                 raise InvalidError("a card cannot depend on itself")
             if self._leads_back_to(board, depends_on, edited_card):
                 raise InvalidError("depends_on would make a cycle")
+
+    def _check_parent(
+        self,
+        board: str,
+        parent_id: str | None,
+        edited_card: str | None = None,
+    ) -> None:
+        """Parent card must exist on the same board, not be self, and form no cycle."""
+        if parent_id is None:
+            return
+        self._build(lambda: check_parent_id(parent_id))
+        if edited_card is not None and parent_id == edited_card:
+            raise InvalidError("parent_id cannot refer to the card itself")
+        if self._store.get_card(board, parent_id) is None:
+            raise InvalidError("parent_id names a card that is not on this board")
+        if edited_card is not None:
+            seen: set[str] = set()
+            current: str | None = parent_id
+            while current is not None:
+                if current == edited_card:
+                    raise InvalidError("parent_id would make a cycle")
+                if current in seen:
+                    break
+                seen.add(current)
+                ancestor = self._store.get_card(board, current)
+                current = None if ancestor is None else ancestor.parent_id
 
     def _leads_back_to(self, board: str, start: tuple[str, ...], target: str) -> bool:
         """True if following stored dependencies from `start` reaches `target`."""

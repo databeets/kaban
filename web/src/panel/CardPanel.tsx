@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { failureText } from "../api/client";
+import { compareCardIds } from "../api/ids";
 import type { Card } from "../api/types";
 import { addressAdvice } from "../app/deps";
 import { MoveMenu } from "../board/MoveMenu";
@@ -132,6 +133,71 @@ function EtaSection({ card, now }: { card: Card; now: number }) {
   );
 }
 
+function ChildDates({ child }: { child: Card }) {
+  if (child.start_date !== null && child.due_date !== null) {
+    return <span className="pn-child-dates mono">{`${child.start_date} → ${child.due_date}`}</span>;
+  }
+  if (child.due_date !== null) {
+    return <span className="pn-child-dates mono">{`due ${child.due_date}`}</span>;
+  }
+  if (child.start_date !== null) {
+    return <span className="pn-child-dates mono">{`starts ${child.start_date}`}</span>;
+  }
+  return null;
+}
+
+function ChildrenSection({
+  id,
+  cards,
+  view,
+  onOpenCard,
+}: {
+  id: string;
+  cards: readonly Card[];
+  view: BoardView;
+  onOpenCard?: (id: string) => void;
+}) {
+  const headingId = useId();
+  const children = cards
+    .filter((card) => card.parent_id === id)
+    .sort((a, b) => compareCardIds(a.id, b.id));
+  if (children.length === 0) return null;
+
+  return (
+    <section className="pn-children" aria-labelledby={headingId}>
+      <h3 id={headingId} className="pn-subhead">
+        Subtasks / Milestones ({children.length})
+      </h3>
+      <ul className="pn-children-list" aria-label={`Subtasks of ${id}`}>
+        {children.map((child) => {
+          const lane = view.workflow.lanes.find((l) => l.slug === child.lane);
+          const kind = lane?.kind ?? "queue";
+          const laneLabel = lane?.name ?? child.lane;
+          return (
+            <li key={child.id}>
+              <button
+                type="button"
+                className="pn-child"
+                disabled={onOpenCard === undefined}
+                onClick={() => {
+                  onOpenCard?.(child.id);
+                }}
+              >
+                <span className="mono pn-child-id">{child.id}</span>
+                <span className="pn-child-title">
+                  <bdi>{child.title}</bdi>
+                </span>
+                <span className={`wf-kind wf-kind-${kind}`}>{laneLabel}</span>
+                <ChildDates child={child} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * The card panel: a non-modal side panel over the board that shows one card, edits it and saves.
  * It is drawn into `root`, outside `.app` so shell modals can mark both `.app` and `#panel-root`
@@ -148,6 +214,7 @@ export function CardPanel({
   canMove,
   askSeq,
   askTargetLabel = null,
+  onOpenCard,
   onClose,
   onConfirmDiscard,
   onCancelAsk,
@@ -173,6 +240,7 @@ export function CardPanel({
   askSeq: number;
   /** Target label shown in `.pn-ask` when switching away from a dirty card, or null when closing. */
   askTargetLabel?: string | null;
+  onOpenCard?: (id: string) => void;
   onClose: () => void;
   /** Confirms discarding unsaved changes (executes pending switch or closes the panel). */
   onConfirmDiscard?: () => void;
@@ -416,6 +484,12 @@ export function CardPanel({
             }}
             onEdit={panel.edit}
             onTakeCurrent={panel.takeCurrent}
+          />
+          <ChildrenSection
+            id={id}
+            cards={cards}
+            view={view}
+            {...(onOpenCard === undefined ? {} : { onOpenCard })}
           />
           <RunsSection id={id} runs={runs} view={view} now={now} />
           <CommentsSection

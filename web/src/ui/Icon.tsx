@@ -26,6 +26,9 @@ const PATHS = {
   move: "M8 2v12M2 8h12M8 2l-2 2M8 2l2 2M8 14l-2-2M8 14l2-2M2 8l2-2M2 8l2 2M14 8l-2-2M14 8l-2 2",
   search: "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 1 0 0-9M10.5 10.5L14 14",
   workflow: "M2.5 3.5h3v3h-3zM10.5 3.5h3v3h-3zM6.5 10h3v3h-3zM5.5 5h5M8 5v5",
+  board: "M2.5 3h3v10h-3zM6.5 3h3v7h-3zM10.5 3h3v9h-3z",
+  timeline: "M2.5 4h6v2h-6zM5.5 7.5h7v2h-7zM3.5 11h5v2h-5z",
+  calendar: "M3 4.5h10v9H3zM3 7h10M5.5 2.5v2M10.5 2.5v2",
 } as const;
 
 export type IconName = keyof typeof PATHS;

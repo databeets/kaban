@@ -396,6 +396,19 @@ test("eta fields are optional keys of a card, and PUT /eta declares ETA_STATUSES
   expect([...(statusString?.enum ?? [])].sort()).toEqual([...ETA_STATUSES].sort());
 });
 
+const realCardWithSchedule = {
+  ...realCard,
+  start_date: "2026-12-01",
+  due_date: "2026-12-10",
+  parent_id: "task-0001",
+};
+
+test("schedule and parent_id fields are optional keys of a card", () => {
+  expect(Object.keys(realCardWithSchedule).sort()).toEqual(
+    [...Object.keys(cardFields), "due_date", "parent_id", "start_date"].sort(),
+  );
+});
+
 test("every route of the API is one the page calls or one it knowingly leaves alone", () => {
   const called: [string, string][] = [
     ["/api/v1/boards", "get"],

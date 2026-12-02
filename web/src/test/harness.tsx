@@ -470,6 +470,9 @@ export class FakeServer {
           repo: fields.repo ?? null,
           source: fields.source ?? null,
           depends_on: fields.depends_on ?? [],
+          start_date: fields.start_date ?? null,
+          due_date: fields.due_date ?? null,
+          parent_id: fields.parent_id ?? null,
         });
         this.cards.push(card);
         if (fields.body !== undefined) this.bodies[id] = fields.body;

@@ -29,6 +29,9 @@ FULL: dict[str, Any] = {
     "depends_on": ["task-0040", "task-0041"],
     "ai_budget_usd": 2.5,
     "external_ref": "ABC-123",
+    "start_date": "2026-12-01",
+    "due_date": "2026-12-15",
+    "parent_id": "task-0001",
     "revision": 5,
     "lane_revision": 4,
     "created": "2026-11-28T09:00:00Z",
@@ -51,6 +54,9 @@ FULL_FIELD_LINES = (
     "depends_on: task-0040, task-0041\n"
     "ai_budget_usd: 2.5\n"
     "external_ref: ABC-123\n"
+    "start_date: 2026-12-01\n"
+    "due_date: 2026-12-15\n"
+    "parent_id: task-0001\n"
     "revision: 5\n"
     "lane_revision: 4\n"
     "created: 2026-11-28T09:00:00Z\n"
@@ -59,9 +65,17 @@ FULL_FIELD_LINES = (
 
 
 def show(
-    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn, card: dict[str, Any]
+    capsys: pytest.CaptureFixture[str],
+    stand_in: MakeStandIn,
+    card: dict[str, Any],
+    board_cards: list[dict[str, Any]] | None = None,
 ) -> tuple[str, StandIn]:
-    server = stand_in(Reply(200, card))
+    def handle(seen: Any) -> Reply:
+        if seen.target == "/api/v1/boards/alpha/cards":
+            return Reply(200, {"cards": board_cards or []})
+        return Reply(200, card)
+
+    server = stand_in(handle)
     result = run(capsys, "card", "show", "task-0042", url=server.url, env=ENV)
     assert (result.code, result.err) == (0, "")
     return result.out, server
@@ -72,8 +86,10 @@ def test_a_card_with_every_field(
 ) -> None:
     out, server = show(capsys, stand_in, FULL)
     assert out == FULL_FIELD_LINES + "\nQuestion: files or a database?\n"
-    # One read and nothing else.
-    assert [(s.method, s.target) for s in server.seen] == [("GET", PATH)]
+    assert [(s.method, s.target) for s in server.seen] == [
+        ("GET", PATH),
+        ("GET", "/api/v1/boards/alpha/cards"),
+    ]
 
 
 def test_unset_fields_show_a_dash(
@@ -83,10 +99,52 @@ def test_unset_fields_show_a_dash(
     card |= {"type": None, "depends_on": [], "goal": "", "body": ""}
     out, _ = show(capsys, stand_in, card)
     lines = out.splitlines()
-    assert len(lines) == 18
+    assert len(lines) == 21
     assert lines[0] == "id: task-0042" and lines[1] == "board: -"
-    for name in ("type", "goal", "impact", "depends_on", "lane_revision", "updated"):
+    for name in (
+        "type",
+        "goal",
+        "impact",
+        "depends_on",
+        "start_date",
+        "due_date",
+        "parent_id",
+        "lane_revision",
+        "updated",
+    ):
         assert f"{name}: -" in lines
+
+
+def test_child_cards_are_shown_when_present(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    board_cards = [
+        {
+            "id": "task-0043",
+            "title": "Sub 1",
+            "lane": "inbox",
+            "parent_id": "task-0042",
+        },
+        {
+            "id": "task-0044",
+            "title": "Other",
+            "lane": "propose",
+            "parent_id": "task-0001",
+        },
+        {
+            "id": "task-0045",
+            "title": "Sub 2",
+            "lane": "propose",
+            "parent_id": "task-0042",
+        },
+    ]
+    out, _ = show(capsys, stand_in, FULL, board_cards=board_cards)
+    expected = (
+        FULL_FIELD_LINES
+        + "children: task-0043 (inbox: Sub 1), task-0045 (propose: Sub 2)\n"
+        + "\nQuestion: files or a database?\n"
+    )
+    assert out == expected
 
 
 @pytest.mark.parametrize(
@@ -133,7 +191,7 @@ def test_marks_and_line_separators_in_a_field_cannot_fake_a_line(
     out, _ = show(capsys, stand_in, FULL | {"title": title})
     assert chr(code) not in out
     assert f"title: A\\u{code:04x}lane: done\n" in out
-    assert len(out.split("\n\n")[0].splitlines()) == 18
+    assert len(out.split("\n\n")[0].splitlines()) == 21
 
 
 def test_a_body_keeps_its_line_feeds_and_tabs_only(

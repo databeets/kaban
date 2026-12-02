@@ -21,6 +21,11 @@ def test_null_is_kept_as_a_clear_not_dropped() -> None:
     assert edit(impact=None).to_changes() == {"impact": None}
     assert edit(depends_on=None).to_changes() == {"depends_on": ()}
     assert edit(body=None).to_changes() == {"body": ""}
+    assert edit(start_date=None, due_date="", parent_id="").to_changes() == {
+        "start_date": None,
+        "due_date": None,
+        "parent_id": None,
+    }
 
 
 def test_depends_on_becomes_a_tuple() -> None:
@@ -45,6 +50,15 @@ def test_revision_and_actor_are_not_changes() -> None:
         {"revision": 1, "actor": "o", "lane": "inbox"},
         {"revision": 1, "actor": "o", "lane_revision": 1},
         {"revision": 1, "actor": "o", "title": "T", "created": "x"},
+        {"revision": 1, "actor": "o", "start_date": "2026-02-30"},
+        {"revision": 1, "actor": "o", "due_date": "20261201"},
+        {
+            "revision": 1,
+            "actor": "o",
+            "start_date": "2026-12-10",
+            "due_date": "2026-12-01",
+        },
+        {"revision": 1, "actor": "o", "parent_id": "task-1"},
     ],
 )
 def test_invalid_edits_are_refused(fields: dict[str, Any]) -> None:

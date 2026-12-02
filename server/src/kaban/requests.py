@@ -10,6 +10,7 @@ from pydantic import (
     Field,
     SkipValidation,
     WithJsonSchema,
+    field_validator,
     model_validator,
 )
 from pydantic import StringConstraints as Str
@@ -21,8 +22,11 @@ from kaban.models import (
     CardChanges,
     EtaStatus,
     NewCard,
+    check_date,
     check_eta,
     check_eta_note,
+    check_parent_id,
+    check_schedule,
 )
 from kaban.runs import (
     EndReason,
@@ -46,6 +50,18 @@ Score = Annotated[int, Field(ge=1, le=3)]
 Budget = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 # A positive JSON integer. Strict mode refuses `true`, `1.0` and `"1"` for an int.
 Revision = Annotated[int, Field(ge=1)]
+
+
+def _validate_iso_date(value: str) -> str:
+    try:
+        check_date("date", value)
+    except ValueError:
+        raise ValueError("must be YYYY-MM-DD") from None
+    return value
+
+
+IsoDate = Annotated[str, AfterValidator(_validate_iso_date)]
+ParentCardId = Annotated[str, AfterValidator(check_parent_id)]
 
 
 class StrictModel(BaseModel):
@@ -304,12 +320,21 @@ class CardCreateWithToken(StrictModel):
     depends_on: list[Line] = []
     ai_budget_usd: Budget | None = None
     external_ref: Line | None = None
+    start_date: IsoDate | None = None
+    due_date: IsoDate | None = None
+    parent_id: ParentCardId | None = None
+
+    @field_validator("start_date", "due_date", "parent_id", mode="before")
+    @classmethod
+    def _empty_to_none(cls, value: object) -> object:
+        return None if value == "" else value
 
     # BoardService checks this again, because it can be called without this model.
     @model_validator(mode="after")
     def _no_repeated_dependency(self) -> Self:
         if len(set(self.depends_on)) != len(self.depends_on):
             raise ValueError("depends_on must not repeat an id")
+        check_schedule(self.start_date, self.due_date)
         return self
 
     def to_new_card(self) -> NewCard:
@@ -326,6 +351,9 @@ class CardCreateWithToken(StrictModel):
             depends_on=tuple(self.depends_on),
             ai_budget_usd=self.ai_budget_usd,
             external_ref=self.external_ref,
+            start_date=self.start_date,
+            due_date=self.due_date,
+            parent_id=self.parent_id,
         )
 
 
@@ -380,6 +408,14 @@ class CardEditWithToken(StrictModel):
     depends_on: list[Line] | None = None
     ai_budget_usd: Budget | None = None
     external_ref: Line | None = None
+    start_date: IsoDate | None = None
+    due_date: IsoDate | None = None
+    parent_id: ParentCardId | None = None
+
+    @field_validator("start_date", "due_date", "parent_id", mode="before")
+    @classmethod
+    def _empty_to_none(cls, value: object) -> object:
+        return None if value == "" else value
 
     @model_validator(mode="after")
     def _named_fields_make_sense(self) -> Self:
@@ -392,6 +428,7 @@ class CardEditWithToken(StrictModel):
             self.depends_on
         ):
             raise ValueError("depends_on must not repeat an id")
+        check_schedule(self.start_date, self.due_date)
         return self
 
     def to_changes(self) -> CardChanges:
@@ -621,6 +658,9 @@ class EntryOut(BaseModel):
     # In the order run-failed, run-stalled, run-aged, outcome-not-moved,
     # lane-aged; `[]` when the card is not stuck.
     reasons: list[StuckReason]
+    # Present as True on non-done entries when due_date is past or within 3 days.
+    overdue: bool | None = None
+    due_soon: bool | None = None
 
 
 class GroupOut(BaseModel):
@@ -638,3 +678,5 @@ class OverviewOut(BaseModel):
     # emitted none since it started.
     last_event: str | None
     groups: list[GroupOut]
+    # Non-done overdue cards across all boards, sorted by due_date ascending.
+    overdue: list[EntryOut] | None = None

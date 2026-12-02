@@ -3,6 +3,8 @@ import type { CardDetail } from "../api/types";
 import { makeCard } from "../test/factory";
 import {
   BUDGET_MESSAGE,
+  DATE_MESSAGE,
+  DATE_ORDER_MESSAGE,
   SIZE_MESSAGE,
   changedKeys,
   check,
@@ -43,6 +45,9 @@ describe("values from a card", () => {
       depends_on: ["task-0009"],
       ai_budget_usd: 2.5,
       external_ref: "ABC-123",
+      start_date: "2026-12-01",
+      due_date: "2026-12-10",
+      parent_id: "task-0008",
       body: "Steps",
     });
     expect(valuesFromCard(card)).toEqual({
@@ -57,6 +62,9 @@ describe("values from a card", () => {
       change: "add-web-board",
       externalRef: "ABC-123",
       budget: "2.5",
+      startDate: "2026-12-01",
+      dueDate: "2026-12-10",
+      parentId: "task-0008",
       dependsOn: ["task-0009"],
       body: "Steps",
     });
@@ -75,6 +83,9 @@ describe("values from a card", () => {
       change: "",
       externalRef: "",
       budget: "",
+      startDate: "",
+      dueDate: "",
+      parentId: "",
       dependsOn: [],
       body: "",
     });
@@ -258,6 +269,23 @@ describe("the checks", () => {
     expect(
       Object.keys(check(card, edited(card, { title: " ", goal: "a\tb", budget: "-1" }))).sort(),
     ).toEqual(["ai_budget_usd", "goal", "title"]);
+  });
+
+  test("validates calendar dates, date order, and self-parent", () => {
+    const withRange = detail({ start_date: "2026-12-05", due_date: "2026-12-10" });
+    expect(check(withRange, edited(withRange, { startDate: "2026-02-30" })).start_date).toBe(
+      DATE_MESSAGE,
+    );
+    expect(check(withRange, edited(withRange, { startDate: "2026-12-11" })).start_date).toBe(
+      DATE_ORDER_MESSAGE,
+    );
+    expect(check(withRange, edited(withRange, { dueDate: "2026-12-04" })).due_date).toBe(
+      DATE_ORDER_MESSAGE,
+    );
+    expect(check(withRange, edited(withRange, { startDate: "", dueDate: "2026-12-01" }))).toEqual(
+      {},
+    );
+    expect(check(card, edited(card, { parentId: card.id })).parent_id).toContain("own parent");
   });
 });
 

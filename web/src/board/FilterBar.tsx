@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
 import type { Card } from "../api/types";
+import type { BoardViewMode } from "../app/storage";
 import { Icon } from "../ui/Icon";
 import type { LaneSlug } from "../workflow/types";
 import type { BoardView } from "./derive";
@@ -109,6 +110,8 @@ export function FilterBar({
   totalCount,
   onChange,
   onClear,
+  viewMode,
+  onViewModeChange,
 }: {
   filter: BoardFilter;
   repos: readonly string[];
@@ -116,6 +119,8 @@ export function FilterBar({
   totalCount: number;
   onChange: (next: BoardFilter) => void;
   onClear: () => void;
+  viewMode?: BoardViewMode;
+  onViewModeChange?: (mode: BoardViewMode) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const active = isFilterActive(filter);
@@ -223,12 +228,40 @@ export function FilterBar({
           </select>
         ) : null}
       </div>
-      {active ? (
+      {active || (viewMode !== undefined && onViewModeChange !== undefined) ? (
         <div className="fb-meta">
-          <span className="fb-count">{`Showing ${String(shownCount)} of ${String(totalCount)}`}</span>
-          <button type="button" className="btn fb-clear" onClick={onClear}>
-            Clear filters
-          </button>
+          {active ? (
+            <>
+              <span className="fb-count">{`Showing ${String(shownCount)} of ${String(totalCount)}`}</span>
+              <button type="button" className="btn fb-clear" onClick={onClear}>
+                Clear filters
+              </button>
+            </>
+          ) : null}
+          {viewMode !== undefined && onViewModeChange !== undefined ? (
+            <div className="seg view-seg" role="group" aria-label="View mode">
+              <button
+                type="button"
+                aria-pressed={viewMode === "board"}
+                onClick={() => {
+                  onViewModeChange("board");
+                }}
+              >
+                <Icon name="board" />
+                <span>Board</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === "timeline"}
+                onClick={() => {
+                  onViewModeChange("timeline");
+                }}
+              >
+                <Icon name="timeline" />
+                <span>Timeline</span>
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

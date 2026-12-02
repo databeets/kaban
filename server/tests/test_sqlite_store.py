@@ -637,11 +637,20 @@ def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> No
         store.save_card(make_card("task-0001", "alpha", "inbox"))
         store.add_comment("alpha", "task-0001", make_comment("c1", text="persisted"))
 
-    # Simulate an existing v1 kaban.db (no events table, no deleted_at, no ETA columns).
+    # Simulate an existing v1 kaban.db (no events, deleted_at, ETA, or schedule cols).
     with sqlite3.connect(db_dir / DB_FILE) as conn:
         conn.execute("DROP TABLE events")
+        conn.execute("DROP INDEX idx_cards_board_parent")
         conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
-        for col in ("eta", "eta_status", "eta_note", "eta_updated"):
+        for col in (
+            "eta",
+            "eta_status",
+            "eta_note",
+            "eta_updated",
+            "start_date",
+            "due_date",
+            "parent_id",
+        ):
             conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
 
@@ -650,7 +659,7 @@ def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> No
         version = conn.execute(
             "SELECT value FROM meta WHERE key = 'schema_version'"
         ).fetchone()[0]
-        assert version == SCHEMA_VERSION == "3"
+        assert version == SCHEMA_VERSION == "4"
         tables = {
             row[0]
             for row in conn.execute(
@@ -661,7 +670,15 @@ def test_v1_database_auto_upgrades_to_v2_with_events_table(tmp_path: Path) -> No
         card_cols = {
             row[1] for row in conn.execute("PRAGMA table_info(cards)").fetchall()
         }
-        assert {"eta", "eta_status", "eta_note", "eta_updated"} <= card_cols
+        assert {
+            "eta",
+            "eta_status",
+            "eta_note",
+            "eta_updated",
+            "start_date",
+            "due_date",
+            "parent_id",
+        } <= card_cols
         board_cols = {
             row[1] for row in conn.execute("PRAGMA table_info(boards)").fetchall()
         }
@@ -703,8 +720,17 @@ def test_corrupt_v1_database_is_refused_without_migrating(tmp_path: Path) -> Non
 
     with sqlite3.connect(db_dir / DB_FILE) as conn:
         conn.execute("DROP TABLE events")
+        conn.execute("DROP INDEX idx_cards_board_parent")
         conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
-        for col in ("eta", "eta_status", "eta_note", "eta_updated"):
+        for col in (
+            "eta",
+            "eta_status",
+            "eta_note",
+            "eta_updated",
+            "start_date",
+            "due_date",
+            "parent_id",
+        ):
             conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'next_card_seq'")
@@ -795,10 +821,19 @@ def test_v2_database_auto_upgrades_to_v3_idempotently(tmp_path: Path) -> None:
             )
         )
 
-    # Simulate an existing v2 kaban.db (events table, no deleted_at or ETA columns).
+    # Simulate an existing v2 kaban.db (events table, no deleted_at/ETA/schedule cols).
     with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("DROP INDEX idx_cards_board_parent")
         conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
-        for col in ("eta", "eta_status", "eta_note", "eta_updated"):
+        for col in (
+            "eta",
+            "eta_status",
+            "eta_note",
+            "eta_updated",
+            "start_date",
+            "due_date",
+            "parent_id",
+        ):
             conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
 
@@ -807,7 +842,7 @@ def test_v2_database_auto_upgrades_to_v3_idempotently(tmp_path: Path) -> None:
         version = conn.execute(
             "SELECT value FROM meta WHERE key = 'schema_version'"
         ).fetchone()[0]
-        assert version == SCHEMA_VERSION == "3"
+        assert version == SCHEMA_VERSION == "4"
         board_cols = {
             row[1] for row in conn.execute("PRAGMA table_info(boards)").fetchall()
         }
@@ -841,10 +876,12 @@ def test_v2_database_auto_upgrades_to_v3_idempotently(tmp_path: Path) -> None:
             updated.eta_updated,
         ) == (T2, "on-track", "running tests", T1)
 
-    # Partial v2 DB (some ETA columns already exist) upgrades cleanly too.
+    # Partial v2 DB (some ETA and schedule columns already exist) upgrades cleanly too.
     with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("DROP INDEX idx_cards_board_parent")
         conn.execute("ALTER TABLE cards DROP COLUMN eta_note")
         conn.execute("ALTER TABLE cards DROP COLUMN eta_updated")
+        conn.execute("ALTER TABLE cards DROP COLUMN due_date")
         conn.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
 
     with SqliteStore(db_dir) as partial_upgraded:
@@ -911,8 +948,17 @@ def test_corrupt_v2_database_is_refused_without_migrating(tmp_path: Path) -> Non
         store.save_card(make_card("task-0001", "alpha", "inbox"))
 
     with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("DROP INDEX idx_cards_board_parent")
         conn.execute("ALTER TABLE boards DROP COLUMN deleted_at")
-        for col in ("eta", "eta_status", "eta_note", "eta_updated"):
+        for col in (
+            "eta",
+            "eta_status",
+            "eta_note",
+            "eta_updated",
+            "start_date",
+            "due_date",
+            "parent_id",
+        ):
             conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
         conn.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
         conn.execute("UPDATE meta SET value = '1' WHERE key = 'next_card_seq'")
@@ -1113,3 +1159,81 @@ def test_events_replay_trims_board_filtered_events_past_board_deleted(
         assert [e.event_id for e in store.list_events_after(e1.id, board="alpha")] == [
             e4.id
         ]
+
+
+def test_v3_database_auto_upgrades_to_v4_idempotently(tmp_path: Path) -> None:
+    db_dir = tmp_path / "v3_live"
+    with SqliteStore(db_dir) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+        store.save_card(make_card("task-0001", "alpha", "inbox"))
+
+    # Simulate an existing v3 kaban.db (has deleted_at & ETA, lacks schedule cols).
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("DROP INDEX idx_cards_board_parent")
+        for col in ("start_date", "due_date", "parent_id"):
+            conn.execute(f"ALTER TABLE cards DROP COLUMN {col}")
+        conn.execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
+
+    with SqliteStore(db_dir) as upgraded:
+        conn = upgraded._require_conn()
+        version = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        assert version == SCHEMA_VERSION == "4"
+        card_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(cards)").fetchall()
+        }
+        assert {"start_date", "due_date", "parent_id"} <= card_cols
+        indexes = {
+            row[1]
+            for row in conn.execute("PRAGMA index_list(cards)").fetchall()
+        }
+        assert "idx_cards_board_parent" in indexes
+        # Idempotent migration helper when all columns & index already exist.
+        SqliteStore._migrate_v3_to_v4(conn)
+
+        parent = make_card(
+            "task-0001",
+            "alpha",
+            "inbox",
+            start_date="2026-12-01",
+            due_date="2026-12-10",
+        )
+        child = make_card(
+            "task-0002",
+            "alpha",
+            "inbox",
+            due_date="2026-12-05",
+            parent_id="task-0001",
+        )
+        upgraded.save_card(parent)
+        upgraded.save_card(child)
+
+    # Partial v3 DB upgrades cleanly without losing existing schedule values.
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("DROP INDEX idx_cards_board_parent")
+        conn.execute("ALTER TABLE cards DROP COLUMN due_date")
+        conn.execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
+
+    with SqliteStore(db_dir) as partial_upgraded:
+        reloaded_parent = partial_upgraded.get_card("alpha", "task-0001")
+        reloaded_child = partial_upgraded.get_card("alpha", "task-0002")
+        assert (
+            reloaded_parent is not None
+            and reloaded_parent.start_date == "2026-12-01"
+        )
+        assert reloaded_parent.due_date is None
+        assert reloaded_child is not None and reloaded_child.parent_id == "task-0001"
+
+
+def test_v4_validation_refuses_missing_schedule_column(tmp_path: Path) -> None:
+    db_dir = tmp_path / "bad_v4"
+    with SqliteStore(db_dir) as store:
+        store.save_board(Board("alpha", "Alpha", T0))
+
+    with sqlite3.connect(db_dir / DB_FILE) as conn:
+        conn.execute("DROP INDEX idx_cards_board_parent")
+        conn.execute("ALTER TABLE cards DROP COLUMN parent_id")
+
+    with pytest.raises(StoreError, match="parent_id"):
+        SqliteStore(db_dir)

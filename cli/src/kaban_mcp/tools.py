@@ -71,6 +71,15 @@ CARD_FIELDS: dict[str, JsonObject] = {
         {"type": "number", "minimum": 0}, "budget for AI work, in US dollars"
     ),
     "external_ref": _described({"type": "string"}, "reference in another system"),
+    "start_date": _described(
+        {"type": "string"}, "planned start date in YYYY-MM-DD format"
+    ),
+    "due_date": _described(
+        {"type": "string"}, "due date in YYYY-MM-DD format"
+    ),
+    "parent_id": _described(
+        {"type": "string"}, "id of the parent card on the same board"
+    ),
 }
 # All the requests of one call must have their answers within this time.
 CALL_SECONDS = 10.0

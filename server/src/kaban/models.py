@@ -4,7 +4,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal, TypedDict
 
 from kaban.lanes import is_lane_slug
@@ -12,6 +12,7 @@ from kaban.text import check_line, check_single_line, check_text
 
 CARD_ID_PATTERN = re.compile(r"^[a-z]{4}-([0-9]{4,})$")
 BOARD_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9]{1,19}$")
+DATE_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 TIMESTAMP_PATTERN = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
 )
@@ -123,6 +124,36 @@ def check_eta_note(value: str) -> str:
     return stripped
 
 
+def check_date(name: str, value: str) -> str:
+    """Validate an ISO calendar date in strict YYYY-MM-DD form."""
+    _string(name, value)
+    if DATE_PATTERN.fullmatch(value) is None:
+        raise InvalidValue(f"{name} must be YYYY-MM-DD")
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise InvalidValue(f"{name} must be YYYY-MM-DD") from None
+    return value
+
+
+def check_schedule(start_date: str | None, due_date: str | None) -> None:
+    """Ensure `start_date <= due_date` when both are set."""
+    if (
+        start_date is not None
+        and due_date is not None
+        and date.fromisoformat(start_date) > date.fromisoformat(due_date)
+    ):
+        raise InvalidValue("start_date must be on or before due_date")
+
+
+def check_parent_id(value: str) -> str:
+    """Validate a parent card id format (`task-0001`)."""
+    _string("parent_id", value)
+    if CARD_ID_PATTERN.fullmatch(value) is None:
+        raise InvalidValue("parent_id must look like task-0001")
+    return value
+
+
 def utc_now() -> datetime:
     """The current time, in UTC."""
     return datetime.now(UTC)
@@ -174,6 +205,9 @@ class NewCard:
     depends_on: tuple[str, ...] = ()
     ai_budget_usd: float | None = None
     external_ref: str | None = None
+    start_date: str | None = None
+    due_date: str | None = None
+    parent_id: str | None = None
 
 
 # The card fields an edit may name. `CardChanges` and the HTTP edit model must hold
@@ -191,6 +225,9 @@ EDITABLE_FIELDS = (
     "depends_on",
     "ai_budget_usd",
     "external_ref",
+    "start_date",
+    "due_date",
+    "parent_id",
 )
 
 
@@ -213,6 +250,9 @@ class CardChanges(TypedDict, total=False):
     depends_on: tuple[str, ...]
     ai_budget_usd: float | None
     external_ref: str | None
+    start_date: str | None
+    due_date: str | None
+    parent_id: str | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -253,6 +293,9 @@ class Card:
     eta_status: str | None = None
     eta_note: str | None = None
     eta_updated: str | None = None
+    start_date: str | None = None
+    due_date: str | None = None
+    parent_id: str | None = None
 
     def __post_init__(self) -> None:
         if CARD_ID_PATTERN.fullmatch(_string("id", self.id)) is None:
@@ -301,6 +344,15 @@ class Card:
             check_eta_note(self.eta_note)
         if self.eta_updated is not None:
             check_timestamp("eta_updated", self.eta_updated)
+        if self.start_date is not None:
+            check_date("start_date", self.start_date)
+        if self.due_date is not None:
+            check_date("due_date", self.due_date)
+        check_schedule(self.start_date, self.due_date)
+        if self.parent_id is not None:
+            check_parent_id(self.parent_id)
+            if self.parent_id == self.id:
+                raise InvalidValue("parent_id cannot refer to the card itself")
 
     def _check_depends_on(self) -> None:
         if not isinstance(self.depends_on, tuple):
@@ -340,6 +392,9 @@ def card_json(card: Card, *, with_body: bool) -> dict[str, Any]:
         "eta_status": card.eta_status,
         "eta_note": card.eta_note,
         "eta_updated": card.eta_updated,
+        "start_date": card.start_date,
+        "due_date": card.due_date,
+        "parent_id": card.parent_id,
         "revision": card.revision,
         "lane_revision": card.lane_revision,
         "previous_lane": card.previous_lane,

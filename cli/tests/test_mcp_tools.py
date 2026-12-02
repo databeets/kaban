@@ -232,7 +232,15 @@ def test_create_card_sends_exactly_the_arguments(stand_in: MakeStandIn) -> None:
     found = one_call(
         stand,
         "create_card",
-        {"title": "A", "impact": 2, "depends_on": ["task-0001"], "goal": "-v"},
+        {
+            "title": "A",
+            "impact": 2,
+            "depends_on": ["task-0001"],
+            "goal": "-v",
+            "start_date": "2026-12-01",
+            "due_date": "2026-12-15",
+            "parent_id": "task-0001",
+        },
     )
     assert structured(found)["id"] == "task-0002"
     (seen,) = stand.seen
@@ -243,6 +251,9 @@ def test_create_card_sends_exactly_the_arguments(stand_in: MakeStandIn) -> None:
         "impact": 2,
         "depends_on": ["task-0001"],
         "goal": "-v",
+        "start_date": "2026-12-01",
+        "due_date": "2026-12-15",
+        "parent_id": "task-0001",
     }
 
 
@@ -294,7 +305,15 @@ def test_edit_card_sends_exactly_the_edit(stand_in: MakeStandIn) -> None:
     one_call(
         stand,
         "edit_card",
-        {"card": "task-0001", "revision": 3, "body": "Decision: files.", "goal": None},
+        {
+            "card": "task-0001",
+            "revision": 3,
+            "body": "Decision: files.",
+            "goal": None,
+            "start_date": "2026-12-02",
+            "due_date": None,
+            "parent_id": "task-0002",
+        },
     )
     (seen,) = stand.seen
     assert (seen.method, seen.target) == (
@@ -306,6 +325,9 @@ def test_edit_card_sends_exactly_the_edit(stand_in: MakeStandIn) -> None:
         "actor": "agent:test",
         "body": "Decision: files.",
         "goal": None,
+        "start_date": "2026-12-02",
+        "due_date": None,
+        "parent_id": "task-0002",
     }
 
 

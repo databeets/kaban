@@ -106,7 +106,12 @@ describe("what Save sends", () => {
     await replace(user, "Repo", "ledger-sync");
     await replace(user, "Change", "add-x");
     await user.type(field("Depends on"), "task-0001");
-    await user.click(within(dialog()).getByRole("option", { name: /task-0001/ }));
+    await user.click(
+      within(within(dialog()).getByRole("listbox", { name: "Matching cards" })).getByRole(
+        "option",
+        { name: /task-0001/ },
+      ),
+    );
     await replace(user, "AI budget", "2.5");
     await replace(user, "External reference", "ABC-1");
     await user.type(field("Text"), "Why{Enter}now");
