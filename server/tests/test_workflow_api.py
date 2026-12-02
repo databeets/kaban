@@ -1124,3 +1124,21 @@ def test_put_outside_the_api_goes_through_the_checks(tmp_path: Path) -> None:
         # A PUT that passes the checks is then refused for its method.
         assert_error(client.put("/index.html", content=b"{}", headers=JSON), 405)
     assert (web / "index.html").read_bytes() == index
+
+
+def test_amy_workflow_interactive_agent_inbox_transitions(api: Api) -> None:
+    from tests.workflow_helpers import amy
+
+    assert api.board("amy", amy()).status_code == 201
+    hitl = api.card("amy", "agent:interactive")
+    triage_card = api.card("amy", "agent:inlet")
+
+    # Unlisted actor names count as agent and may route inbox cards directly
+    # to needs-input (HITL question) or to triage.
+    assert api.move(hitl, "needs-input", "agent:interactive").status_code == 200
+    assert api.move(triage_card, "triage", "agent:inlet").status_code == 200
+
+    # Dispatcher still cannot pull from inbox; agent cannot approve triage outcomes.
+    third = api.card("amy")
+    assert api.move(third, "needs-input", "dispatcher").status_code == 403
+    assert api.move(triage_card, "decide", "agent:interactive").status_code == 403

@@ -645,11 +645,24 @@ def test_amy_workflow_transitions_and_outcomes() -> None:
         "amy-worker",
     )
     assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == ["done"]
-    # Owner queues triage and manages decide/waiting; dispatcher finishes triage.
+    # Owner and interactive agents queue triage or route inbox cards directly
+    # to needs-input; dispatcher finishes triage. Unlisted actor names count as
+    # agent via actor_kind.
+    agent_kind = wf.actor_kind("agent:interactive")
+    assert agent_kind == "agent"
+    assert wf.actor_kind("agent") == "agent"
     assert wf.check_move("inbox", "triage", None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("inbox", "triage", None, agent_kind) is MoveCheck.ALLOWED
     assert wf.check_move("inbox", "triage", None, "dispatcher") is MoveCheck.WRONG_KIND
+    assert wf.check_move("inbox", "needs-input", None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("inbox", "needs-input", None, agent_kind) is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("inbox", "needs-input", None, "dispatcher")
+        is MoveCheck.WRONG_KIND
+    )
     assert wf.check_move("triage", "decide", "inbox", "dispatcher") is MoveCheck.ALLOWED
     assert wf.check_move("triage", "decide", "inbox", "owner") is MoveCheck.WRONG_KIND
+    assert wf.check_move("triage", "decide", "inbox", "agent") is MoveCheck.WRONG_KIND
     assert (
         wf.check_move("triage", "needs-input", "inbox", "dispatcher")
         is MoveCheck.ALLOWED
@@ -659,6 +672,9 @@ def test_amy_workflow_transitions_and_outcomes() -> None:
     assert wf.check_move("waiting", "triage", "decide", "owner") is MoveCheck.ALLOWED
     assert (
         wf.check_move("needs-input", "triage", "triage", "owner") is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("needs-input", "triage", "inbox", "agent") is MoveCheck.WRONG_KIND
     )
     assert wf.check_move("triage", "done", "inbox", "owner") is MoveCheck.ALLOWED
     assert wf.check_move("triage", "inbox", "inbox", "owner") is MoveCheck.ALLOWED

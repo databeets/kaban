@@ -77,6 +77,13 @@ def test_context_factory_examples_have_expected_lanes_and_outcomes() -> None:
             "failed": "needs-input",
         }
     }
+    assert {"from": "inbox", "to": "triage", "by": ["owner", "agent"]} in amy[
+        "transitions"
+    ]
+    assert {"from": "inbox", "to": "needs-input", "by": ["owner", "agent"]} in amy[
+        "transitions"
+    ]
+    assert amy["actors"] == {"owner": ["owner"], "dispatcher": ["dispatcher"]}
 
     reviews = example("reviews")
     assert reviews["start"] == "inbox"

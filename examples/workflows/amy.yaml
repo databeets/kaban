@@ -24,7 +24,8 @@ lanes:
 transitions:
   - {from: "*", to: inbox, by: [owner]}
   - {from: "*", to: done, by: [owner]}
-  - {from: inbox, to: triage, by: [owner]}
+  - {from: inbox, to: triage, by: [owner, agent]}
+  - {from: inbox, to: needs-input, by: [owner, agent]}
   - {from: triage, to: decide, by: [dispatcher]}
   - {from: triage, to: needs-input, by: [dispatcher]}
   - {from: decide, to: triage, by: [owner]}
