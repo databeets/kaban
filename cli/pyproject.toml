@@ -1,6 +1,6 @@
 [project]
 name = "kaban-cli"
-version = "0.1.0"
+version = "0.2.0"
 description = "Kaban command-line client: works a Kaban board through its HTTP API."
 requires-python = ">=3.14,<3.15"
 # One runtime dependency, pinned exactly: the YAML reader of the workflow file
