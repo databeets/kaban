@@ -21,17 +21,17 @@ Stack: Python (`uv`) for the server, CLI/MCP client, and E2E suite; React, TypeS
 - `examples/`: shipped workflow examples (`examples/workflows/factory.yaml`, `document-review.yaml`, `amy.yaml`, `reviews.yaml`, `writing.yaml`, `incidents.yaml`, `projects.yaml`).
 - `scripts/`: utility scripts (such as `scripts/morning_brief.py`).
 - `design/`: the board mock-up (`design/board-mockup/`) and Kaban logo (`design/logo/`).
-- `openspec/`: OpenSpec specifications and change history.
+- `openspec/`: OpenSpec configuration and retirement note (`openspec/README.md`).
 
 ## Setup
 
-- Install the OpenSpec CLI, for example with Homebrew: `brew install openspec`.
+- Install the OpenSpec CLI (optional, only used when explicitly requested for larger changes), for example with Homebrew: `brew install openspec`.
 - Turn off its usage telemetry before first use: `openspec config set telemetry.enabled false`. In containers and other non-interactive runs, set `OPENSPEC_TELEMETRY=0` instead.
 
 ## How work is done here
 
-- Requirements live as OpenSpec changes in `openspec/`.
-- Checks are written from the scenarios before the implementation.
+- Contract truth lives in the OpenAPI snapshots (`cli/tests/openapi*.snapshot.json`, `web/src/api/` type checks) and the `server/`, `cli/`, `web/`, and `e2e/` test suites.
+- OpenSpec is optional and used when explicitly requested for larger changes.
 
 ## Running the server
 
