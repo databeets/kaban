@@ -1,0 +1,67 @@
+start: planned
+lanes:
+  - slug: backlog
+    name: Backlog
+    kind: queue
+    display: rail
+  - slug: planned
+    name: Planned
+    kind: queue
+  - slug: plan
+    name: Plan
+    kind: agent
+    skill: project-plan
+    runner: amy-worker
+  - slug: in-progress
+    name: In progress
+    kind: queue
+  - slug: waiting
+    name: Waiting
+    kind: waiting
+  - slug: check-in
+    name: Check-in
+    kind: agent
+    skill: project-check
+    runner: amy-worker
+  - slug: review
+    name: Review
+    kind: gate
+  - slug: needs-input
+    name: Needs input
+    kind: gate
+  - slug: done
+    name: Done
+    kind: done
+    display: rail
+transitions:
+  - {from: "*", to: backlog, by: [owner]}
+  - {from: "*", to: planned, by: [owner]}
+  - {from: "*", to: in-progress, by: [owner]}
+  - {from: "*", to: waiting, by: [owner]}
+  - {from: "*", to: done, by: [owner]}
+  - {from: planned, to: plan, by: [owner]}
+  - {from: plan, to: review, by: [dispatcher]}
+  - {from: plan, to: needs-input, by: [dispatcher]}
+  - {from: in-progress, to: check-in, by: [owner]}
+  - {from: waiting, to: check-in, by: [owner]}
+  - {from: check-in, to: review, by: [dispatcher]}
+  - {from: check-in, to: needs-input, by: [dispatcher]}
+  - {from: review, to: in-progress, by: [owner]}
+  - {from: review, to: waiting, by: [owner]}
+  - {from: review, to: plan, by: [owner]}
+  - {from: review, to: check-in, by: [owner]}
+  - {from: needs-input, to: "@previous", by: [owner]}
+  - {from: needs-input, to: plan, by: [owner]}
+  - {from: needs-input, to: check-in, by: [owner]}
+actors:
+  owner: [owner]
+  dispatcher: [dispatcher]
+outcomes:
+  plan:
+    done: review
+    needs-input: needs-input
+    failed: needs-input
+  check-in:
+    done: review
+    needs-input: needs-input
+    failed: needs-input

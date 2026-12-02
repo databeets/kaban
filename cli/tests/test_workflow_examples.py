@@ -19,6 +19,7 @@ def test_the_names_are_the_shipped_examples() -> None:
         "reviews",
         "writing",
         "incidents",
+        "projects",
     )
 
 
@@ -150,6 +151,32 @@ def test_context_factory_examples_have_expected_lanes_and_outcomes() -> None:
         },
         "audit": {
             "done": "follow-up",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+    }
+
+    projects = example("projects")
+    assert projects["start"] == "planned"
+    assert [lane["slug"] for lane in projects["lanes"]] == [
+        "backlog",
+        "planned",
+        "plan",
+        "in-progress",
+        "waiting",
+        "check-in",
+        "review",
+        "needs-input",
+        "done",
+    ]
+    assert projects["outcomes"] == {
+        "plan": {
+            "done": "review",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "check-in": {
+            "done": "review",
             "needs-input": "needs-input",
             "failed": "needs-input",
         },

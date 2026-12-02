@@ -23,6 +23,7 @@ from tests.workflow_helpers import (
     document_review,
     factory,
     incidents,
+    projects,
     reviews,
     writing,
 )
@@ -360,6 +361,7 @@ def test_limits_are_inclusive() -> None:
         parse_workflow(reviews()),
         parse_workflow(writing()),
         parse_workflow(incidents()),
+        parse_workflow(projects()),
         DEFAULT_WORKFLOW,
     ],
     ids=[
@@ -369,6 +371,7 @@ def test_limits_are_inclusive() -> None:
         "reviews",
         "writing",
         "incidents",
+        "projects",
         "default",
     ],
 )
@@ -824,6 +827,90 @@ def test_incidents_workflow_transitions_and_outcomes() -> None:
         },
         "audit": {
             "done": "follow-up",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+    }
+
+
+def test_projects_workflow_transitions_and_outcomes() -> None:
+    wf = parse_workflow(projects())
+    assert wf.start == "planned"
+    assert wf.slugs == (
+        "backlog",
+        "planned",
+        "plan",
+        "in-progress",
+        "waiting",
+        "check-in",
+        "review",
+        "needs-input",
+        "done",
+    )
+    assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == [
+        "backlog",
+        "done",
+    ]
+    plan_lane = wf.lane("plan")
+    check_in_lane = wf.lane("check-in")
+    assert plan_lane is not None and check_in_lane is not None
+    assert (plan_lane.kind, plan_lane.skill, plan_lane.runner) == (
+        "agent",
+        "project-plan",
+        "amy-worker",
+    )
+    assert (check_in_lane.kind, check_in_lane.skill, check_in_lane.runner) == (
+        "agent",
+        "project-check",
+        "amy-worker",
+    )
+    # Owner queues planning & check-ins; dispatcher reports into review or needs-input.
+    assert wf.check_move("planned", "plan", None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("planned", "plan", None, "dispatcher") is MoveCheck.WRONG_KIND
+    assert wf.check_move("plan", "review", "planned", "dispatcher") is MoveCheck.ALLOWED
+    assert wf.check_move("plan", "review", "planned", "owner") is MoveCheck.WRONG_KIND
+    assert (
+        wf.check_move("plan", "needs-input", "planned", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    assert wf.check_move("in-progress", "check-in", "review", "owner") is (
+        MoveCheck.ALLOWED
+    )
+    assert wf.check_move("waiting", "check-in", "review", "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("check-in", "review", "in-progress", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("check-in", "review", "in-progress", "owner")
+        is MoveCheck.WRONG_KIND
+    )
+    assert (
+        wf.check_move("check-in", "needs-input", "in-progress", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    # Review gate returns to active execution, waiting, or another agent pass.
+    for target in ("in-progress", "waiting", "plan", "check-in"):
+        assert wf.check_move("review", target, "plan", "owner") is MoveCheck.ALLOWED
+    # Wildcard owner lanes + needs-input returns.
+    for target in ("backlog", "planned", "in-progress", "waiting", "done"):
+        assert wf.check_move("plan", target, "planned", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("needs-input", "plan", "plan", "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("needs-input", "check-in", "plan", "owner") is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("needs-input", "check-in", "check-in", "owner")
+        is MoveCheck.ALLOWED
+    )
+    assert workflow_json(wf)["outcomes"] == {
+        "plan": {
+            "done": "review",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "check-in": {
+            "done": "review",
             "needs-input": "needs-input",
             "failed": "needs-input",
         },

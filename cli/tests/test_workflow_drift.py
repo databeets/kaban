@@ -34,6 +34,7 @@ AMY = (EXAMPLES / "amy.yaml").read_text(encoding="utf-8")
 REVIEWS = (EXAMPLES / "reviews.yaml").read_text(encoding="utf-8")
 WRITING = (EXAMPLES / "writing.yaml").read_text(encoding="utf-8")
 INCIDENTS = (EXAMPLES / "incidents.yaml").read_text(encoding="utf-8")
+PROJECTS = (EXAMPLES / "projects.yaml").read_text(encoding="utf-8")
 DASH = "    name: Drafted"  # line 4 of REVIEW
 
 pytestmark = pytest.mark.skipif(
@@ -60,6 +61,7 @@ ACCEPTED_CASES: dict[str, bytes] = {
     "the reviews example": REVIEWS.encode(),
     "the writing example": WRITING.encode(),
     "the incidents example": INCIDENTS.encode(),
+    "the projects example": PROJECTS.encode(),
     "comments everywhere": change("kind: queue", "kind: queue  # a comment")
     + b"# end\n",
     "a document start and end": b"---\n" + REVIEW.encode() + b"...\n",

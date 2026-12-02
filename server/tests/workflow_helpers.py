@@ -12,6 +12,7 @@ AMY_FILE = EXAMPLES / "amy.yaml"
 REVIEWS_FILE = EXAMPLES / "reviews.yaml"
 WRITING_FILE = EXAMPLES / "writing.yaml"
 INCIDENTS_FILE = EXAMPLES / "incidents.yaml"
+PROJECTS_FILE = EXAMPLES / "projects.yaml"
 
 
 def _example(path: Path) -> dict[str, Any]:
@@ -42,3 +43,7 @@ def writing() -> dict[str, Any]:
 
 def incidents() -> dict[str, Any]:
     return _example(INCIDENTS_FILE)
+
+
+def projects() -> dict[str, Any]:
+    return _example(PROJECTS_FILE)

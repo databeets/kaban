@@ -37,6 +37,7 @@ EXAMPLES = (
     "reviews",
     "writing",
     "incidents",
+    "projects",
 )
 
 _JSON_SPACE = " \t\r\n"

@@ -7,7 +7,7 @@ Stack: Python (`uv`) for the server, CLI/MCP client, and E2E suite; React, TypeS
 ## Highlights
 
 - **SQLite WAL storage (`kaban.db`, schema v3)**: boards, workflows, cards (including ETA metadata), dependencies, comments, runs, and recent SSE events live in a single WAL-mode SQLite database inside `KABAN_DATA_DIR`, with automatic v1/v2 → v3 migration on startup.
-- **Pluggable per-board workflows**: custom lanes (`queue`, `agent`, `gate`, `waiting`, `done`), `column`/`rail` displays, role-scoped transitions (including `"@previous"` and owner backwards moves), run outcomes, and aging limits. Ships with `factory`, `document-review`, `amy`, `reviews`, `writing`, and `incidents` examples; boards without a workflow get an 8-lane default.
+- **Pluggable per-board workflows**: custom lanes (`queue`, `agent`, `gate`, `waiting`, `done`), `column`/`rail` displays, role-scoped transitions (including `"@previous"` and owner backwards moves), run outcomes, and aging limits. Ships with `factory`, `document-review`, `amy`, `reviews`, `writing`, `incidents`, and `projects` examples; boards without a workflow get an 8-lane default.
 - **HTTP API + live SSE stream**: `/api/v1` REST endpoints plus `/api/v1/events/stream` emitting `card.moved`, `card.updated`, `card.commented`, `card.eta`, `workflow.replaced`, `run.changed`, `board.deleted`, and `stream.ping` (with SQLite-backed replay).
 - **Comments, runs, ETA, and cross-board Overview**: `question`/`answer` comment threads, agent run claims/reports, `PUT .../eta` tracking (`on-track`, `delayed`, `stuck`, `queued`), and `GET /api/v1/overview` surfacing `waiting-on-me`, `agents-working`, `waiting-outside`, `stuck` (including `run-stalled`), and `recently-done`.
 - **Web UI, CLI, MCP server, and E2E suite**: single-page React + Vite app in `web/` (served directly by `kaban-server` via `KABAN_WEB_DIR`), CLI (`kaban`) and MCP server (`kaban mcp`) in `cli/`, and Playwright + MCP SDK end-to-end checks in `e2e/`.
@@ -18,7 +18,7 @@ Stack: Python (`uv`) for the server, CLI/MCP client, and E2E suite; React, TypeS
 - `web/`: the React + TypeScript + Vite web frontend (see "Web app" below).
 - `cli/`: the command-line client `kaban` and MCP server `kaban mcp` (see "Command-line client" below).
 - `e2e/`: Playwright browser smoke tests and MCP SDK end-to-end checks (see "End-to-end tests" below).
-- `examples/`: shipped workflow examples (`examples/workflows/factory.yaml`, `document-review.yaml`, `amy.yaml`, `reviews.yaml`, `writing.yaml`, `incidents.yaml`).
+- `examples/`: shipped workflow examples (`examples/workflows/factory.yaml`, `document-review.yaml`, `amy.yaml`, `reviews.yaml`, `writing.yaml`, `incidents.yaml`, `projects.yaml`).
 - `scripts/`: utility scripts (such as `scripts/morning_brief.py`).
 - `design/`: the board mock-up (`design/board-mockup/`) and Kaban logo (`design/logo/`).
 - `openspec/`: OpenSpec specifications and change history.
@@ -148,7 +148,7 @@ A card's comments are stored in the `comments` table of `kaban.db` (`id`, `kind`
 
 Every board has one workflow: its lanes in board order (each with a `slug`, a `name`, a `kind` of `queue`, `agent`, `gate`, `waiting` or `done`, and a `display` of `column` or `rail`), the `start` lane new cards are created in, the `transitions` (allowed moves) and who may make each, and the `actors` names that count as `owner` or `dispatcher`. Every other actor name counts as `agent`. A board created without a workflow has the default one, which allows every move to every actor, so it behaves as boards always have.
 
-Six examples are in `examples/workflows/`: `factory.yaml`, `document-review.yaml`, `amy.yaml`, `reviews.yaml`, `writing.yaml`, and `incidents.yaml`. With the command-line client (see "Command-line client") one command creates a board with one, and a later `kaban workflow show` and `kaban workflow replace` read and change it:
+Seven examples are in `examples/workflows/`: `factory.yaml`, `document-review.yaml`, `amy.yaml`, `reviews.yaml`, `writing.yaml`, `incidents.yaml`, and `projects.yaml`. With the command-line client (see "Command-line client") one command creates a board with one, and a later `kaban workflow show` and `kaban workflow replace` read and change it:
 
 ```
 kaban board create docs "Design reviews" --example document-review --actor owner
@@ -576,7 +576,7 @@ $ kaban card edit task-0001 --title "Late" --revision 1 --json
 
 #### Workflows from the command line
 
-`kaban board create KEY NAME` takes at most one of `--workflow-file PATH` (`-` is standard input) and `--example NAME`, and sends the definition with the new board. `kaban workflow replace` takes exactly one of the same two and replaces the workflow of the board named by `--board` or `KABAN_BOARD`; it needs an actor like every write, and the server refuses one who is not an owner of the board (exit 1). `kaban workflow show` prints the board's workflow and needs no actor. The six shipped examples (`factory`, `document-review`, `amy`, `reviews`, `writing`, and `incidents`) are the files in `examples/workflows/`, copied into the client, so `--example` works wherever the client is installed. The loop for changing a workflow is show, edit the text, replace:
+`kaban board create KEY NAME` takes at most one of `--workflow-file PATH` (`-` is standard input) and `--example NAME`, and sends the definition with the new board. `kaban workflow replace` takes exactly one of the same two and replaces the workflow of the board named by `--board` or `KABAN_BOARD`; it needs an actor like every write, and the server refuses one who is not an owner of the board (exit 1). `kaban workflow show` prints the board's workflow and needs no actor. The seven shipped examples (`factory`, `document-review`, `amy`, `reviews`, `writing`, `incidents`, and `projects`) are the files in `examples/workflows/`, copied into the client, so `--example` works wherever the client is installed. The loop for changing a workflow is show, edit the text, replace:
 
 ```
 kaban workflow show > docs.yaml
