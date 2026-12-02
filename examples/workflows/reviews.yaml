@@ -1,0 +1,62 @@
+start: inbox
+lanes:
+  - slug: backlog
+    name: Backlog
+    kind: queue
+    display: rail
+  - slug: inbox
+    name: Inbox
+    kind: queue
+  - slug: brief
+    name: Brief
+    kind: agent
+    skill: review-brief
+    runner: context-analyst
+  - slug: critique
+    name: Critique
+    kind: agent
+    skill: review-critique
+    runner: context-analyst
+  - slug: review
+    name: Review
+    kind: gate
+  - slug: waiting
+    name: Waiting
+    kind: waiting
+  - slug: needs-input
+    name: Needs input
+    kind: gate
+  - slug: done
+    name: Done
+    kind: done
+    display: rail
+transitions:
+  - {from: "*", to: backlog, by: [owner]}
+  - {from: "*", to: inbox, by: [owner]}
+  - {from: "*", to: done, by: [owner]}
+  - {from: inbox, to: brief, by: [owner]}
+  - {from: brief, to: critique, by: [dispatcher]}
+  - {from: brief, to: needs-input, by: [dispatcher]}
+  - {from: critique, to: review, by: [dispatcher]}
+  - {from: critique, to: needs-input, by: [dispatcher]}
+  - {from: critique, to: brief, by: [owner]}
+  - {from: review, to: brief, by: [owner]}
+  - {from: review, to: critique, by: [owner]}
+  - {from: review, to: waiting, by: [owner]}
+  - {from: waiting, to: review, by: [owner]}
+  - {from: waiting, to: critique, by: [owner]}
+  - {from: needs-input, to: "@previous", by: [owner]}
+  - {from: needs-input, to: brief, by: [owner]}
+  - {from: needs-input, to: critique, by: [owner]}
+actors:
+  owner: [owner]
+  dispatcher: [dispatcher]
+outcomes:
+  brief:
+    done: critique
+    needs-input: needs-input
+    failed: needs-input
+  critique:
+    done: review
+    needs-input: needs-input
+    failed: needs-input

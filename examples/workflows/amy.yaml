@@ -1,0 +1,43 @@
+start: inbox
+lanes:
+  - slug: inbox
+    name: Inbox
+    kind: queue
+  - slug: triage
+    name: Triage
+    kind: agent
+    skill: amy-triage
+    runner: amy-worker
+  - slug: decide
+    name: Decide
+    kind: gate
+  - slug: waiting
+    name: Waiting
+    kind: waiting
+  - slug: needs-input
+    name: Needs input
+    kind: gate
+  - slug: done
+    name: Done
+    kind: done
+    display: rail
+transitions:
+  - {from: "*", to: inbox, by: [owner]}
+  - {from: "*", to: done, by: [owner]}
+  - {from: inbox, to: triage, by: [owner]}
+  - {from: triage, to: decide, by: [dispatcher]}
+  - {from: triage, to: needs-input, by: [dispatcher]}
+  - {from: decide, to: triage, by: [owner]}
+  - {from: decide, to: waiting, by: [owner]}
+  - {from: waiting, to: decide, by: [owner]}
+  - {from: waiting, to: triage, by: [owner]}
+  - {from: needs-input, to: "@previous", by: [owner]}
+  - {from: needs-input, to: triage, by: [owner]}
+actors:
+  owner: [owner]
+  dispatcher: [dispatcher]
+outcomes:
+  triage:
+    done: decide
+    needs-input: needs-input
+    failed: needs-input

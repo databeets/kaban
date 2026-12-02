@@ -19,8 +19,12 @@ from kaban.workflow import (
     workflow_json,
 )
 from tests.workflow_helpers import (
+    amy,
     document_review,
     factory,
+    incidents,
+    reviews,
+    writing,
 )
 
 Change = Callable[[dict[str, Any]], object]
@@ -349,8 +353,24 @@ def test_limits_are_inclusive() -> None:
 
 @pytest.mark.parametrize(
     "workflow",
-    [parse_workflow(document_review()), parse_workflow(factory()), DEFAULT_WORKFLOW],
-    ids=["document-review", "factory", "default"],
+    [
+        parse_workflow(document_review()),
+        parse_workflow(factory()),
+        parse_workflow(amy()),
+        parse_workflow(reviews()),
+        parse_workflow(writing()),
+        parse_workflow(incidents()),
+        DEFAULT_WORKFLOW,
+    ],
+    ids=[
+        "document-review",
+        "factory",
+        "amy",
+        "reviews",
+        "writing",
+        "incidents",
+        "default",
+    ],
 )
 def test_request_form_round_trips(workflow: Workflow) -> None:
     assert parse_workflow(workflow_data(workflow)) == workflow
@@ -607,6 +627,206 @@ def test_factory_land_lane_transitions_and_outcomes() -> None:
         "done": "archive",
         "needs-input": "needs-input",
         "failed": "needs-input",
+    }
+
+
+def test_amy_workflow_transitions_and_outcomes() -> None:
+    wf = parse_workflow(amy())
+    assert wf.start == "inbox"
+    assert wf.slugs == ("inbox", "triage", "decide", "waiting", "needs-input", "done")
+    triage = wf.lane("triage")
+    assert triage is not None
+    assert (triage.kind, triage.skill, triage.runner) == (
+        "agent",
+        "amy-triage",
+        "amy-worker",
+    )
+    assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == ["done"]
+    # Owner queues triage and manages decide/waiting; dispatcher finishes triage.
+    assert wf.check_move("inbox", "triage", None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("inbox", "triage", None, "dispatcher") is MoveCheck.WRONG_KIND
+    assert wf.check_move("triage", "decide", "inbox", "dispatcher") is MoveCheck.ALLOWED
+    assert wf.check_move("triage", "decide", "inbox", "owner") is MoveCheck.WRONG_KIND
+    assert (
+        wf.check_move("triage", "needs-input", "inbox", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    assert wf.check_move("decide", "waiting", "triage", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("waiting", "decide", "decide", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("waiting", "triage", "decide", "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("needs-input", "triage", "triage", "owner") is MoveCheck.ALLOWED
+    )
+    assert wf.check_move("triage", "done", "inbox", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("triage", "inbox", "inbox", "owner") is MoveCheck.ALLOWED
+    assert workflow_json(wf)["outcomes"] == {
+        "triage": {
+            "done": "decide",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        }
+    }
+
+
+def test_reviews_workflow_chained_outcomes_and_transitions() -> None:
+    wf = parse_workflow(reviews())
+    assert wf.start == "inbox"
+    assert wf.slugs == (
+        "backlog",
+        "inbox",
+        "brief",
+        "critique",
+        "review",
+        "waiting",
+        "needs-input",
+        "done",
+    )
+    assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == [
+        "backlog",
+        "done",
+    ]
+    brief = wf.lane("brief")
+    critique = wf.lane("critique")
+    assert brief is not None and critique is not None
+    assert (brief.skill, brief.runner) == ("review-brief", "context-analyst")
+    assert (critique.skill, critique.runner) == ("review-critique", "context-analyst")
+    # Chained agent outcomes: brief -> critique -> review (dispatcher-only).
+    outcomes = workflow_json(wf)["outcomes"]
+    assert outcomes["brief"]["done"] == "critique"
+    assert outcomes["critique"]["done"] == "review"
+    assert wf.check_move("brief", "critique", "inbox", "dispatcher") is (
+        MoveCheck.ALLOWED
+    )
+    assert wf.check_move("brief", "critique", "inbox", "owner") is MoveCheck.WRONG_KIND
+    assert wf.check_move("critique", "review", "brief", "dispatcher") is (
+        MoveCheck.ALLOWED
+    )
+    assert wf.check_move("critique", "review", "brief", "owner") is MoveCheck.WRONG_KIND
+    # Owner can pull back, send to waiting, or return from needs-input.
+    assert wf.check_move("critique", "brief", "brief", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("review", "waiting", "critique", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("waiting", "critique", "review", "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("needs-input", "critique", "critique", "owner")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("needs-input", "brief", "critique", "owner") is MoveCheck.ALLOWED
+    )
+
+
+def test_writing_workflow_chained_outcomes_and_transitions() -> None:
+    wf = parse_workflow(writing())
+    assert wf.start == "ideas"
+    assert wf.slugs == (
+        "ideas",
+        "scaffold",
+        "red-team",
+        "refine",
+        "translate",
+        "needs-input",
+        "done",
+    )
+    assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == [
+        "ideas",
+        "done",
+    ]
+    # Chained agent outcomes: scaffold -> red-team -> refine, then translate -> done.
+    outcomes = workflow_json(wf)["outcomes"]
+    assert outcomes == {
+        "scaffold": {
+            "done": "red-team",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "red-team": {
+            "done": "refine",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "translate": {
+            "done": "done",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+    }
+    assert wf.check_move("ideas", "scaffold", None, "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("scaffold", "red-team", "ideas", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("scaffold", "red-team", "ideas", "owner") is MoveCheck.WRONG_KIND
+    )
+    assert (
+        wf.check_move("red-team", "refine", "scaffold", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    assert wf.check_move("refine", "translate", "red-team", "owner") is (
+        MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("translate", "done", "refine", "dispatcher") is MoveCheck.ALLOWED
+    )
+    assert wf.check_move("translate", "refine", "refine", "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("needs-input", "translate", "translate", "owner")
+        is MoveCheck.ALLOWED
+    )
+
+
+def test_incidents_workflow_transitions_and_outcomes() -> None:
+    wf = parse_workflow(incidents())
+    assert wf.start == "active"
+    assert wf.slugs == (
+        "active",
+        "synthesize",
+        "observe",
+        "audit",
+        "follow-up",
+        "needs-input",
+        "done",
+    )
+    assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == ["done"]
+    assert wf.check_move("active", "synthesize", None, "owner") is MoveCheck.ALLOWED
+    # Direct active -> audit path for scheduled postmortem mining cards.
+    assert wf.check_move("active", "audit", None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("active", "audit", None, "dispatcher") is MoveCheck.WRONG_KIND
+    assert (
+        wf.check_move("synthesize", "observe", "active", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("synthesize", "observe", "active", "owner")
+        is MoveCheck.WRONG_KIND
+    )
+    assert wf.check_move("observe", "audit", "synthesize", "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("audit", "follow-up", "observe", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    assert wf.check_move("audit", "observe", "observe", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("follow-up", "audit", "audit", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("follow-up", "observe", "audit", "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("needs-input", "synthesize", "synthesize", "owner")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("needs-input", "audit", "synthesize", "owner")
+        is MoveCheck.ALLOWED
+    )
+    assert workflow_json(wf)["outcomes"] == {
+        "synthesize": {
+            "done": "observe",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "audit": {
+            "done": "follow-up",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
     }
 
 

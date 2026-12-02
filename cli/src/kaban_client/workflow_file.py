@@ -1,5 +1,5 @@
 """Workflow files: read a source's bytes into a definition, write a definition
-as the text of a file, and the two examples the client carries.
+as the text of a file, and the example workflows the client carries.
 
 A definition is a JSON object, kept whole and in order: the client does not know
 its keys, and the server judges it. A file is YAML in the strict form the
@@ -30,7 +30,14 @@ __all__ = [
 ]
 
 # The workflows the client ships, by name (files in the `examples` folder).
-EXAMPLES = ("factory", "document-review")
+EXAMPLES = (
+    "factory",
+    "document-review",
+    "amy",
+    "reviews",
+    "writing",
+    "incidents",
+)
 
 _JSON_SPACE = " \t\r\n"
 _BYTE_ORDER_MARK = "\ufeff"
@@ -154,9 +161,9 @@ def _check_sendable(definition: dict[str, Any]) -> None:
 def example(name: str) -> dict[str, Any]:
     """The definition of a shipped example."""
     if name not in EXAMPLES:
+        names = ", ".join(EXAMPLES[:-1]) + f" and {EXAMPLES[-1]}"
         raise WorkflowFileError(
-            f"unknown example {excerpt(name)!r}; "
-            f"the examples are {' and '.join(EXAMPLES)}"
+            f"unknown example {excerpt(name)!r}; the examples are {names}"
         )
     raw = resources.files("kaban_client").joinpath("examples", f"{name}.yaml")
     return definition_from_bytes(raw.read_bytes())

@@ -1,4 +1,4 @@
-"""The two example workflows the client carries."""
+"""The shipped example workflows the client carries."""
 
 from pathlib import Path
 
@@ -11,8 +11,15 @@ SHIPPED = Path(__file__).parent.parent / "src" / "kaban_client" / "examples"
 REPOSITORY = Path(__file__).parent.parent.parent / "examples" / "workflows"
 
 
-def test_the_names_are_the_two_examples() -> None:
-    assert EXAMPLES == ("factory", "document-review")
+def test_the_names_are_the_shipped_examples() -> None:
+    assert EXAMPLES == (
+        "factory",
+        "document-review",
+        "amy",
+        "reviews",
+        "writing",
+        "incidents",
+    )
 
 
 @pytest.mark.parametrize("name", EXAMPLES)
@@ -51,12 +58,110 @@ def test_the_examples_are_the_ones_the_scenarios_name() -> None:
     assert example("document-review")["start"] == "drafted"
 
 
+def test_context_factory_examples_have_expected_lanes_and_outcomes() -> None:
+    amy = example("amy")
+    assert amy["start"] == "inbox"
+    assert [lane["slug"] for lane in amy["lanes"]] == [
+        "inbox",
+        "triage",
+        "decide",
+        "waiting",
+        "needs-input",
+        "done",
+    ]
+    assert amy["outcomes"] == {
+        "triage": {
+            "done": "decide",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        }
+    }
+
+    reviews = example("reviews")
+    assert reviews["start"] == "inbox"
+    assert [lane["slug"] for lane in reviews["lanes"]] == [
+        "backlog",
+        "inbox",
+        "brief",
+        "critique",
+        "review",
+        "waiting",
+        "needs-input",
+        "done",
+    ]
+    assert reviews["outcomes"] == {
+        "brief": {
+            "done": "critique",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "critique": {
+            "done": "review",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+    }
+
+    writing = example("writing")
+    assert writing["start"] == "ideas"
+    assert [lane["slug"] for lane in writing["lanes"]] == [
+        "ideas",
+        "scaffold",
+        "red-team",
+        "refine",
+        "translate",
+        "needs-input",
+        "done",
+    ]
+    assert writing["outcomes"] == {
+        "scaffold": {
+            "done": "red-team",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "red-team": {
+            "done": "refine",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "translate": {
+            "done": "done",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+    }
+
+    incidents = example("incidents")
+    assert incidents["start"] == "active"
+    assert [lane["slug"] for lane in incidents["lanes"]] == [
+        "active",
+        "synthesize",
+        "observe",
+        "audit",
+        "follow-up",
+        "needs-input",
+        "done",
+    ]
+    assert incidents["outcomes"] == {
+        "synthesize": {
+            "done": "observe",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+        "audit": {
+            "done": "follow-up",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
+    }
+
+
 @pytest.mark.parametrize("name", ["Factory", "kanban", "", "factory.yaml", "../x"])
-def test_any_other_name_is_refused_naming_both(name: str) -> None:
+def test_any_other_name_is_refused_naming_all_examples(name: str) -> None:
     with pytest.raises(WorkflowFileError) as caught:
         example(name)
-    assert "factory" in str(caught.value)
-    assert "document-review" in str(caught.value)
+    for shipped in EXAMPLES:
+        assert shipped in str(caught.value)
 
 
 @pytest.mark.parametrize("name", EXAMPLES)

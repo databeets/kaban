@@ -15,6 +15,7 @@ from typing import Any, NoReturn
 from kaban_cli import commands
 from kaban_cli.errors import UsageError
 from kaban_client.client import JsonNumber
+from kaban_client.workflow_file import EXAMPLES
 
 COMMAND_LIST = """\
 commands:
@@ -221,7 +222,7 @@ def _add_workflow_source_options(parser: argparse.ArgumentParser) -> None:
     source.add_argument(
         "--example",
         metavar="NAME",
-        help="use a workflow shipped with the client: factory or document-review",
+        help="use a workflow shipped with the client: " + ", ".join(EXAMPLES),
     )
 
 

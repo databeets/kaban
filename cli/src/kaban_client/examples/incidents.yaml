@@ -1,0 +1,57 @@
+start: active
+lanes:
+  - slug: active
+    name: Active
+    kind: queue
+  - slug: synthesize
+    name: Synthesize
+    kind: agent
+    skill: incident-timeline
+    runner: context-analyst
+  - slug: observe
+    name: Observe
+    kind: gate
+  - slug: audit
+    name: Audit
+    kind: agent
+    skill: incident-audit
+    runner: context-analyst
+  - slug: follow-up
+    name: Follow-up
+    kind: gate
+  - slug: needs-input
+    name: Needs input
+    kind: gate
+  - slug: done
+    name: Done
+    kind: done
+    display: rail
+transitions:
+  - {from: "*", to: active, by: [owner]}
+  - {from: "*", to: done, by: [owner]}
+  - {from: active, to: synthesize, by: [owner]}
+  - {from: active, to: audit, by: [owner]}
+  - {from: synthesize, to: observe, by: [dispatcher]}
+  - {from: synthesize, to: needs-input, by: [dispatcher]}
+  - {from: observe, to: synthesize, by: [owner]}
+  - {from: observe, to: audit, by: [owner]}
+  - {from: audit, to: follow-up, by: [dispatcher]}
+  - {from: audit, to: needs-input, by: [dispatcher]}
+  - {from: audit, to: observe, by: [owner]}
+  - {from: follow-up, to: audit, by: [owner]}
+  - {from: follow-up, to: observe, by: [owner]}
+  - {from: needs-input, to: "@previous", by: [owner]}
+  - {from: needs-input, to: synthesize, by: [owner]}
+  - {from: needs-input, to: audit, by: [owner]}
+actors:
+  owner: [owner]
+  dispatcher: [dispatcher]
+outcomes:
+  synthesize:
+    done: observe
+    needs-input: needs-input
+    failed: needs-input
+  audit:
+    done: follow-up
+    needs-input: needs-input
+    failed: needs-input

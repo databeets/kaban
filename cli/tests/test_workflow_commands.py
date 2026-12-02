@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from kaban_client.workflow_file import MAX_FILE_BYTES
+from kaban_client.workflow_file import EXAMPLES, MAX_FILE_BYTES
 from tests.helpers import BOARD_ALPHA, Run, run
 from tests.standin import Reply, StandIn
 
@@ -195,7 +195,11 @@ def test_replace_from_standard_input(
 
 
 @pytest.mark.parametrize(
-    ("name", "expected"), [("factory", FACTORY), ("document-review", REVIEW)]
+    ("name", "expected"),
+    [
+        (name, yaml.safe_load((SRC / f"{name}.yaml").read_text(encoding="utf-8")))
+        for name in EXAMPLES
+    ],
 )
 def test_replace_from_each_example(
     capsys: pytest.CaptureFixture[str],
@@ -418,13 +422,14 @@ def test_the_place_of_an_unquoted_word_is_named(
 
 
 @pytest.mark.parametrize("name", ["Factory", "kanban"])
-def test_an_unknown_example_is_usage_naming_both(
+def test_an_unknown_example_is_usage_naming_all(
     capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn, name: str
 ) -> None:
     server = stand_in(Reply(200, DEFAULT))
     result = replace(capsys, server, "--example", name)
     assert (result.code, result.out) == (2, "")
-    assert "factory" in result.err and "document-review" in result.err
+    for shipped in EXAMPLES:
+        assert shipped in result.err
     assert server.seen == []
 
 

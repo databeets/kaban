@@ -30,6 +30,10 @@ SERVER_PROJECT = Path(__file__).parent.parent.parent / "server"
 EXAMPLES = Path(__file__).parent.parent / "src" / "kaban_client" / "examples"
 REVIEW = (EXAMPLES / "document-review.yaml").read_text(encoding="utf-8")
 FACTORY = (EXAMPLES / "factory.yaml").read_text(encoding="utf-8")
+AMY = (EXAMPLES / "amy.yaml").read_text(encoding="utf-8")
+REVIEWS = (EXAMPLES / "reviews.yaml").read_text(encoding="utf-8")
+WRITING = (EXAMPLES / "writing.yaml").read_text(encoding="utf-8")
+INCIDENTS = (EXAMPLES / "incidents.yaml").read_text(encoding="utf-8")
 DASH = "    name: Drafted"  # line 4 of REVIEW
 
 pytestmark = pytest.mark.skipif(
@@ -52,6 +56,10 @@ def padded(text: str, size: int) -> bytes:
 ACCEPTED_CASES: dict[str, bytes] = {
     "the document-review example": REVIEW.encode(),
     "the factory example": FACTORY.encode(),
+    "the amy example": AMY.encode(),
+    "the reviews example": REVIEWS.encode(),
+    "the writing example": WRITING.encode(),
+    "the incidents example": INCIDENTS.encode(),
     "comments everywhere": change("kind: queue", "kind: queue  # a comment")
     + b"# end\n",
     "a document start and end": b"---\n" + REVIEW.encode() + b"...\n",

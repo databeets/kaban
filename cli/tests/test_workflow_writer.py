@@ -10,6 +10,9 @@ import yaml
 
 from kaban_cli.output import safe
 from kaban_client.workflow_file import (
+    EXAMPLES as EXAMPLE_NAMES,
+)
+from kaban_client.workflow_file import (
     WorkflowFileError,
     definition_from_bytes,
     definition_to_text,
@@ -100,7 +103,7 @@ def test_the_exact_text_of_a_small_definition() -> None:
     round_trip(definition)
 
 
-@pytest.mark.parametrize("name", ["factory", "document-review"])
+@pytest.mark.parametrize("name", EXAMPLE_NAMES)
 def test_examples_round_trip(name: str) -> None:
     definition = example(name)
     assert round_trip(definition)

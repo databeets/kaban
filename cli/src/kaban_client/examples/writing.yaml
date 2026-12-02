@@ -1,0 +1,66 @@
+start: ideas
+lanes:
+  - slug: ideas
+    name: Ideas
+    kind: queue
+    display: rail
+  - slug: scaffold
+    name: Scaffold
+    kind: agent
+    skill: writing-scaffold
+    runner: context-analyst
+  - slug: red-team
+    name: Red-team
+    kind: agent
+    skill: writing-redteam
+    runner: context-analyst
+  - slug: refine
+    name: Refine
+    kind: gate
+  - slug: translate
+    name: Translate
+    kind: agent
+    skill: writing-translate
+    runner: context-analyst
+  - slug: needs-input
+    name: Needs input
+    kind: gate
+  - slug: done
+    name: Done
+    kind: done
+    display: rail
+transitions:
+  - {from: "*", to: ideas, by: [owner]}
+  - {from: "*", to: done, by: [owner]}
+  - {from: ideas, to: scaffold, by: [owner]}
+  - {from: scaffold, to: red-team, by: [dispatcher]}
+  - {from: scaffold, to: needs-input, by: [dispatcher]}
+  - {from: red-team, to: refine, by: [dispatcher]}
+  - {from: red-team, to: needs-input, by: [dispatcher]}
+  - {from: red-team, to: scaffold, by: [owner]}
+  - {from: refine, to: scaffold, by: [owner]}
+  - {from: refine, to: red-team, by: [owner]}
+  - {from: refine, to: translate, by: [owner]}
+  - {from: translate, to: done, by: [dispatcher]}
+  - {from: translate, to: needs-input, by: [dispatcher]}
+  - {from: translate, to: refine, by: [owner]}
+  - {from: needs-input, to: "@previous", by: [owner]}
+  - {from: needs-input, to: scaffold, by: [owner]}
+  - {from: needs-input, to: red-team, by: [owner]}
+  - {from: needs-input, to: translate, by: [owner]}
+actors:
+  owner: [owner]
+  dispatcher: [dispatcher]
+outcomes:
+  scaffold:
+    done: red-team
+    needs-input: needs-input
+    failed: needs-input
+  red-team:
+    done: refine
+    needs-input: needs-input
+    failed: needs-input
+  translate:
+    done: done
+    needs-input: needs-input
+    failed: needs-input
