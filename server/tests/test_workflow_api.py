@@ -1180,3 +1180,36 @@ def test_amy_workflow_create_lane_transitions(api: Api) -> None:
     assert api.move(second, "needs-input", "owner").status_code == 403
     second = api.walk(second, ("needs-input", "dispatcher"))
     assert api.move(second, "create", "dispatcher").status_code == 403
+
+
+def test_personal_workflow_owner_and_agent_transitions(api: Api) -> None:
+    from tests.workflow_helpers import personal
+
+    assert api.board("personal", personal()).status_code == 201
+
+    # Owner moves freely across all 6 lanes.
+    card = api.card("personal")
+    assert card["lane"] == "inbox"
+    card = api.walk(
+        card,
+        ("backlog", "owner"),
+        ("up-next", "owner"),
+        ("in-progress", "owner"),
+        ("waiting", "owner"),
+        ("done", "owner"),
+        ("inbox", "owner"),
+    )
+    assert card["lane"] == "inbox"
+
+    # Agent (e.g. amy-capture) can triage inbox -> backlog and inbox -> up-next,
+    # and is refused inbox -> in-progress, inbox -> done, and backlog -> done.
+    captured_backlog = api.card("personal", "agent:amy-capture")
+    assert api.move(captured_backlog, "backlog", "agent:amy-capture").status_code == 200
+    assert api.move(captured_backlog, "done", "agent:amy-capture").status_code == 403
+
+    captured_urgent = api.card("personal", "agent")
+    assert api.move(captured_urgent, "up-next", "agent").status_code == 200
+
+    parked = api.card("personal")
+    assert api.move(parked, "in-progress", "agent").status_code == 403
+    assert api.move(parked, "done", "agent").status_code == 403

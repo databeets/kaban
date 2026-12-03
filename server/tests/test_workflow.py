@@ -23,6 +23,7 @@ from tests.workflow_helpers import (
     document_review,
     factory,
     incidents,
+    personal,
     projects,
     reviews,
     writing,
@@ -362,6 +363,7 @@ def test_limits_are_inclusive() -> None:
         parse_workflow(writing()),
         parse_workflow(incidents()),
         parse_workflow(projects()),
+        parse_workflow(personal()),
         DEFAULT_WORKFLOW,
     ],
     ids=[
@@ -372,6 +374,7 @@ def test_limits_are_inclusive() -> None:
         "writing",
         "incidents",
         "projects",
+        "personal",
         "default",
     ],
 )
@@ -977,6 +980,52 @@ def test_projects_workflow_transitions_and_outcomes() -> None:
             "failed": "needs-input",
         },
     }
+
+
+def test_personal_workflow_lanes_and_transitions() -> None:
+    wf = parse_workflow(personal())
+    assert wf.start == "inbox"
+    assert wf.slugs == (
+        "inbox",
+        "backlog",
+        "up-next",
+        "in-progress",
+        "waiting",
+        "done",
+    )
+    assert [lane.kind for lane in wf.lanes] == [
+        "queue",
+        "queue",
+        "queue",
+        "queue",
+        "waiting",
+        "done",
+    ]
+    assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == ["done"]
+    assert wf.owners == ("owner",)
+    assert wf.dispatchers == ()
+    assert wf.outcomes == ()
+
+    # Owner moves freely between any two distinct lanes.
+    for lane_from, lane_to in permutations(wf.slugs, 2):
+        assert wf.check_move(lane_from, lane_to, None, "owner") is MoveCheck.ALLOWED
+
+    # Unlisted actor names (including "agent" and "agent:amy-capture") count as agent.
+    assert wf.actor_kind("agent") == "agent"
+    assert wf.actor_kind("agent:amy-capture") == "agent"
+
+    # Agents may move from inbox only into backlog or up-next.
+    assert wf.check_move("inbox", "backlog", None, "agent") is MoveCheck.ALLOWED
+    assert wf.check_move("inbox", "up-next", None, "agent") is MoveCheck.ALLOWED
+    for target in ("in-progress", "waiting", "done"):
+        assert wf.check_move("inbox", target, None, "agent") is MoveCheck.WRONG_KIND
+    for lane_from in ("backlog", "up-next", "in-progress", "waiting", "done"):
+        for lane_to in wf.slugs:
+            if lane_from == lane_to:
+                continue
+            assert wf.check_move(lane_from, lane_to, None, "agent") is (
+                MoveCheck.WRONG_KIND
+            )
 
 
 # Lengths are counted in code points

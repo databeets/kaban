@@ -20,6 +20,7 @@ def test_the_names_are_the_shipped_examples() -> None:
         "writing",
         "incidents",
         "projects",
+        "personal",
     )
 
 
@@ -211,6 +212,31 @@ def test_context_factory_examples_have_expected_lanes_and_outcomes() -> None:
             "failed": "needs-input",
         },
     }
+
+
+def test_personal_example_has_expected_lanes_and_transitions() -> None:
+    personal = example("personal")
+    assert personal["start"] == "inbox"
+    assert personal["lanes"] == [
+        {"slug": "inbox", "name": "Inbox", "kind": "queue"},
+        {"slug": "backlog", "name": "Backlog", "kind": "queue"},
+        {"slug": "up-next", "name": "Up Next", "kind": "queue"},
+        {"slug": "in-progress", "name": "In Progress", "kind": "queue"},
+        {"slug": "waiting", "name": "Waiting", "kind": "waiting"},
+        {"slug": "done", "name": "Done", "kind": "done", "display": "rail"},
+    ]
+    assert personal["transitions"] == [
+        {"from": "*", "to": "inbox", "by": ["owner"]},
+        {"from": "*", "to": "backlog", "by": ["owner"]},
+        {"from": "*", "to": "up-next", "by": ["owner"]},
+        {"from": "*", "to": "in-progress", "by": ["owner"]},
+        {"from": "*", "to": "waiting", "by": ["owner"]},
+        {"from": "*", "to": "done", "by": ["owner"]},
+        {"from": "inbox", "to": "backlog", "by": ["agent"]},
+        {"from": "inbox", "to": "up-next", "by": ["agent"]},
+    ]
+    assert personal["actors"] == {"owner": ["owner"]}
+    assert "outcomes" not in personal
 
 
 @pytest.mark.parametrize("name", ["Factory", "kanban", "", "factory.yaml", "../x"])

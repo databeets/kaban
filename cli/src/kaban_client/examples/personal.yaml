@@ -1,0 +1,32 @@
+start: inbox
+lanes:
+  - slug: inbox
+    name: Inbox
+    kind: queue
+  - slug: backlog
+    name: Backlog
+    kind: queue
+  - slug: up-next
+    name: Up Next
+    kind: queue
+  - slug: in-progress
+    name: In Progress
+    kind: queue
+  - slug: waiting
+    name: Waiting
+    kind: waiting
+  - slug: done
+    name: Done
+    kind: done
+    display: rail
+transitions:
+  - {from: "*", to: inbox, by: [owner]}
+  - {from: "*", to: backlog, by: [owner]}
+  - {from: "*", to: up-next, by: [owner]}
+  - {from: "*", to: in-progress, by: [owner]}
+  - {from: "*", to: waiting, by: [owner]}
+  - {from: "*", to: done, by: [owner]}
+  - {from: inbox, to: backlog, by: [agent]}
+  - {from: inbox, to: up-next, by: [agent]}
+actors:
+  owner: [owner]
