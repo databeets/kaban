@@ -636,12 +636,27 @@ def test_factory_land_lane_transitions_and_outcomes() -> None:
 def test_amy_workflow_transitions_and_outcomes() -> None:
     wf = parse_workflow(amy())
     assert wf.start == "inbox"
-    assert wf.slugs == ("inbox", "triage", "decide", "waiting", "needs-input", "done")
+    assert wf.slugs == (
+        "inbox",
+        "triage",
+        "decide",
+        "create",
+        "waiting",
+        "needs-input",
+        "done",
+    )
     triage = wf.lane("triage")
     assert triage is not None
     assert (triage.kind, triage.skill, triage.runner) == (
         "agent",
         "amy-triage",
+        "amy-worker",
+    )
+    create = wf.lane("create")
+    assert create is not None
+    assert (create.kind, create.skill, create.runner) == (
+        "agent",
+        "amy-create",
         "amy-worker",
     )
     assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == ["done"]
@@ -667,11 +682,37 @@ def test_amy_workflow_transitions_and_outcomes() -> None:
         wf.check_move("triage", "needs-input", "inbox", "dispatcher")
         is MoveCheck.ALLOWED
     )
+    assert wf.check_move("decide", "create", "triage", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("decide", "create", "triage", "dispatcher") is (
+        MoveCheck.WRONG_KIND
+    )
+    assert wf.check_move("create", "done", "decide", "dispatcher") is MoveCheck.ALLOWED
+    assert wf.check_move("create", "done", "decide", "agent") is MoveCheck.WRONG_KIND
+    assert (
+        wf.check_move("create", "needs-input", "decide", "dispatcher")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("create", "needs-input", "decide", "owner")
+        is MoveCheck.WRONG_KIND
+    )
+    assert wf.check_move("create", "decide", "decide", "owner") is MoveCheck.ALLOWED
+    assert (
+        wf.check_move("create", "decide", "decide", "dispatcher")
+        is MoveCheck.WRONG_KIND
+    )
     assert wf.check_move("decide", "waiting", "triage", "owner") is MoveCheck.ALLOWED
     assert wf.check_move("waiting", "decide", "decide", "owner") is MoveCheck.ALLOWED
     assert wf.check_move("waiting", "triage", "decide", "owner") is MoveCheck.ALLOWED
     assert (
         wf.check_move("needs-input", "triage", "triage", "owner") is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("needs-input", "create", "create", "owner") is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("needs-input", "create", "create", "dispatcher")
+        is MoveCheck.WRONG_KIND
     )
     assert (
         wf.check_move("needs-input", "triage", "inbox", "agent") is MoveCheck.WRONG_KIND
@@ -683,7 +724,12 @@ def test_amy_workflow_transitions_and_outcomes() -> None:
             "done": "decide",
             "needs-input": "needs-input",
             "failed": "needs-input",
-        }
+        },
+        "create": {
+            "done": "done",
+            "needs-input": "needs-input",
+            "failed": "needs-input",
+        },
     }
 
 

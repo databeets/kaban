@@ -1142,3 +1142,41 @@ def test_amy_workflow_interactive_agent_inbox_transitions(api: Api) -> None:
     third = api.card("amy")
     assert api.move(third, "needs-input", "dispatcher").status_code == 403
     assert api.move(triage_card, "decide", "agent:interactive").status_code == 403
+
+
+def test_amy_workflow_create_lane_transitions(api: Api) -> None:
+    from tests.workflow_helpers import amy
+
+    assert api.board("amy", amy()).status_code == 201
+    card = api.card("amy")
+
+    # Happy path: inbox -> triage -> decide -> create -> done
+    card = api.walk(
+        card,
+        ("triage", "owner"),
+        ("decide", "dispatcher"),
+        ("create", "owner"),
+        ("done", "dispatcher"),
+    )
+    assert card["lane"] == "done"
+
+    # Needs-input round-trip and return to decide from create
+    second = api.card("amy")
+    second = api.walk(
+        second,
+        ("triage", "owner"),
+        ("decide", "dispatcher"),
+        ("create", "owner"),
+        ("needs-input", "dispatcher"),
+        ("create", "owner"),
+        ("decide", "owner"),
+    )
+    assert second["lane"] == "decide"
+
+    # Permission boundaries around create
+    assert api.move(second, "create", "dispatcher").status_code == 403
+    second = api.walk(second, ("create", "owner"))
+    assert api.move(second, "done", "agent:interactive").status_code == 403
+    assert api.move(second, "needs-input", "owner").status_code == 403
+    second = api.walk(second, ("needs-input", "dispatcher"))
+    assert api.move(second, "create", "dispatcher").status_code == 403
