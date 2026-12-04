@@ -10,4 +10,4 @@ def test_server_provides_only_kaban_server() -> None:
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
     assert set(project["scripts"]) == {"kaban-server"}
     assert project["name"] == "kaban-server"
-    assert project["version"] == "0.2.0"
+    assert project["version"] == "0.2.1"

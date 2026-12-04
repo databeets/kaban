@@ -462,7 +462,7 @@ def create_app(
 
     app = KabanApp(
         title="Kaban",
-        version="0.2.0",
+        version="0.2.1",
         responses=ERROR_RESPONSES,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",

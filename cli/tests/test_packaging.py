@@ -8,7 +8,7 @@ def test_client_provides_only_kaban() -> None:
     # `kaban` is the client's name; the server's command is `kaban-server`.
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
     assert set(project["scripts"]) == {"kaban"}
-    assert project["version"] == "0.2.0"
+    assert project["version"] == "0.2.1"
 
 
 def test_client_has_exactly_one_runtime_dependency() -> None:
