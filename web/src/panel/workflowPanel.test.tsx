@@ -3,33 +3,38 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { makeCard } from "../test/factory";
 import { FakeServer, board, renderApp, settle } from "../test/harness";
-import { documentReview } from "../workflow/fixtures";
+import { documentReview, variant } from "../workflow/fixtures";
+import type { Workflow } from "../workflow/types";
 
 const A = "task-0001";
 const dialog = () => screen.getByRole("dialog", { name: /^task-/ });
 const moveButton = () =>
   within(dialog()).getByRole<HTMLButtonElement>("button", { name: `Move ${A}` });
 
-async function open(laneSlug: string, extra: Record<string, unknown> = {}) {
+async function open(
+  laneSlug: string,
+  extra: Record<string, unknown> = {},
+  workflow: Workflow = documentReview,
+) {
   const server = new FakeServer(
     [board("docs")],
     [makeCard({ id: A, board: "docs", lane: laneSlug, revision: 1, ...extra })],
   );
-  server.workflows["docs"] = documentReview;
+  server.workflows["docs"] = workflow;
   await renderApp(server, { path: `/boards/docs/cards/${A}` });
   await settle(8);
   return { server, user: userEvent.setup() };
 }
 
 describe("the panel's move control on a board's own workflow", () => {
-  test("offers exactly the lanes the workflow allows, and moves with the revision it read", async () => {
+  test("offers every other lane for the owner, and moves with the revision it read", async () => {
     const { server, user } = await open("drafted");
     await user.click(moveButton());
     expect(
       within(dialog())
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Open for comment"]);
+    ).toEqual(["Open for comment", "Revising", "Awaiting decision", "Decided"]);
     await user.click(within(dialog()).getByRole("menuitem", { name: "Open for comment" }));
     await settle(8);
     expect(server.callsOf("moveCard")).toEqual([
@@ -41,7 +46,10 @@ describe("the panel's move control on a board's own workflow", () => {
   });
 
   test("is disabled when the workflow allows no move", async () => {
-    await open("revising", { previous_lane: "open-for-comment" });
+    const restricted = variant(documentReview, (copy) => {
+      copy.actors = { owner: ["desk"], dispatcher: ["dispatcher"] };
+    });
+    await open("revising", { previous_lane: "open-for-comment" }, restricted);
     expect(moveButton().disabled).toBe(true);
   });
 

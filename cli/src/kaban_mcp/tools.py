@@ -194,8 +194,12 @@ def edit_card(context: Context, board: str | None, args: JsonObject) -> JsonObje
         raise ArgumentError(
             "give at least one field to change besides card and revision"
         )
+    key = _board(board)
+    revision = args.get("revision")
+    if revision is None:
+        revision = context.client.get_card(key, args["card"])["revision"]
     return context.client.edit_card(
-        _board(board), args["card"], args["revision"], changes, _actor(context)
+        key, args["card"], revision, changes, _actor(context)
     )
 
 
@@ -338,9 +342,10 @@ SPECS: tuple[_Spec, ...] = (
     ),
     _Spec(
         "edit_card",
-        "Change fields of a card. Pass the revision you read with show_card; if "
-        "the card changed since, nothing is written and the error carries the "
-        "card as it is now. A field set to null is cleared (not title or body). "
+        "Change fields of a card. Pass revision from show_card for optimistic "
+        "concurrency, or omit it to apply to the latest revision. If a stated "
+        "revision is stale, nothing is written and the error carries the card "
+        "as it is now. A field set to null is cleared (not title or body). "
         f"{DATA}",
         {
             "card": CARD,
@@ -351,7 +356,7 @@ SPECS: tuple[_Spec, ...] = (
                 for name, value in CARD_FIELDS.items()
             },
         },
-        ("card", "revision"),
+        ("card",),
         False,
         edit_card,
         destructive=True,

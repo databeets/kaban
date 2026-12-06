@@ -110,13 +110,32 @@ def test_actor_flag_wins_over_the_setting(
 
 
 @pytest.mark.parametrize("env", [{}, {"KABAN_ACTOR": ""}])
-def test_board_create_without_an_actor_sends_nothing(
+def test_board_create_without_an_actor_defaults_to_owner(
     capsys: pytest.CaptureFixture[str],
     stand_in: MakeStandIn,
     env: dict[str, str],
 ) -> None:
     server = stand_in(Reply(201, BOARD_ALPHA))
     result = run(capsys, "board", "create", "other", "Other", url=server.url, env=env)
+    assert result.code == 0
+    assert server.seen[0].json() == {"key": "other", "name": "Other", "actor": "owner"}
+
+
+def test_board_create_with_empty_actor_flag_sends_nothing(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(Reply(201, BOARD_ALPHA))
+    result = run(
+        capsys,
+        "board",
+        "create",
+        "other",
+        "Other",
+        "--actor",
+        "",
+        url=server.url,
+        env={},
+    )
     assert (result.code, result.out) == (2, "")
     assert server.seen == []
 

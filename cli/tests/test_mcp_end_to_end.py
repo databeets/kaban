@@ -164,11 +164,21 @@ def test_allowed_moves_and_refused_moves_on_a_review_board(off: Api) -> None:
         found = owner.ok("allowed_moves", card=gate)
         assert found["kind"] == "owner"
         assert found["moves"] == [
+            {"lane": "drafted", "name": "Drafted", "kind": "queue"},
             {"lane": "open-for-comment", "name": "Open for comment", "kind": "waiting"},
             {"lane": "revising", "name": "Revising", "kind": "agent"},
             {"lane": "decided", "name": "Decided", "kind": "done"},
         ]
-    assert off.get(f"/boards/docs/cards/{drafted}")["lane"] == "drafted"
+        # Owner can move straight across any two distinct lanes on document-review.
+        owner.ok("move_card", card=drafted, lane="decided")
+    assert off.get(f"/boards/docs/cards/{drafted}")["lane"] == "decided"
+
+    # Without KABAN_ACTOR or token, MCP defaults to owner and edits without revision.
+    card_id = off.card("alpha", "No actor or revision", actor="owner")["id"]
+    with Mcp(off.url, KABAN_BOARD="alpha") as default_owner:
+        assert default_owner.ok("whoami")["actor"] == "owner"
+        edited = default_owner.ok("edit_card", card=card_id, title="Updated by default")
+        assert (edited["title"], edited["revision"]) == ("Updated by default", 2)
 
 
 def test_options_win_over_the_environment(off: Api, closed_port: int) -> None:

@@ -166,7 +166,11 @@ def test_sent_back_for_another_round_of_comments() -> None:
 def test_a_move_the_workflow_does_not_list_is_409() -> None:
     async def scenario(s: Setup) -> None:
         card = await docs_card(s)
-        await refused_without_effect(s, MoveNotAllowedError, card, "decided", "owner")
+        await refused_without_effect(
+            s, MoveNotAllowedError, card, "decided", "dispatcher"
+        )
+        moved = await walk(s, card, ("decided", "owner"))
+        assert moved.lane == "decided"
 
     run(scenario)
 
@@ -237,7 +241,7 @@ async def factory_card(s: Setup, *steps: tuple[str, str]) -> Card:
 def test_backlog_rules_of_the_factory_example() -> None:
     async def scenario(s: Setup) -> None:
         card = await factory_card(s, ("propose", "owner"))
-        await refused_without_effect(s, ForbiddenError, card, "approve", "owner")
+        await refused_without_effect(s, ForbiddenError, card, "approve", "agent:helper")
         parked = await walk(s, card, ("backlog", "owner"))
         assert parked.lane == "backlog"
         archived = await walk(s, parked, ("archive", "owner"))
@@ -245,8 +249,9 @@ def test_backlog_rules_of_the_factory_example() -> None:
         reopened = await walk(s, archived, ("inbox", "owner"))
         assert reopened.lane == "inbox"
         await refused_without_effect(
-            s, MoveNotAllowedError, reopened, "implement", "owner"
+            s, MoveNotAllowedError, reopened, "implement", "dispatcher"
         )
+        assert (await walk(s, reopened, ("implement", "owner"))).lane == "implement"
 
     run(scenario)
 
@@ -288,8 +293,15 @@ def test_factory_backwards_moves_from_active_lanes() -> None:
 def test_backlog_leads_only_back_to_inbox_or_archive() -> None:
     async def scenario(s: Setup) -> None:
         card = await factory_card(s, ("backlog", "owner"))
-        await refused_without_effect(s, MoveNotAllowedError, card, "propose", "owner")
-        assert (await walk(s, card, ("inbox", "owner"))).lane == "inbox"
+        await refused_without_effect(
+            s, MoveNotAllowedError, card, "propose", "dispatcher"
+        )
+        assert (await walk(s, card, ("propose", "owner"))).lane == "propose"
+        second = await s.service.create_card(
+            "build", NewCard(title="Second"), ActorClaim.unproven("owner")
+        )
+        second = await walk(s, second, ("backlog", "owner"))
+        assert (await walk(s, second, ("inbox", "owner"))).lane == "inbox"
 
     run(scenario)
 
@@ -308,10 +320,16 @@ def test_needs_input_goes_back_where_it_came_from() -> None:
             s, ("propose", "owner"), ("needs-input", "dispatcher")
         )
         assert card.previous_lane == "propose"
-        await refused_without_effect(s, MoveNotAllowedError, card, "implement", "owner")
         await refused_without_effect(s, ForbiddenError, card, "propose", "dispatcher")
         back = await walk(s, card, ("propose", "owner"))
         assert (back.lane, back.previous_lane) == ("propose", "needs-input")
+        other = await s.service.create_card(
+            "build", NewCard(title="Other"), ActorClaim.unproven("owner")
+        )
+        other = await walk(
+            s, other, ("propose", "owner"), ("needs-input", "dispatcher")
+        )
+        assert (await walk(s, other, ("implement", "owner"))).lane == "implement"
 
     run(scenario)
 
@@ -320,6 +338,11 @@ def test_previous_lane_null_matches_no_way_back() -> None:
     async def scenario(s: Setup) -> None:
         data = factory()
         data["start"] = "needs-input"
+        data["transitions"] = [
+            row
+            for row in data["transitions"]
+            if (row["from"], row["to"]) != ("needs-input", "@previous")
+        ] + [{"from": "needs-input", "to": "@previous", "by": ["dispatcher"]}]
         await s.service.create_board(
             "build", "Build", parse_workflow(data), actor=ActorClaim.unproven("owner")
         )
@@ -328,7 +351,10 @@ def test_previous_lane_null_matches_no_way_back() -> None:
         )
         assert card.previous_lane is None
         for lane in ("approve", "implement", "verify"):
-            await refused_without_effect(s, MoveNotAllowedError, card, lane, "owner")
+            await refused_without_effect(
+                s, MoveNotAllowedError, card, lane, "dispatcher"
+            )
+        assert (await walk(s, card, ("implement", "owner"))).lane == "implement"
 
     run(scenario)
 
@@ -445,9 +471,12 @@ def test_a_default_board_adopts_the_factory_example() -> None:
         assert isinstance(event, WorkflowReplaced)
         assert (event.board, event.actor) == ("alpha", "owner")
         # The new rules apply to the next move at once.
-        await refused_without_effect(s, MoveNotAllowedError, first, "verify", "owner")
+        await refused_without_effect(
+            s, MoveNotAllowedError, first, "verify", "dispatcher"
+        )
         moved = await walk(s, second, ("approve", "dispatcher"))
         assert moved.lane == "approve"
+        assert (await walk(s, first, ("verify", "owner"))).lane == "verify"
 
     run(scenario)
 

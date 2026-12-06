@@ -50,7 +50,16 @@ describe("a workflow replaced while the board is shown", () => {
       within(screen.getByRole("menu"))
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Backlog", "Propose", "Archive"]);
+    ).toEqual([
+      "Backlog",
+      "Propose",
+      "Approve",
+      "Implement",
+      "Verify",
+      "Land",
+      "Needs input",
+      "Archive",
+    ]);
   });
 
   test("a lane renamed shows under its new name only", async () => {
@@ -113,6 +122,7 @@ describe("what a replacement keeps", () => {
       });
     expect(move().disabled).toBe(false);
     const locked = variant(documentReview, (copy) => {
+      copy.actors = { owner: ["desk"], dispatcher: ["dispatcher"] };
       copy.transitions = [];
     });
     await page.deliver(server.replaceWorkflow("docs", locked));
@@ -176,8 +186,9 @@ describe("what a replacement keeps", () => {
       makeCard({ id: A, board: "docs", lane: "drafted" }),
     ]);
     await user.click(screen.getByRole("button", { name: `Move ${A}` }));
-    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(4);
     const none = variant(documentReview, (copy) => {
+      copy.actors = { owner: ["desk"], dispatcher: ["dispatcher"] };
       copy.transitions = [];
     });
     await page.deliver(server.replaceWorkflow("docs", none));

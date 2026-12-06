@@ -120,23 +120,70 @@ def test_left_out_keys_are_filled_in() -> None:
             },
         ],
         "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}],
-        "actors": {"owner": [], "dispatcher": []},
+        "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},
         "outcomes": {},
         "aging": {},
     }
+
+    minimal = {
+        "start": "todo",
+        "lanes": [
+            {"slug": "todo", "kind": "queue"},
+            {"slug": "done", "kind": "done"},
+        ],
+    }
+    parsed = parse_workflow(minimal)
+    assert workflow_json(parsed) == {
+        "start": "todo",
+        "lanes": [
+            {
+                "slug": "todo",
+                "name": "todo",
+                "kind": "queue",
+                "display": "column",
+                "skill": None,
+                "runner": None,
+                "skills_by_type": None,
+            },
+            {
+                "slug": "done",
+                "name": "done",
+                "kind": "done",
+                "display": "column",
+                "skill": None,
+                "runner": None,
+                "skills_by_type": None,
+            },
+        ],
+        "transitions": [],
+        "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},
+        "outcomes": {},
+        "aging": {},
+    }
+    assert workflow_data(parsed) == minimal
 
 
 def test_nulls_mean_left_out_where_the_request_form_allows_them() -> None:
     data = document_review()
     data["actors"] = {"owner": None, "dispatcher": ["d"]}
     lane(data, "drafted").update(
-        display=None, skill=None, runner=None, skills_by_type=None
+        name=None, display=None, skill=None, runner=None, skills_by_type=None
     )
     workflow = parse_workflow(data)
-    assert workflow.owners == () and workflow.dispatchers == ("d",)
+    assert workflow.owners == ("owner",) and workflow.dispatchers == ("d",)
+    assert workflow.lanes[0].name == "drafted"
     assert workflow.lanes[0].display == "column"
     data["actors"] = None
-    assert parse_workflow(data).owners == ()
+    assert (parse_workflow(data).owners, parse_workflow(data).dispatchers) == (
+        ("owner",),
+        ("dispatcher",),
+    )
+    data["actors"] = {"owner": [], "dispatcher": []}
+    explicit_empty = parse_workflow(data)
+    assert (explicit_empty.owners, explicit_empty.dispatchers) == ((), ())
+    assert workflow_data(explicit_empty)["actors"] == {"owner": [], "dispatcher": []}
+    data["transitions"] = None
+    assert parse_workflow(data).transitions == ()
 
 
 # One refusal per rule, each naming the field at fault.
@@ -145,12 +192,10 @@ REFUSALS: list[tuple[str, Change, str]] = [
     ("unknown top key", lambda d: d.update(nudges={}), "workflow.nudges"),
     ("missing start", lambda d: d.pop("start"), "workflow.start"),
     ("missing lanes", lambda d: d.pop("lanes"), "workflow.lanes"),
-    ("missing transitions", lambda d: d.pop("transitions"), "workflow.transitions"),
     ("lanes not a list", lambda d: d.update(lanes={}), "lanes"),
     ("one lane", lambda d: d.update(lanes=d["lanes"][-1:]), "lanes"),
     ("lane not an object", lambda d: d["lanes"].append("x"), "lanes[5]"),
     ("lane without a slug", lambda d: lane(d, "revising").pop("slug"), "lanes[2].slug"),
-    ("lane without a name", lambda d: lane(d, "revising").pop("name"), "lanes[2].name"),
     ("lane without a kind", lambda d: lane(d, "revising").pop("kind"), "lanes[2].kind"),
     (
         "unknown lane key, even null",
@@ -173,6 +218,7 @@ REFUSALS: list[tuple[str, Change, str]] = [
         "lanes[0].name",
     ),
     ("blank name", lambda d: lane(d, "drafted").update(name="  "), "lanes[0].name"),
+    ("empty name", lambda d: lane(d, "drafted").update(name=""), "lanes[0].name"),
     (
         "two-line name",
         lambda d: lane(d, "drafted").update(name="a\nb"),
@@ -393,11 +439,17 @@ def test_request_form_leaves_out_what_is_unset() -> None:
     data = workflow_data(parse_workflow(document_review()))
     assert data["lanes"][0] == {"slug": "drafted", "name": "Drafted", "kind": "queue"}
     assert data["lanes"][4]["display"] == "rail"
+    assert "actors" not in data
     small = workflow_data(parse_workflow(wide(2)))
     assert "actors" not in small
     one_list = document_review()
     one_list["actors"] = {"dispatcher": ["d"]}
     assert workflow_data(parse_workflow(one_list))["actors"] == {"dispatcher": ["d"]}
+    slug_named = {
+        "start": "inbox",
+        "lanes": [{"slug": "inbox", "kind": "queue"}, {"slug": "done", "kind": "done"}],
+    }
+    assert workflow_data(parse_workflow(slug_named)) == slug_named
 
 
 def test_full_form_has_every_key() -> None:
@@ -431,7 +483,7 @@ def test_full_form_has_every_key() -> None:
             None,
             None,
         )
-    assert full["actors"] == {"owner": [], "dispatcher": []}
+    assert full["actors"] == {"owner": ["owner"], "dispatcher": ["dispatcher"]}
     assert set(full["transitions"][0]) == {"from", "to", "by"}
 
 
@@ -481,10 +533,14 @@ def test_moves_of_the_document_review_example() -> None:
 
 def test_no_transition_wins_over_the_wrong_kind() -> None:
     docs = parse_workflow(document_review())
-    for kind in ("owner", "dispatcher", "agent"):
+    assert docs.check_move("drafted", "decided", None, "owner") is MoveCheck.ALLOWED
+    for kind in ("dispatcher", "agent"):
         assert docs.check_move("drafted", "decided", None, kind) is (
             MoveCheck.NO_TRANSITION
         )
+    assert docs.check_move("drafted", "nowhere", None, "owner") is (
+        MoveCheck.NO_TRANSITION
+    )
 
 
 def test_every_lane_as_source_and_as_target() -> None:
@@ -505,17 +561,40 @@ def test_every_lane_as_source_and_as_target() -> None:
 
 def test_back_to_the_previous_lane() -> None:
     build = parse_workflow(factory())
-    assert build.check_move("needs-input", "implement", "implement", "owner") is (
-        MoveCheck.ALLOWED
-    )
-    assert build.check_move("needs-input", "implement", "propose", "owner") is (
-        MoveCheck.NO_TRANSITION
-    )
-    assert build.check_move("needs-input", "implement", None, "owner") is (
-        MoveCheck.NO_TRANSITION
-    )
+    # Owner can always move between any two valid lanes regardless of previous_lane.
+    for prev in ("implement", "propose", None):
+        assert build.check_move("needs-input", "implement", prev, "owner") is (
+            MoveCheck.ALLOWED
+        )
     assert build.check_move("needs-input", "implement", "implement", "dispatcher") is (
         MoveCheck.WRONG_KIND
+    )
+    # Non-owners follow @previous strictly when configured for them.
+    data = factory()
+    data["transitions"].append(
+        {"from": "needs-input", "to": "@previous", "by": ["agent"]}
+    )
+    with_agent_return = parse_workflow(
+        {
+            **data,
+            "transitions": [
+                r
+                for r in data["transitions"]
+                if (r["from"], r["to"]) != ("needs-input", "@previous")
+            ]
+            + [{"from": "needs-input", "to": "@previous", "by": ["agent"]}],
+        }
+    )
+    assert (
+        with_agent_return.check_move("needs-input", "implement", "implement", "agent")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        with_agent_return.check_move("needs-input", "implement", "propose", "agent")
+        is MoveCheck.NO_TRANSITION
+    )
+    assert with_agent_return.check_move("needs-input", "implement", None, "agent") is (
+        MoveCheck.NO_TRANSITION
     )
     # Explicit backwards and wildcard rows apply regardless of previous_lane.
     for target in ("backlog", "inbox", "propose", "archive"):
@@ -631,7 +710,7 @@ def test_factory_land_lane_transitions_and_outcomes() -> None:
     assert build.check_move("verify", "archive", "implement", "owner") is (
         MoveCheck.ALLOWED
     )
-    # Land -> Archive / Needs input by dispatcher; Land -> Verify / Implement by owner.
+    # Land -> Archive / Needs input by dispatcher; owner moves anywhere.
     assert build.check_move("land", "archive", "verify", "dispatcher") is (
         MoveCheck.ALLOWED
     )
@@ -643,7 +722,7 @@ def test_factory_land_lane_transitions_and_outcomes() -> None:
         MoveCheck.ALLOWED
     )
     assert build.check_move("land", "needs-input", "verify", "owner") is (
-        MoveCheck.WRONG_KIND
+        MoveCheck.ALLOWED
     )
     for target in ("verify", "implement", "backlog", "inbox"):
         assert build.check_move("land", target, "verify", "owner") is MoveCheck.ALLOWED
@@ -653,10 +732,10 @@ def test_factory_land_lane_transitions_and_outcomes() -> None:
     assert build.check_move("land", "implement", "verify", "dispatcher") is (
         MoveCheck.WRONG_KIND
     )
-    # Needs input -> @previous returns to Land when the card came from Land.
+    # Owner can return anywhere from Needs input regardless of previous_lane.
     assert build.check_move("needs-input", "land", "land", "owner") is MoveCheck.ALLOWED
     assert build.check_move("needs-input", "land", "propose", "owner") is (
-        MoveCheck.NO_TRANSITION
+        MoveCheck.ALLOWED
     )
     assert workflow_json(build)["outcomes"]["land"] == {
         "done": "archive",
@@ -758,11 +837,13 @@ def test_reviews_workflow_chained_outcomes_and_transitions() -> None:
     assert wf.check_move("brief", "critique", "inbox", "dispatcher") is (
         MoveCheck.ALLOWED
     )
-    assert wf.check_move("brief", "critique", "inbox", "owner") is MoveCheck.WRONG_KIND
+    assert wf.check_move("brief", "critique", "inbox", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("brief", "critique", "inbox", "agent") is MoveCheck.WRONG_KIND
     assert wf.check_move("critique", "review", "brief", "dispatcher") is (
         MoveCheck.ALLOWED
     )
-    assert wf.check_move("critique", "review", "brief", "owner") is MoveCheck.WRONG_KIND
+    assert wf.check_move("critique", "review", "brief", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("critique", "review", "brief", "agent") is MoveCheck.WRONG_KIND
     # Owner can pull back, send to waiting, or return from needs-input.
     assert wf.check_move("critique", "brief", "brief", "owner") is MoveCheck.ALLOWED
     assert wf.check_move("review", "waiting", "critique", "owner") is MoveCheck.ALLOWED
@@ -817,7 +898,10 @@ def test_writing_workflow_chained_outcomes_and_transitions() -> None:
         is MoveCheck.ALLOWED
     )
     assert (
-        wf.check_move("scaffold", "red-team", "ideas", "owner") is MoveCheck.WRONG_KIND
+        wf.check_move("scaffold", "red-team", "ideas", "owner") is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("scaffold", "red-team", "ideas", "agent") is MoveCheck.WRONG_KIND
     )
     assert (
         wf.check_move("red-team", "refine", "scaffold", "dispatcher")
@@ -859,6 +943,10 @@ def test_incidents_workflow_transitions_and_outcomes() -> None:
     )
     assert (
         wf.check_move("synthesize", "observe", "active", "owner")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("synthesize", "observe", "active", "agent")
         is MoveCheck.WRONG_KIND
     )
     assert wf.check_move("observe", "audit", "synthesize", "owner") is MoveCheck.ALLOWED
@@ -926,7 +1014,8 @@ def test_projects_workflow_transitions_and_outcomes() -> None:
     assert wf.check_move("planned", "plan", None, "owner") is MoveCheck.ALLOWED
     assert wf.check_move("planned", "plan", None, "dispatcher") is MoveCheck.WRONG_KIND
     assert wf.check_move("plan", "review", "planned", "dispatcher") is MoveCheck.ALLOWED
-    assert wf.check_move("plan", "review", "planned", "owner") is MoveCheck.WRONG_KIND
+    assert wf.check_move("plan", "review", "planned", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("plan", "review", "planned", "agent") is MoveCheck.WRONG_KIND
     assert (
         wf.check_move("plan", "needs-input", "planned", "dispatcher")
         is MoveCheck.ALLOWED
@@ -941,6 +1030,10 @@ def test_projects_workflow_transitions_and_outcomes() -> None:
     )
     assert (
         wf.check_move("check-in", "review", "in-progress", "owner")
+        is MoveCheck.ALLOWED
+    )
+    assert (
+        wf.check_move("check-in", "review", "in-progress", "agent")
         is MoveCheck.WRONG_KIND
     )
     assert (
@@ -996,7 +1089,7 @@ def test_personal_workflow_lanes_and_transitions() -> None:
     ]
     assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == ["done"]
     assert wf.owners == ("owner",)
-    assert wf.dispatchers == ()
+    assert wf.dispatchers == ("dispatcher",)
     assert wf.outcomes == ()
 
     # Owner moves freely between any two distinct lanes.
@@ -1203,3 +1296,73 @@ def test_resolve_skill_runner_exact_then_glob_then_fallback() -> None:
     )
     assert lane_def.resolve_skill_runner("") == ("default-skill", "default-runner")
     assert lane_def.resolve_skill_runner(None) == ("default-skill", "default-runner")
+
+
+def test_minimal_workflow_defaults_and_step2_rules() -> None:
+    wf = parse_workflow(
+        {
+            "start": "inbox",
+            "lanes": [
+                {"slug": "later", "kind": "queue", "display": "rail"},
+                {"slug": "inbox", "kind": "queue"},
+                {"slug": "process", "kind": "agent", "skill": "amy-process"},
+                {"slug": "done", "kind": "done", "display": "rail"},
+            ],
+            "transitions": [{"from": "inbox", "to": "process", "by": ["agent"]}],
+            "outcomes": {"process": {"done": "done"}},
+        }
+    )
+    assert (wf.owners, wf.dispatchers) == (("owner",), ("dispatcher",))
+    assert [lane.name for lane in wf.lanes] == ["later", "inbox", "process", "done"]
+    assert wf.actor_kind("owner") == "owner"
+    assert wf.actor_kind("dispatcher") == "dispatcher"
+    assert wf.actor_kind("agent:x") == "agent"
+
+    # Owner moves freely between any two distinct valid lanes.
+    for lane_from, lane_to in permutations(wf.slugs, 2):
+        assert wf.check_move(lane_from, lane_to, None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("inbox", "inbox", None, "owner") is MoveCheck.NO_TRANSITION
+    assert wf.check_move("inbox", "missing", None, "owner") is MoveCheck.NO_TRANSITION
+
+    # Outcomes imply dispatcher moves even without a transition row.
+    assert wf.check_move("process", "done", None, "dispatcher") is MoveCheck.ALLOWED
+    assert wf.check_move("process", "done", None, "agent") is MoveCheck.WRONG_KIND
+    assert wf.check_move("inbox", "process", None, "agent") is MoveCheck.ALLOWED
+    assert wf.check_move("inbox", "process", None, "dispatcher") is (
+        MoveCheck.WRONG_KIND
+    )
+    assert wf.check_move("later", "process", None, "dispatcher") is (
+        MoveCheck.NO_TRANSITION
+    )
+
+
+def test_partial_actors_default_and_explicit_empty_stays_empty() -> None:
+    only_owner = parse_workflow(
+        {
+            "start": "todo",
+            "lanes": [
+                {"slug": "todo", "kind": "queue"},
+                {"slug": "done", "kind": "done"},
+            ],
+            "actors": {"owner": ["alice"]},
+        }
+    )
+    assert (only_owner.owners, only_owner.dispatchers) == (("alice",), ("dispatcher",))
+    assert workflow_data(only_owner)["actors"] == {"owner": ["alice"]}
+    assert parse_workflow(workflow_data(only_owner)) == only_owner
+
+    opted_out = parse_workflow(
+        {
+            "start": "todo",
+            "lanes": [
+                {"slug": "todo", "kind": "queue"},
+                {"slug": "done", "kind": "done"},
+            ],
+            "actors": {"owner": [], "dispatcher": []},
+        }
+    )
+    assert (opted_out.owners, opted_out.dispatchers) == ((), ())
+    assert opted_out.actor_kind("owner") == "agent"
+    assert opted_out.actor_kind("dispatcher") == "agent"
+    assert workflow_data(opted_out)["actors"] == {"owner": [], "dispatcher": []}
+    assert parse_workflow(workflow_data(opted_out)) == opted_out

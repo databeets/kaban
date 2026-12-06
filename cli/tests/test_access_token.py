@@ -491,7 +491,16 @@ def test_the_token_is_never_printed(
         url = stand_in(replies[outcome]).url
     argv = ["card", "edit", "task-0001", "--title", "X", "--revision", "1"]
     if outcome == "usage":
-        argv = ["card", "edit", "task-0001", "--title", "X"]  # no --revision
+        argv = [
+            "card",
+            "edit",
+            "task-0001",
+            "--title",
+            "X",
+            "--revision",
+            "1",
+            "--latest",
+        ]
     if as_json:
         argv.append("--json")
     result = run(capsys, *argv, url=url, env={**ENV, "KABAN_TOKEN": token})

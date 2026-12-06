@@ -128,7 +128,7 @@ describe("focus and rails", () => {
 
   test("Shift with an arrow into a closed rail does the same", async () => {
     const { user } = await openWith("build", factory, [
-      makeCard({ id: A, board: "build", lane: "land", previous_lane: "verify" }),
+      makeCard({ id: A, board: "build", lane: "needs-input", previous_lane: "verify" }),
     ]);
     card(A).focus();
     await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
@@ -254,6 +254,7 @@ describe("a drag when the workflow changes under it", () => {
     await settle();
     expect(document.querySelector(".slot")).not.toBeNull();
     const none = variant(documentReview, (copy) => {
+      copy.actors = { owner: ["desk"], dispatcher: ["dispatcher"] };
       copy.transitions = [];
     });
     await page.deliver(server.replaceWorkflow("docs", none));

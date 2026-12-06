@@ -380,10 +380,49 @@ def test_left_out_keys_are_filled_in(api: Api) -> None:
             },
         ],
         "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}],
-        "actors": {"owner": [], "dispatcher": []},
+        "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},
         "outcomes": {},
         "aging": {},
     }
+
+    minimal = {
+        "start": "todo",
+        "lanes": [
+            {"slug": "todo", "kind": "queue"},
+            {"slug": "done", "kind": "done"},
+        ],
+    }
+    assert api.board("minimal", minimal).status_code == 201
+    assert api.workflow("minimal").json() == {
+        "start": "todo",
+        "lanes": [
+            {
+                "slug": "todo",
+                "name": "todo",
+                "kind": "queue",
+                "display": "column",
+                "skill": None,
+                "runner": None,
+                "skills_by_type": None,
+            },
+            {
+                "slug": "done",
+                "name": "done",
+                "kind": "done",
+                "display": "column",
+                "skill": None,
+                "runner": None,
+                "skills_by_type": None,
+            },
+        ],
+        "transitions": [],
+        "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},
+        "outcomes": {},
+        "aging": {},
+    }
+    card = api.card("minimal")
+    assert_error(api.move(card, "done", "dispatcher"), 409)
+    assert api.move(card, "done", "owner").status_code == 200
 
 
 def test_a_board_whose_workflow_has_a_lane_done_takes_it(api: Api) -> None:
@@ -602,9 +641,11 @@ def assert_refused_without_effect(
 
 def test_a_move_the_workflow_does_not_list(api: Api) -> None:
     card = docs_with_card(api)
-    assert_refused_without_effect(api, card, "decided", "owner", 409)
+    assert_refused_without_effect(api, card, "decided", "dispatcher", 409)
     read = api.read(card)
     assert (read["lane"], read["revision"]) == ("drafted", 1)
+    moved = api.move(card, "decided", "owner")
+    assert moved.status_code == 200 and moved.json()["lane"] == "decided"
 
 
 def test_wrong_kinds_of_actor(api: Api) -> None:
@@ -633,15 +674,16 @@ def test_a_listed_name_counts_as_its_kind(api: Api) -> None:
 def test_factory_backlog_and_archive_rules(api: Api) -> None:
     api.board("build", factory())
     card = api.walk(api.card("build"), ("propose", "owner"))
-    assert_refused_without_effect(api, card, "approve", "owner", 403)
+    assert_refused_without_effect(api, card, "approve", "agent:helper", 403)
     assert api.move(card, "backlog", "owner").json()["lane"] == "backlog"
     assert api.move(card, "archive", "owner").json()["lane"] == "archive"
     assert api.move(card, "inbox", "owner").json()["lane"] == "inbox"
-    assert_refused_without_effect(api, card, "implement", "owner", 409)
+    assert_refused_without_effect(api, card, "implement", "dispatcher", 409)
     other = api.walk(api.card("build"), ("backlog", "owner"))
-    assert_refused_without_effect(api, other, "propose", "owner", 409)
+    assert_refused_without_effect(api, other, "propose", "dispatcher", 409)
     assert api.move(other, "inbox", "owner").json()["lane"] == "inbox"
     assert_refused_without_effect(api, other, "backlog", "agent:helper", 403)
+    assert api.move(other, "propose", "owner").json()["lane"] == "propose"
 
 
 def test_factory_backwards_moves_allowed_and_forward_skips_refused(api: Api) -> None:
@@ -696,17 +738,21 @@ def test_factory_backwards_moves_allowed_and_forward_skips_refused(api: Api) -> 
         c = api.walk(api.card("build"), ("archive", "owner"))
         assert api.move(c, target, "owner").json()["lane"] == target
 
-    # Enforced refusals
+    # Owner may jump directly between any two valid lanes; non-owners follow rules.
     c_backlog = api.walk(api.card("build"), ("backlog", "owner"))
-    assert_refused_without_effect(api, c_backlog, "propose", "owner", 409)
+    assert_refused_without_effect(api, c_backlog, "propose", "dispatcher", 409)
+    assert api.move(c_backlog, "propose", "owner").json()["lane"] == "propose"
     c_inbox = api.card("build")
-    assert_refused_without_effect(api, c_inbox, "implement", "owner", 409)
+    assert_refused_without_effect(api, c_inbox, "implement", "dispatcher", 409)
+    assert api.move(c_inbox, "implement", "owner").json()["lane"] == "implement"
     c_propose = api.walk(api.card("build"), ("propose", "owner"))
-    assert_refused_without_effect(api, c_propose, "approve", "owner", 403)
+    assert_refused_without_effect(api, c_propose, "approve", "agent:worker", 403)
+    assert api.move(c_propose, "approve", "owner").json()["lane"] == "approve"
     c_needs = api.walk(
         api.card("build"), ("propose", "owner"), ("needs-input", "dispatcher")
     )
-    assert_refused_without_effect(api, c_needs, "implement", "owner", 409)
+    assert_refused_without_effect(api, c_needs, "implement", "dispatcher", 409)
+    assert api.move(c_needs, "implement", "owner").json()["lane"] == "implement"
 
 
 def test_needs_input_goes_back_where_it_came_from(api: Api) -> None:
@@ -714,7 +760,6 @@ def test_needs_input_goes_back_where_it_came_from(api: Api) -> None:
     card = api.walk(
         api.card("build"), ("propose", "owner"), ("needs-input", "dispatcher")
     )
-    assert_refused_without_effect(api, card, "implement", "owner", 409)
     assert_refused_without_effect(api, card, "propose", "dispatcher", 403)
     response = api.move(card, "propose", "owner")
     assert response.status_code == 200 and response.json()["lane"] == "propose"
@@ -781,7 +826,9 @@ def test_new_rules_apply_at_once(api: Api) -> None:
     make_board(api.client)
     card = api.card("alpha")
     api.replace("alpha", factory())
-    assert_refused_without_effect(api, card, "verify", "owner", 409)
+    assert_refused_without_effect(api, card, "verify", "dispatcher", 409)
+    moved = api.move(card, "verify", "owner")
+    assert moved.status_code == 200 and moved.json()["lane"] == "verify"
 
 
 def test_invalid_replacement(api: Api) -> None:
@@ -1050,10 +1097,10 @@ def test_openapi_describes_the_workflow_routes(api: Api) -> None:
         "outcomes",
         "aging",
     }
-    assert set(request_form["required"]) == {"start", "lanes", "transitions"}
+    assert set(request_form["required"]) == {"start", "lanes"}
     assert "from" in body["$defs"]["TransitionIn"]["properties"]
     assert set(body["$defs"]["LaneIn"]["properties"]) == LANE_KEYS
-    assert set(body["$defs"]["LaneIn"]["required"]) == {"slug", "name", "kind"}
+    assert set(body["$defs"]["LaneIn"]["required"]) == {"slug", "kind"}
     # The full form, as the answer of GET and of a successful PUT.
     for operation in (item["get"], put):
         answer = operation["responses"]["200"]["content"]["application/json"]

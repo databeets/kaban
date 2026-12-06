@@ -14,6 +14,7 @@ from kaban.models import InvalidValue, StoreError
 from kaban.sqlite_store import DB_FILE, SqliteStore
 from kaban.workflow import (
     DEFAULT_WORKFLOW,
+    MoveCheck,
     parse_workflow,
     workflow_data,
     workflow_json,
@@ -85,9 +86,36 @@ def test_outcomes_for_a_lane_that_is_not_an_agent_lane() -> None:
     assert "outcomes.nosuch" in refusal(factory_with({"nosuch": {"done": "approve"}}))
 
 
-def test_target_the_dispatcher_may_not_move_to() -> None:
-    message = refusal(factory_with({"propose": {"done": "implement"}}))
-    assert "outcomes.propose.done" in message
+def test_outcomes_imply_dispatcher_moves_without_transitions() -> None:
+    data = {
+        "start": "inbox",
+        "lanes": [
+            {"slug": "inbox", "kind": "queue"},
+            {"slug": "propose", "kind": "agent"},
+            {"slug": "implement", "kind": "agent"},
+            {"slug": "needs-input", "kind": "gate"},
+            {"slug": "done", "kind": "done"},
+        ],
+        "outcomes": {
+            "propose": {
+                "done": "implement",
+                "needs-input": "needs-input",
+                "failed": "needs-input",
+            }
+        },
+    }
+    wf = parse_workflow(data)
+    assert (
+        wf.check_move("propose", "implement", None, "dispatcher") is MoveCheck.ALLOWED
+    )
+    assert wf.check_move("propose", "needs-input", None, "dispatcher") is (
+        MoveCheck.ALLOWED
+    )
+    assert wf.check_move("propose", "implement", None, "agent") is MoveCheck.WRONG_KIND
+    assert wf.check_move("propose", "implement", None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("propose", "done", None, "dispatcher") is (
+        MoveCheck.NO_TRANSITION
+    )
 
 
 @pytest.mark.parametrize(
@@ -106,20 +134,24 @@ def test_refused_outcomes_name_their_path(outcomes: Any, path: str) -> None:
     assert path in refusal(factory_with(outcomes))
 
 
-def test_a_target_allowed_only_through_previous_is_refused() -> None:
+def test_target_without_previous_is_allowed_and_implies_dispatcher_move() -> None:
     data = factory()
-    # needs-input is an agent lane here, whose only dispatcher way out is "@previous".
     next(lane for lane in data["lanes"] if lane["slug"] == "needs-input")["kind"] = (
         "agent"
     )
-    previous = next(
+    data["transitions"] = [
         row
         for row in data["transitions"]
-        if (row["from"], row["to"]) == ("needs-input", "@previous")
-    )
-    previous["by"] = ["owner", "dispatcher"]
+        if (row["from"], row["to"]) != ("needs-input", "propose")
+    ]
     data["outcomes"] = {"needs-input": {"done": "propose"}}
-    assert "outcomes.needs-input.done" in refusal(data)
+    wf = parse_workflow(data)
+    assert wf.check_move("needs-input", "propose", None, "dispatcher") is (
+        MoveCheck.ALLOWED
+    )
+    assert wf.check_move("needs-input", "propose", None, "agent") is (
+        MoveCheck.WRONG_KIND
+    )
 
 
 def test_document_review_outcomes() -> None:
@@ -128,8 +160,10 @@ def test_document_review_outcomes() -> None:
     assert workflow_json(parse_workflow(data))["outcomes"] == {
         "revising": {"done": "awaiting-decision", "needs-input": None, "failed": None}
     }
-    data["outcomes"] = {"revising": {"done": "decided"}}  # owner only
-    assert "outcomes.revising.done" in refusal(data)
+    data["outcomes"] = {"revising": {"done": "decided"}}
+    wf = parse_workflow(data)
+    assert wf.check_move("revising", "decided", None, "dispatcher") is MoveCheck.ALLOWED
+    assert wf.check_move("revising", "decided", None, "agent") is MoveCheck.WRONG_KIND
 
 
 def test_no_outcomes_is_an_empty_mapping() -> None:
@@ -151,8 +185,15 @@ def test_request_form_round_trip_with_outcomes() -> None:
 
 def test_request_form_without_outcomes_is_as_before() -> None:
     review = parse_workflow(document_review())
-    assert list(workflow_data(review)) == ["start", "lanes", "transitions", "actors"]
+    assert list(workflow_data(review)) == ["start", "lanes", "transitions"]
     assert list(workflow_data(DEFAULT_WORKFLOW)) == [
+        "start",
+        "lanes",
+        "transitions",
+    ]
+    custom_actors = document_review()
+    custom_actors["actors"] = {"owner": ["desk"], "dispatcher": ["dispatcher"]}
+    assert list(workflow_data(parse_workflow(custom_actors))) == [
         "start",
         "lanes",
         "transitions",
@@ -210,7 +251,7 @@ def test_api_outcomes_returned_as_given(client: TestClient) -> None:
     [
         ("build", factory_with({"approve": {"done": "implement"}}), "outcomes.approve"),
         ("build", factory_with({"propose": {"finished": "approve"}}), "finished"),
-        ("build", factory_with({"propose": {"done": "implement"}}), "propose.done"),
+        ("build", factory_with({"propose": {"done": "propose"}}), "propose.done"),
         ("docs", {**document_review(), "outcomes": REVIEW_TO_NO_LANE}, "revising.done"),
     ],
 )  # fmt: skip

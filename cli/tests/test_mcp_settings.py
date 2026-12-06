@@ -97,11 +97,16 @@ def test_empty_card_and_run_count_as_unset() -> None:
 
 
 @pytest.mark.parametrize("actor", [None, ""])
-def test_no_actor_and_no_token(actor: str | None) -> None:
+def test_no_actor_and_no_token_defaults_to_owner(actor: str | None) -> None:
     env = {"KABAN_BOARD": "alpha"}
     if actor is not None:
         env["KABAN_ACTOR"] = actor
-    assert "actor" in refused(env)
+    made = session(env)
+    assert made.actor == "owner" and made.token is None
+
+
+def test_explicit_blank_actor_flag_is_refused() -> None:
+    assert "actor" in refused({"KABAN_BOARD": "alpha"}, actor="")
 
 
 def test_a_token_is_enough() -> None:

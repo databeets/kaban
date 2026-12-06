@@ -125,7 +125,7 @@ def test_card_move_json_is_the_body(
     assert json.loads(result.out) == moved
 
 
-def test_card_move_without_an_actor_sends_nothing(
+def test_card_move_without_an_actor_defaults_to_owner(
     capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
 ) -> None:
     server = stand_in(Reply(200, card()))
@@ -135,6 +135,25 @@ def test_card_move_without_an_actor_sends_nothing(
         "move",
         "task-0001",
         "propose",
+        url=server.url,
+        env={"KABAN_BOARD": "alpha"},
+    )
+    assert result.code == 0
+    assert server.seen[0].json() == {"lane": "propose", "actor": "owner"}
+
+
+def test_card_move_with_empty_actor_flag_sends_nothing(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(Reply(200, card()))
+    result = run(
+        capsys,
+        "card",
+        "move",
+        "task-0001",
+        "propose",
+        "--actor",
+        "",
         url=server.url,
         env={"KABAN_BOARD": "alpha"},
     )

@@ -519,9 +519,13 @@ describe("decisions in the list", () => {
       `Move ${A} to Inbox`,
       `Move ${A} to Propose`,
       `Move ${A} to Implement`,
+      `Move ${A} to Verify`,
+      `Move ${A} to Land`,
+      `Move ${A} to Needs input`,
       `Move ${A} to Archive`,
     ]);
     expect(moveButtons(entryIn("Waiting on me", F), F)).toEqual([
+      `Move ${F} to Drafted`,
       `Move ${F} to Open for comment`,
       `Move ${F} to Revising`,
       `Move ${F} to Decided`,
@@ -530,6 +534,10 @@ describe("decisions in the list", () => {
       `Move ${N} to Backlog`,
       `Move ${N} to Inbox`,
       `Move ${N} to Propose`,
+      `Move ${N} to Approve`,
+      `Move ${N} to Implement`,
+      `Move ${N} to Verify`,
+      `Move ${N} to Land`,
       `Move ${N} to Archive`,
     ]);
     expect(moveButtons(entryIn("Waiting on the outside", E), E)).toEqual([]);

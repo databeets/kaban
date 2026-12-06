@@ -170,30 +170,47 @@ describe("count texts", () => {
 });
 
 describe("allowedOf", () => {
-  test("follows the workflow for the app's kind", () => {
+  test("allows the owner to move to every other lane on document-review", () => {
     const view = viewOf(documentReview, [
       makeCard({ id: "task-0001", lane: "drafted" }),
       makeCard({ id: "task-0002", lane: "revising" }),
       makeCard({ id: "task-0003", lane: "awaiting-decision" }),
     ]);
-    expect(view.allowedOf("task-0001")).toEqual(["open-for-comment"]);
-    expect(view.allowedOf("task-0002")).toEqual([]);
-    expect(view.allowedOf("task-0003")).toEqual(["open-for-comment", "revising", "decided"]);
+    expect(view.allowedOf("task-0001")).toEqual([
+      "open-for-comment",
+      "revising",
+      "awaiting-decision",
+      "decided",
+    ]);
+    expect(view.allowedOf("task-0002")).toEqual([
+      "drafted",
+      "open-for-comment",
+      "awaiting-decision",
+      "decided",
+    ]);
+    expect(view.allowedOf("task-0003")).toEqual([
+      "drafted",
+      "open-for-comment",
+      "revising",
+      "decided",
+    ]);
   });
 
-  test("the way back uses previous_lane", () => {
-    const view = viewOf(factory, [
+  test("the way back uses previous_lane for non-owner actors", () => {
+    const asDispatcher = {
+      ...factory,
+      actors: { owner: ["desk"], dispatcher: ["owner"] },
+      transitions: [
+        ...factory.transitions,
+        { from: "needs-input", to: "@previous" as const, by: ["dispatcher" as const] },
+      ],
+    };
+    const view = viewOf(asDispatcher, [
       makeCard({ id: "task-0001", lane: "needs-input", previous_lane: "implement" }),
       makeCard({ id: "task-0002", lane: "needs-input" }),
     ]);
-    expect(view.allowedOf("task-0001")).toEqual([
-      "backlog",
-      "inbox",
-      "propose",
-      "implement",
-      "archive",
-    ]);
-    expect(view.allowedOf("task-0002")).toEqual(["backlog", "inbox", "propose", "archive"]);
+    expect(view.allowedOf("task-0001")).toEqual(["implement"]);
+    expect(view.allowedOf("task-0002")).toEqual([]);
   });
 
   test("a card being moved, an unknown card and a card in an unknown lane have none", () => {

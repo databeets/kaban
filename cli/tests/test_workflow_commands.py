@@ -242,20 +242,21 @@ def test_replace_without_a_source_is_usage_naming_both(
     assert server.seen == []
 
 
-def test_replace_needs_a_board_and_an_actor_before_anything_else(
+def test_replace_needs_a_board_and_valid_actor_before_anything_else(
     capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
 ) -> None:
     server = stand_in(Reply(200, DEFAULT))
     base = ("workflow", "replace", "--example", "factory")
     no_board = run(capsys, *base, url=server.url, env={"KABAN_ACTOR": "owner"})
-    no_actor = run(capsys, *base, url=server.url, env={"KABAN_BOARD": "alpha"})
-    empty = run(
+    empty_flag = run(
         capsys,
         *base,
+        "--actor",
+        "",
         url=server.url,
-        env={"KABAN_BOARD": "alpha", "KABAN_ACTOR": ""},
+        env={"KABAN_BOARD": "alpha"},
     )
-    for result in (no_board, no_actor, empty):
+    for result in (no_board, empty_flag):
         assert (result.code, result.out) == (2, "") and result.err != ""
     # A missing setting is reported before the source is looked at.
     unreadable = run(
@@ -265,10 +266,15 @@ def test_replace_needs_a_board_and_an_actor_before_anything_else(
         "--workflow-file",
         "/no/such/file",
         url=server.url,
-        env={"KABAN_BOARD": "alpha"},
+        env={"KABAN_ACTOR": "owner"},
     )
-    assert unreadable.code == 2 and "actor" in unreadable.err.lower()
+    assert unreadable.code == 2 and "board" in unreadable.err.lower()
     assert server.seen == []
+    # Omitted or empty env actor defaults to owner.
+    for env in ({"KABAN_BOARD": "alpha"}, {"KABAN_BOARD": "alpha", "KABAN_ACTOR": ""}):
+        server.seen.clear()
+        ok = run(capsys, *base, url=server.url, env=env)
+        assert ok.code == 0 and server.seen[0].json()["actor"] == "owner"
 
 
 def test_the_actor_flag_wins_for_a_replacement(
@@ -777,11 +783,13 @@ def test_create_refuses_the_same_sources_before_any_request(
     assert server.seen == []
 
 
-def test_create_needs_the_actor_before_the_source_is_read(
+def test_create_needs_valid_actor_before_the_source_is_read(
     capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
 ) -> None:
     server = stand_in(Reply(201, BOARD_ALPHA))
-    result = create(capsys, server, "--workflow-file", "/no/such", env={})
+    result = create(
+        capsys, server, "--actor", "", "--workflow-file", "/no/such", env={}
+    )
     assert result.code == 2 and "actor" in result.err.lower()
     assert server.seen == []
 

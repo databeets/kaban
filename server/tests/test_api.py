@@ -372,7 +372,7 @@ def test_openapi_lists_routes_without_422(client: TestClient) -> None:
     response = client.get("/api/openapi.json")
     assert response.status_code == 200
     schema = response.json()
-    assert schema["info"]["version"] == "0.4.0"
+    assert schema["info"]["version"] == "0.5.0"
     assert set(schema["paths"]) == {
         "/api/v1/boards",
         "/api/v1/boards/{board}",

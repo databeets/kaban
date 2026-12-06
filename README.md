@@ -7,7 +7,7 @@ Stack: Python (`uv`) for the server, CLI/MCP client, and E2E suite; React, TypeS
 ## Highlights
 
 - **SQLite WAL storage (`kaban.db`, schema v3)**: boards, workflows, cards (including ETA metadata), dependencies, comments, runs, and recent SSE events live in a single WAL-mode SQLite database inside `KABAN_DATA_DIR`, with automatic v1/v2 → v3 migration on startup.
-- **Pluggable per-board workflows**: custom lanes (`queue`, `agent`, `gate`, `waiting`, `done`), `column`/`rail` displays, role-scoped transitions (including `"@previous"` and owner backwards moves), run outcomes, and aging limits. Ships with `factory`, `document-review`, `amy`, `reviews`, `writing`, `incidents`, `projects`, and `personal` examples; boards without a workflow get an 8-lane default.
+- **Pluggable per-board workflows**: custom lanes (`queue`, `agent`, `gate`, `waiting`, `done`), `column`/`rail` displays, role-scoped transitions (including `"@previous"`, with `owner` allowed to move a card between any two distinct lanes regardless of `transitions`), run outcomes, and aging limits. Ships with `factory`, `document-review`, `amy`, `reviews`, `writing`, `incidents`, `projects`, and `personal` examples; boards without a workflow get an 8-lane default.
 - **HTTP API + live SSE stream**: `/api/v1` REST endpoints plus `/api/v1/events/stream` emitting `card.moved`, `card.updated`, `card.commented`, `card.eta`, `workflow.replaced`, `run.changed`, `board.deleted`, and `stream.ping` (with SQLite-backed replay).
 - **Comments, runs, ETA, and cross-board Overview**: `question`/`answer` comment threads, agent run claims/reports, `PUT .../eta` tracking (`on-track`, `delayed`, `stuck`, `queued`), and `GET /api/v1/overview` surfacing `waiting-on-me`, `agents-working`, `waiting-outside`, `stuck` (including `run-stalled`), and `recently-done`.
 - **Web UI, CLI, MCP server, and E2E suite**: single-page React + Vite app in `web/` (served directly by `kaban-server` via `KABAN_WEB_DIR`), CLI (`kaban`) and MCP server (`kaban mcp`) in `cli/`, and Playwright + MCP SDK end-to-end checks in `e2e/`.
@@ -43,13 +43,13 @@ KABAN_DATA_DIR=/absolute/path/to/data uv run --project server kaban-server
 
 The server's command was renamed from `kaban` to `kaban-server`: the plain name `kaban` now belongs to the command-line client.
 
-Settings (`KABAN_*` environment variables override `[server]` in `~/.config/databeets/config.toml`, unless `KABAN_NO_CONFIG=1` is set):
+Settings (`KABAN_*` environment variables override `[server]` in `~/.config/databeets/config.toml`, unless `KABAN_NO_CONFIG=1` is set; for the port, a top-level loopback `url` in `config.toml` such as `http://127.0.0.1:4199` sets the server port when `KABAN_PORT` and `[server].port` are unset):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KABAN_DATA_DIR` | `./data` | Directory holding `kaban.db` (and its WAL/SHM sidecars and `.kaban.lock`). Created if missing. |
 | `KABAN_STORAGE` | `sqlite` | Storage backend. `sqlite` is the only one. |
-| `KABAN_PORT` | `4180` | TCP port, 1 to 65535. |
+| `KABAN_PORT` | `4180` | TCP port, 1 to 65535 (falls back to `[server].port`, then the port of a top-level loopback `url` in `config.toml` such as `http://127.0.0.1:4199`, then `4180`). |
 | `KABAN_WEB_DIR` | unset (no app) | Folder of built web app files to serve outside the API. Must exist, hold an `index.html` and not overlap `KABAN_DATA_DIR`. A relative path is taken from the working directory (or relative to `config.toml` when configured there). |
 | `KABAN_TOKENS_FILE` | unset (identity off) | The tokens file. Set (or configured via `[server].tokens_file`), actor identity is on and every write needs an access token (see "Actor identity"). Must be a valid tokens file outside `KABAN_DATA_DIR` and `KABAN_WEB_DIR`. |
 | `KABAN_CONFIG` | unset (`~/.config/databeets/config.toml`) | Explicit path to `config.toml` (else `DATABEETS_CONFIG`, `XDG_CONFIG_HOME/databeets/config.toml`, or `~/.config/databeets/config.toml`). |
@@ -148,7 +148,7 @@ A card's comments are stored in the `comments` table of `kaban.db` (`id`, `kind`
 
 ### Board workflows
 
-Every board has one workflow: its lanes in board order (each with a `slug`, a `name`, a `kind` of `queue`, `agent`, `gate`, `waiting` or `done`, and a `display` of `column` or `rail`), the `start` lane new cards are created in, the `transitions` (allowed moves) and who may make each, and the `actors` names that count as `owner` or `dispatcher`. Every other actor name counts as `agent`. A board created without a workflow has the default one, which allows every move to every actor, so it behaves as boards always have.
+Every board has one workflow: its lanes in board order (each with a `slug`, an optional `name` defaulting to `slug`, a `kind` of `queue`, `agent`, `gate`, `waiting` or `done`, an optional `display` of `column` or `rail` defaulting to `column`, and optional `skill`, `runner`, plus `skills_by_type` on `agent` lanes for per-card-`type` skill/runner routing by exact match or glob), the `start` lane new cards are created in, optional `transitions` (allowed moves for non-owners, defaulting to `[]`) and who may make each, and optional `actors` names that count as `owner` or `dispatcher` (defaulting to `owner: ["owner"]` and `dispatcher: ["dispatcher"]`). Every other actor name counts as `agent`. An `owner` may move a card between any two distinct lanes of the workflow regardless of `transitions`. A board created without a workflow has the default one, which allows every move to every actor, so it behaves as boards always have.
 
 Eight examples are in `examples/workflows/`: `factory.yaml`, `document-review.yaml`, `amy.yaml`, `reviews.yaml`, `writing.yaml`, `incidents.yaml`, `projects.yaml`, and `personal.yaml`. With the command-line client (see "Command-line client") one command creates a board with one, and a later `kaban workflow show` and `kaban workflow replace` read and change it:
 
@@ -163,7 +163,7 @@ WORKFLOW=$(uv run --project server python -c 'import json, sys, yaml; print(json
 curl -X POST localhost:4180/api/v1/boards -H 'Content-Type: application/json' -d "{\"key\":\"docs\",\"name\":\"Design reviews\",\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
 ```
 
-Read a board's workflow, always with every key (`display` defaults to `column`, an unset `skill` or `runner` is `null`):
+Read a board's workflow, always with every key (`name` defaults to `slug`, `display` defaults to `column`, an unset `skill`, `runner` or `skills_by_type` is `null`, `transitions` defaults to `[]`, and `actors` defaults to `{"owner": ["owner"], "dispatcher": ["dispatcher"]}`):
 
 ```
 curl localhost:4180/api/v1/boards/docs/workflow
@@ -177,7 +177,7 @@ curl -X PUT localhost:4180/api/v1/boards/docs/workflow -H 'Content-Type: applica
 
 A replacement that changes something emits one `workflow.replaced` event (it names the board and the actor, not the definition, so a client reads the workflow again). One that changes nothing answers 200 and writes nothing.
 
-A transition is `{"from": <lane or "*">, "to": <lane, "*" or "@previous">, "by": [<kinds>]}`. `"*"` means every lane, and `"@previous"` means the lane the card was in before its current one, which every card carries as `previous_lane`. A move to the card's current lane is not a transition: it always answers 200 and changes nothing.
+A transition is `{"from": <lane or "*">, "to": <lane, "*" or "@previous">, "by": [<kinds>]}`. `"*"` means every lane, and `"@previous"` means the lane the card was in before its current one, which every card carries as `previous_lane`. An `owner` may always move a card between any two distinct lanes of the workflow regardless of `transitions`, and any target listed under an `agent` lane's `outcomes` automatically implies an allowed `dispatcher` move from that lane. A move to the card's current lane is not a transition: it always answers 200 and changes nothing.
 
 Refusals:
 
@@ -185,7 +185,7 @@ Refusals:
 | --- | --- |
 | 400 | The definition breaks a rule, or a move or a `?lane=` filter names a lane the board does not have. |
 | 403 | A move the workflow allows, but not to the actor's kind; or a replacement by an actor who does not count as `owner` under the board's current workflow. |
-| 409 | A move no transition allows from the card's lane. A replacement that would remove lanes that still hold cards: the body is `{"error": ..., "lanes": [...]}`, with those lanes in board order. |
+| 409 | For a `dispatcher` or `agent`, a move no transition (or `outcomes` entry for `dispatcher`) allows from the card's lane. A replacement that would remove lanes that still hold cards: the body is `{"error": ..., "lanes": [...]}`, with those lanes in board order. |
 
 Actor kinds guard against mistakes, such as an agent moving its own card through a gate. With actor identity off, the default, they do not guard against a client that gives a false name: the `actor` is whatever the client sends. With identity on, the name the workflow judges is the one the access token proves (see "Actor identity").
 
@@ -193,7 +193,7 @@ Each board's workflow is stored in `kaban.db` (a board created without a custom 
 
 #### Outcomes
 
-A workflow may name, for each lane of kind `agent`, the lane a card goes to after each outcome of a run (see "Runs"): `done`, `needs-input` and `failed`. Each target must be another lane of the workflow, and a move from the agent lane to it must be one the transitions allow a `dispatcher` (a `"@previous"` row does not count). The server stores, checks and returns outcomes and never acts on them: the dispatcher reads them and makes the move. `GET .../workflow` always has `outcomes`, `{}` when there are none, and every listed lane with all three keys, `null` where unset. In a request or YAML file, `outcomes`, a lane's entry and each outcome may be left out.
+A workflow may name, for each lane of kind `agent`, the lane a card goes to after each outcome of a run (see "Runs"): `done`, `needs-input` and `failed`. Each target must be another lane of the workflow, and automatically implies an allowed `dispatcher` move from the `agent` lane to that target (no duplicate `transitions` row is needed). The server stores, checks and returns outcomes and never acts on them: the dispatcher reads them and makes the move. `GET .../workflow` always has `outcomes`, `{}` when there are none, and every listed lane with all three keys, `null` where unset. In a request or YAML file, `outcomes`, a lane's entry and each outcome may be left out.
 
 The 9-lane `factory` example (`examples/workflows/factory.yaml` — `Backlog` rail, `Inbox`, `Propose`, `Approve`, `Implement`, `Verify`, `Land`, `Needs input`, `Archive` rail) defines outcomes for its three agent lanes (`propose`, `implement`, and `land`); `document-review.yaml` has none:
 
@@ -485,7 +485,7 @@ Settings follow strict precedence: CLI flag > `KABAN_*` environment variable > `
 | --- | --- | --- | --- |
 | Server address | `--url` | `KABAN_URL`, `KABAN_PORT`, `[client].url`, `[client].port`, top-level `url` | `http://127.0.0.1:4180` |
 | Board | `--board`, `-b` | `KABAN_BOARD`, `[client].board` | none: card commands refuse |
-| Actor | `--actor` | `KABAN_ACTOR`, `[client].actor` | none: every write refuses (use `owner`, or `agent:<name>`), unless an access token is set |
+| Actor | `--actor` | `KABAN_ACTOR`, `[client].actor` | `owner` (when `--actor`, `KABAN_ACTOR`, `[client].actor`, and token are all unset) |
 | Access token | none | `KABAN_TOKEN`, `KABAN_TOKEN_FILE`, `KABAN_TOKEN_REF`, `[client].token_ref` | none |
 | Output | `--json` | none | readable text |
 
@@ -507,7 +507,7 @@ export KABAN_TOKEN_FILE=~/.config/kaban/owner-cli-token
 
 Prefer `kaban auth login` / `KABAN_TOKEN_REF` or `KABAN_TOKEN_FILE`. Do not type a real token into an `export KABAN_TOKEN=...` line: the shell keeps it in its history file. `KABAN_TOKEN` is meant for a harness that sets the environment itself.
 
-The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `board delete`, `card add`, `card edit`, `card eta`, `card move`, `card comment`, `workflow replace`, `run claim`, `run start`, `run report`) and on `whoami`; reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
+The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `board delete`, `card add`, `card edit`, `card eta`, `card move`, `card comment`, `workflow replace`, `run claim`, `run start`, `run report`) and on `whoami`; reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor`, `KABAN_ACTOR`, and `[client].actor` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). Without a token, `--actor`, `KABAN_ACTOR`, and `[client].actor` also default to `owner`. A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
 
 Commands, with the board and actor taken from the settings above (examples are for a server on port 4180):
 
@@ -539,7 +539,7 @@ kaban workflow show --board docs > docs.yaml   # the board's workflow as an edit
 kaban workflow replace --board docs --workflow-file docs.yaml   # board and lane slugs
 ```
 
-`card show` prints one `name: value` line for each of the 18 card fields (`-` for one that is not set), then an empty line and the whole body. Line feeds and tabs in the body are kept, other control characters are escaped as everywhere in text output; a card with no body prints the field lines only:
+`card show` prints one `name: value` line for each of the 21 card fields (`-` for one that is not set; plus a `children:` line when child cards exist), then an empty line and the whole body. Line feeds and tabs in the body are kept, other control characters are escaped as everywhere in text output; a card with no body prints the field lines only:
 
 ```
 id: task-0001
@@ -556,6 +556,9 @@ change: -
 depends_on: -
 ai_budget_usd: -
 external_ref: -
+start_date: -
+due_date: -
+parent_id: -
 revision: 4
 lane_revision: 3
 created: 2026-11-28T09:00:00Z
@@ -574,7 +577,7 @@ c2  2026-11-28T10:12:03Z  owner  answer  answers c1
   Use files.
 ```
 
-`card edit` changes only the fields it is given: `--title`, the field options of `card add`, `--body` or `--body-file` (a path, or `-` for standard input), and `--clear <field>`, repeatable, which empties an optional field (`goal`, `depends-on`, `ai-budget-usd`, `external-ref`, and the others of the field options; `_` may stand for `-`). Title and body cannot be cleared, and a field cannot be set and cleared in one command. Empty contents from `--body-file` are refused (an empty pipe would otherwise wipe a card's text); to empty a body on purpose, use `--body ""`. Every edit must say what it is based on, with exactly one of `--revision N` (refused with exit code 5 if the card is no longer at revision N) and `--latest` (the client reads the card and then writes). **`--latest` is checked only against a change between the client's own read and its write**, so an agent that read a card, decided, and then edits passes the revision it read with `--revision`, never `--latest`. An edit that changes nothing succeeds and says `unchanged`; the text line otherwise is the id, the lane and `revision <n>`. `card move` takes an optional `--revision N` in the same way, and `--lane-revision N` (see the `run` commands below).
+`card edit` changes only the fields it is given: `--title`, the field options of `card add`, `--body` or `--body-file` (a path, or `-` for standard input), and `--clear <field>`, repeatable, which empties an optional field (`goal`, `depends-on`, `ai-budget-usd`, `external-ref`, `start-date`, `due-date`, `parent-id`, and the others of the field options; `_` may stand for `-`). Title and body cannot be cleared, and a field cannot be set and cleared in one command. Empty contents from `--body-file` are refused (an empty pipe would otherwise wipe a card's text); to empty a body on purpose, use `--body ""`. An edit may specify `--revision N` (refused with exit code 5 if the card is no longer at revision N) or `--latest` (cannot be combined with `--revision`; the client reads the card and then writes); when neither `--revision` nor `--latest` is given, it behaves like `--latest` and applies to the latest revision. **Omitting `--revision` (or passing `--latest`) is checked only against a change between the client's own read and its write**, so an agent that read a card, decided, and then edits should pass the revision it read with `--revision`. An edit that changes nothing succeeds and says `unchanged`; the text line otherwise is the id, the lane and `revision <n>`. `card move` takes an optional `--revision N` in the same way, and `--lane-revision N` (see the `run` commands below).
 
 A conflict (exit code 5) from a stale revision carries the card as it is now: with `--json` the error object on standard error has a third key, `card`, holding the card as the server sent it, so a script can merge and retry; in text the line ends with `(the card is now at revision 4)`.
 
@@ -583,7 +586,7 @@ $ kaban card edit task-0001 --title "Late" --revision 1 --json
 {"error":"...","status":409,"card":{"id":"task-0001","title":"Fix the login form","revision":4, ...}}
 ```
 
-`card add` also takes `--goal`, `--source`, `--repo`, `--change`, `--external-ref`, `--ai-budget-usd` and a repeatable `--depends-on`. Lane names are accepted in any letter case with `_` or a space for `-`, so `needs_input` and `"Needs input"` both mean `needs-input`; the server judges the result. `watch` prints a line for each edit too: the same first three columns as a move (time, board, card), then `updated` where a move has its old lane, then the lane, the actor and the changed field names joined by `,`; `cut -f5` is the lane for both. With `--json` it prints each event as received, so a script that read only moves must now branch on `kind` (`card.moved` or `card.updated`). `watch` prints a comment as the time, board and card, `commented` where a move has its old lane, the comment's id and kind, `answers <id>` for an answer (`-` otherwise) and the actor; with `--json`, `kind` is `card.commented`. `card wait` still ends only on a move. `watch` follows one board (`--board` or `KABAN_BOARD`) unless `--all-boards` is given, and ends with exit code 3 when the connection is lost, because the stream has no replay: restart it and read the card list again.
+`card add` also takes `--goal`, `--source`, `--repo`, `--change`, `--external-ref`, `--ai-budget-usd`, `--start-date`, `--due-date`, `--parent-id` and a repeatable `--depends-on`. Lane names are accepted in any letter case with `_` or a space for `-`, so `needs_input` and `"Needs input"` both mean `needs-input`; the server judges the result. `watch` prints a line for each edit too: the same first three columns as a move (time, board, card), then `updated` where a move has its old lane, then the lane, the actor and the changed field names joined by `,`; `cut -f5` is the lane for both. With `--json` it prints each event as received, so a script that read only moves must now branch on `kind` (`card.moved` or `card.updated`). `watch` prints a comment as the time, board and card, `commented` where a move has its old lane, the comment's id and kind, `answers <id>` for an answer (`-` otherwise) and the actor; with `--json`, `kind` is `card.commented`. `card wait` still ends only on a move. `watch` follows one board (`--board` or `KABAN_BOARD`) unless `--all-boards` is given, and ends with exit code 3 when the connection is lost, because the stream has no replay: restart it and read the card list again.
 
 #### Workflows from the command line
 
@@ -690,12 +693,12 @@ Without installing, the command is `uv run --project <checkout>/cli kaban mcp`.
 | All boards | `--all-boards` | none | not with `--board`; `KABAN_BOARD` is ignored |
 | Card | `--card` | `KABAN_CARD` | the default card; one board only |
 | Run | `--run` | `KABAN_RUN` | the default run; needs a card |
-| Actor | `--actor` | `KABAN_ACTOR` | needed, unless a token is set |
+| Actor | `--actor` | `KABAN_ACTOR`, `[client].actor` | defaults to `owner` when unset and no token is set |
 | Token | none | `KABAN_TOKEN`, `KABAN_TOKEN_FILE`, `KABAN_TOKEN_REF` | read and checked at start; sent on writes and on `whoami` only |
 
 Scope: a session started with a board reaches that board only, and its tools take no board argument. With `--all-boards` every card tool takes a required `board`, and `list_boards` and `overview` are offered too. A card and run setting are defaults, not limits: the tools' `card` and `run` arguments become optional, and a card the model names wins. No tool takes an actor: every write is made as the session's actor, or with only a token as the token's actor.
 
-The tools, in this order: `whoami`, `list_boards` (all boards), `list_cards`, `show_card`, `create_card`, `edit_card` (needs the `revision` read), `move_card`, `allowed_moves`, `list_comments`, `add_comment`, `ask_question`, `answer_question`, `list_runs`, `show_run`, `start_run`, `report_run` and `overview` (all boards). A success carries the API's answer as `structuredContent` and the same JSON as text. Every refusal, by the server or by the program's own check of the arguments, is a tool result with `isError` true and `{"error", "status", "hint"}` (plus `card` for a conflict that carries one), never a protocol error; `status` is `null` when there was no HTTP answer or the program refused the arguments. Text from the board reaches the model only inside JSON strings, with the escaped set (control, direction and invisible format characters) written as `\uXXXX` escapes, and a lone surrogate from the server replaced by U+FFFD. All the requests of one tool call share one 10-second limit, and an answer of the server larger than 4 MiB is not read (a tool error). At most 10 tool calls a second are started; more are tool errors that say to wait.
+The tools, in this order: `whoami`, `list_boards` (all boards), `list_cards`, `show_card`, `create_card`, `edit_card` (takes optional `revision` for optimistic concurrency; omitting it applies to the latest revision), `move_card`, `allowed_moves`, `list_comments`, `add_comment`, `ask_question`, `answer_question`, `list_runs`, `show_run`, `start_run`, `report_run` and `overview` (all boards). A success carries the API's answer as `structuredContent` and the same JSON as text. Every refusal, by the server or by the program's own check of the arguments, is a tool result with `isError` true and `{"error", "status", "hint"}` (plus `card` for a conflict that carries one), never a protocol error; `status` is `null` when there was no HTTP answer or the program refused the arguments. Text from the board reaches the model only inside JSON strings, with the escaped set (control, direction and invisible format characters) written as `\uXXXX` escapes, and a lone surrogate from the server replaced by U+FFFD. All the requests of one tool call share one 10-second limit, and an answer of the server larger than 4 MiB is not read (a tool error). At most 10 tool calls a second are started; more are tool errors that say to wait.
 
 The protocol: revision `2026-07-28` (no handshake; every request carries its version in `_meta`, and `server/discover` answers what the program offers), and the `initialize` handshake of `2025-11-25` and `2025-06-18` for harnesses that open with it. Only tools are offered: no resources, prompts or logging, and `subscriptions/listen` is acknowledged with nothing to deliver.
 

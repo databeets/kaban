@@ -301,11 +301,10 @@ def _edit_changes(args: argparse.Namespace) -> JsonObject:
 
 
 def _check_base(args: argparse.Namespace) -> None:
-    """An edit names what it is based on with exactly one of `--revision` and
-    `--latest`: checked here, not by the argument parser, so the message is
-    ours and only `card edit` can give it."""
-    if (args.revision is None) == (not args.latest):
-        raise UsageError("an edit needs exactly one of --revision N and --latest")
+    """`--revision` and `--latest` cannot both be given; when neither is given,
+    the edit applies to the card's latest revision."""
+    if args.revision is not None and args.latest:
+        raise UsageError("use either --revision N or --latest, not both")
 
 
 def card_edit(args: argparse.Namespace, env: Environment) -> None:
@@ -315,11 +314,13 @@ def card_edit(args: argparse.Namespace, env: Environment) -> None:
     actor = _write_actor(args, env, token)
     changes = _edit_changes(args)
     client = _write_client(args, env, token)
-    revision: int = args.revision
-    if args.latest:
+    revision: int
+    if args.revision is None:
         # Protects only against a change between this read and the write.
         # A read: the client sends it without the token.
         revision = client.get_card(board, args.id)["revision"]
+    else:
+        revision = args.revision
     with _token_hint(token):
         card = client.edit_card(board, args.id, revision, changes, actor)
     output.print_result(card, args.json, lambda c: output.edited_line(c, revision))

@@ -18,6 +18,7 @@ from kaban_cli.errors import UsageError
 from kaban_cli.secret_ref import SecretRefError, resolve_secret_ref
 
 DEFAULT_ADDRESS = "http://127.0.0.1:4180"
+DEFAULT_ACTOR = "owner"
 TOKEN_SETTING = "KABAN_TOKEN"
 TOKEN_FILE_SETTING = "KABAN_TOKEN_FILE"
 TOKEN_REF_SETTING = "KABAN_TOKEN_REF"
@@ -103,19 +104,16 @@ def board_key(flag: str | None, env: Mapping[str, str]) -> str:
 
 
 def actor_name(flag: str | None, env: Mapping[str, str]) -> str:
-    """`--actor`, else `KABAN_ACTOR`, else `[client].actor`. Every write needs
-    one and there is no default, so no change is ever recorded under a name
-    nobody chose."""
+    """`--actor`, else `KABAN_ACTOR`, else `[client].actor`, else `"owner"`."""
     config = load_config_file(env)
     if flag is not None:
-        actor: str | None = flag
-    else:
-        actor = _setting(env, "KABAN_ACTOR") or config.client.actor
-    if not actor:
-        raise UsageError(
-            "no actor: give --actor, set KABAN_ACTOR, or configure [client].actor"
-        )
-    return actor
+        if not flag.strip():
+            raise UsageError("actor must not be empty")
+        return flag
+    actor = _setting(env, "KABAN_ACTOR") or config.client.actor
+    if actor is not None and not actor.strip():
+        raise UsageError("actor must not be empty")
+    return actor or DEFAULT_ACTOR
 
 
 def optional_actor(flag: str | None, env: Mapping[str, str]) -> str | None:
@@ -123,8 +121,13 @@ def optional_actor(flag: str | None, env: Mapping[str, str]) -> str | None:
     token, the server takes the token's actor when none is sent."""
     config = load_config_file(env)
     if flag is not None:
-        return flag or None
-    return _setting(env, "KABAN_ACTOR") or config.client.actor
+        if not flag.strip():
+            raise UsageError("actor must not be empty")
+        return flag
+    actor = _setting(env, "KABAN_ACTOR") or config.client.actor
+    if actor is not None and not actor.strip():
+        raise UsageError("actor must not be empty")
+    return actor
 
 
 @dataclass(frozen=True)
@@ -334,8 +337,5 @@ def mcp_session(
     check_token_transport(address, token)
     acting = optional_actor(actor, env)
     if acting is None and token is None:
-        raise UsageError(
-            f"no actor: give --actor, set KABAN_ACTOR, or set {TOKEN_SETTING}, "
-            f"{TOKEN_FILE_SETTING}, or {TOKEN_REF_SETTING}"
-        )
+        acting = DEFAULT_ACTOR
     return Session(address, chosen, all_boards, card_id, run_id, acting, token)

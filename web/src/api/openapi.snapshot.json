@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kaban",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/api/v1/boards": {
@@ -185,7 +185,14 @@
                         "title": "Slug"
                       },
                       "name": {
-                        "type": "string",
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
                         "title": "Name"
                       },
                       "kind": {
@@ -272,7 +279,6 @@
                     "type": "object",
                     "required": [
                       "slug",
-                      "name",
                       "kind"
                     ],
                     "title": "LaneIn"
@@ -379,10 +385,17 @@
                         "title": "Lanes"
                       },
                       "transitions": {
-                        "items": {
-                          "$ref": "#/$defs/TransitionIn"
-                        },
-                        "type": "array",
+                        "anyOf": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/TransitionIn"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
                         "title": "Transitions"
                       },
                       "actors": {
@@ -428,8 +441,7 @@
                     "type": "object",
                     "required": [
                       "start",
-                      "lanes",
-                      "transitions"
+                      "lanes"
                     ],
                     "title": "WorkflowIn"
                   }
@@ -2149,8 +2161,15 @@
                         "type": "string"
                       },
                       "name": {
-                        "title": "Name",
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Name"
                       },
                       "kind": {
                         "enum": [
@@ -2234,7 +2253,6 @@
                     },
                     "required": [
                       "slug",
-                      "name",
                       "kind"
                     ],
                     "title": "LaneIn",
@@ -2335,11 +2353,18 @@
                         "type": "array"
                       },
                       "transitions": {
-                        "items": {
-                          "$ref": "#/$defs/TransitionIn"
-                        },
-                        "title": "Transitions",
-                        "type": "array"
+                        "anyOf": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/TransitionIn"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Transitions"
                       },
                       "actors": {
                         "anyOf": [
@@ -2382,8 +2407,7 @@
                     },
                     "required": [
                       "start",
-                      "lanes",
-                      "transitions"
+                      "lanes"
                     ],
                     "title": "WorkflowIn",
                     "type": "object"

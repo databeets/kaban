@@ -269,3 +269,22 @@ def test_invalid_server_or_client_section_rejected(
     cfg.write_text(toml_text, encoding="utf-8")
     with pytest.raises(ConfigError):
         load_settings({"KABAN_CONFIG": str(cfg)})
+
+
+def test_top_level_loopback_url_sets_server_port(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('url = "http://127.0.0.1:4199"\n', encoding="utf-8")
+    assert load_settings({"KABAN_CONFIG": str(cfg)}).port == 4199
+
+    cfg.write_text('url = "http://localhost:4201"\n', encoding="utf-8")
+    assert load_settings({"KABAN_CONFIG": str(cfg)}).port == 4201
+
+    # Explicit [server].port overrides top-level url.
+    cfg.write_text(
+        'url = "http://127.0.0.1:4199"\n[server]\nport = 4210\n', encoding="utf-8"
+    )
+    assert load_settings({"KABAN_CONFIG": str(cfg)}).port == 4210
+
+    # Remote url does not hijack local server bind port.
+    cfg.write_text('url = "https://kaban.example.com:8443"\n', encoding="utf-8")
+    assert load_settings({"KABAN_CONFIG": str(cfg)}).port == 4180

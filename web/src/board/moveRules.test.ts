@@ -9,38 +9,37 @@ const advice = () => "Open Kaban at http://127.0.0.1:4000.";
 const card: Card = makeCard({ id: "task-0001", lane: "approve", revision: 3 });
 
 describe("moveTargets", () => {
-  test("out of Approve on the factory board, in the workflow's order", () => {
+  test("for the owner on the factory and document-review boards, every other lane in workflow order", () => {
     expect(moveTargets(factory, "approve", "propose")).toEqual([
       "backlog",
       "inbox",
       "propose",
       "implement",
+      "verify",
+      "land",
+      "needs-input",
       "archive",
     ]);
-  });
-
-  test("out of Awaiting decision on a document review board", () => {
     expect(moveTargets(documentReview, "awaiting-decision", "open-for-comment")).toEqual([
+      "drafted",
       "open-for-comment",
       "revising",
       "decided",
     ]);
   });
 
-  test("out of Needs input, backwards moves and the previous lane are allowed", () => {
-    expect(moveTargets(factory, "needs-input", "propose")).toEqual([
-      "backlog",
-      "inbox",
-      "propose",
-      "archive",
-    ]);
-    expect(moveTargets(factory, "needs-input", "implement")).toEqual([
-      "backlog",
-      "inbox",
-      "propose",
-      "implement",
-      "archive",
-    ]);
+  test("for a dispatcher, respects transitions, outcomes, and previous_lane", () => {
+    const asDispatcher = {
+      ...factory,
+      actors: { owner: ["desk"], dispatcher: ["owner"] },
+      transitions: [
+        ...factory.transitions,
+        { from: "needs-input", to: "@previous", by: ["dispatcher"] },
+      ],
+    };
+    expect(moveTargets(asDispatcher, "propose", null)).toEqual(["approve", "needs-input"]);
+    expect(moveTargets(asDispatcher, "needs-input", "implement")).toEqual(["implement"]);
+    expect(moveTargets(asDispatcher, "needs-input", "propose")).toEqual(["propose"]);
   });
 
   test("a lane the workflow does not have offers nothing", () => {

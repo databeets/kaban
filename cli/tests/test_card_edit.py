@@ -51,30 +51,41 @@ def test_help_names_the_new_commands_and_the_two_options(
         assert text in result.out
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [("--title", "X"), ("--title", "X", "--revision", "1", "--latest")],
-    ids=["neither", "both"],
-)
-def test_neither_or_both_bases_is_exit_2_naming_both_options(
-    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn, argv: tuple[str, ...]
+def test_both_bases_is_exit_2_naming_both_options(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
 ) -> None:
     server = recording(stand_in)
-    result = edit(capsys, server, *argv)
+    result = edit(capsys, server, "--title", "X", "--revision", "1", "--latest")
     assert (result.code, result.out) == (2, "")
     assert "--revision" in result.err and "--latest" in result.err
     assert server.seen == []
 
 
-def test_neither_as_json_is_one_error_object_with_a_null_status(
+def test_both_bases_as_json_is_one_error_object_with_a_null_status(
     capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
 ) -> None:
     server = recording(stand_in)
-    result = edit(capsys, server, "--title", "X", "--json")
+    result = edit(
+        capsys, server, "--title", "X", "--revision", "1", "--latest", "--json"
+    )
     assert (result.code, result.out) == (2, "")
     error = json.loads(result.err)
     assert error["status"] is None and "--latest" in error["error"]
     assert server.seen == []
+
+
+def test_without_revision_or_latest_applies_to_the_latest(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = recording(stand_in)
+    result = edit(capsys, server, "--title", "B")
+    assert result.code == 0
+    assert sent(server) == [
+        ("GET", PATH, None),
+        ("PATCH", PATH, {"revision": 7, "actor": "agent:test", "title": "B"}),
+    ]
+    as_json = edit(capsys, server, "--title", "C", "--json")
+    assert as_json.code == 0 and json.loads(as_json.out)["revision"] == 8
 
 
 def test_title_is_not_an_option_of_card_add(
@@ -293,14 +304,14 @@ def test_an_empty_body_file_is_still_fine_for_card_add(
 
 @pytest.mark.parametrize(
     "env",
-    [{"KABAN_BOARD": "alpha"}, {"KABAN_ACTOR": "agent:test"}, {}],
-    ids=["no-actor", "no-board", "neither"],
+    [{"KABAN_ACTOR": "agent:test"}, {}],
+    ids=["no-board", "neither"],
 )
-def test_no_actor_or_no_board_is_exit_2_with_no_request(
+def test_no_board_or_empty_actor_flag_is_exit_2_with_no_request(
     capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn, env: dict[str, str]
 ) -> None:
     server = recording(stand_in)
-    for base in (("--latest",), ("--revision", "1")):
+    for base in (("--latest",), ("--revision", "1"), ()):
         result = run(
             capsys,
             "card",
@@ -314,6 +325,40 @@ def test_no_actor_or_no_board_is_exit_2_with_no_request(
         )
         assert (result.code, result.out) == (2, "")
     assert server.seen == []
+    empty_actor = run(
+        capsys,
+        "card",
+        "edit",
+        "task-0001",
+        "--title",
+        "X",
+        "--actor",
+        "",
+        url=server.url,
+        env={"KABAN_BOARD": "alpha"},
+    )
+    assert (empty_actor.code, empty_actor.out) == (2, "") and server.seen == []
+
+
+def test_edit_without_actor_defaults_to_owner(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = recording(stand_in)
+    result = run(
+        capsys,
+        "card",
+        "edit",
+        "task-0001",
+        "--title",
+        "X",
+        url=server.url,
+        env={"KABAN_BOARD": "alpha"},
+    )
+    assert result.code == 0
+    assert sent(server) == [
+        ("GET", PATH, None),
+        ("PATCH", PATH, {"revision": 7, "actor": "owner", "title": "X"}),
+    ]
 
 
 # Task 4.4: reading, writing and the output
@@ -491,10 +536,8 @@ def test_the_pair_message_comes_from_card_edit_only(
     )
     assert "exactly one of" not in other.err
     assert server.seen[0].target == "/api/v1/boards/alpha/cards/--revision%20--latest"
-    neither = edit(capsys, server, "--title", "X")
-    assert (
-        neither.code == 2 and "exactly one of --revision N and --latest" in neither.err
-    )
+    both = edit(capsys, server, "--title", "X", "--revision", "1", "--latest")
+    assert both.code == 2 and "use either --revision N or --latest" in both.err
 
 
 def test_help_still_shows_both_options(capsys: pytest.CaptureFixture[str]) -> None:

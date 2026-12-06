@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from kaban.secret_ref import expand_user_path
 from kaban.store import BACKENDS
@@ -338,6 +339,11 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         port = _parse_port(env["KABAN_PORT"])
     elif config.server.port is not None:
         port = config.server.port
+    elif (
+        config.url is not None
+        and (url_port := _port_from_url(config.url)) is not None
+    ):
+        port = url_port
     else:
         port = DEFAULT_PORT
 
@@ -388,3 +394,17 @@ def _parse_port(text: str) -> int:
     if text.isascii() and text.isdigit() and 1 <= int(text) <= 65535:
         return int(text)
     raise ConfigError("KABAN_PORT must be an integer from 1 to 65535")
+
+
+def _port_from_url(url: str) -> int | None:
+    """Return the explicit port from a loopback `url`, or None otherwise."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.hostname not in {"127.0.0.1", "localhost"}:
+        return None
+    if port is None or not (1 <= port <= 65535):
+        return None
+    return port

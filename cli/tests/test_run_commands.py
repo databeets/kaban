@@ -310,10 +310,13 @@ def test_no_board_for_the_run_commands(
         ("run", "start", "task-0001", "r1"),
     ],
 )
-def test_a_write_needs_an_actor(
+def test_a_write_defaults_to_owner_and_refuses_empty_actor_flag(
     capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn, argv: tuple[str, ...]
 ) -> None:
-    usage(capsys, stand_in, *argv, env={"KABAN_BOARD": "alpha"})
+    server = stand_in(Reply(201, RUN))
+    result = kaban(capsys, server, *argv, env={"KABAN_BOARD": "alpha"})
+    assert result.code == 0 and server.seen[0].json()["actor"] == "owner"
+    usage(capsys, stand_in, *argv, "--actor", "", env={"KABAN_BOARD": "alpha"})
 
 
 def test_a_token_stands_in_for_the_actor(

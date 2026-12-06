@@ -7,11 +7,22 @@ export function actorKind(workflow: Workflow, name: string): ActorKind {
   return "agent";
 }
 
+function outcomeTargets(workflow: Workflow, lane: LaneSlug): Set<LaneSlug> {
+  const entry = workflow.outcomes?.[lane];
+  if (entry === undefined) return new Set();
+  const targets = new Set<LaneSlug>();
+  for (const target of [entry.done, entry["needs-input"], entry.failed]) {
+    if (target !== null) targets.add(target);
+  }
+  return targets;
+}
+
 /**
  * The slugs, in the workflow's order, of every lane other than `lane` that a card in `lane` may
- * be moved to by an actor of this kind. A transition matches when its `from` is the lane or `"*"`,
- * its `to` is the target, `"*"`, or `"@previous"` for the card's previous lane, and its `by`
- * lists the kind. This is the server's rule for a move.
+ * be moved to by an actor of this kind. An `owner` may move between any two distinct lanes on
+ * the board. Outcomes on an `agent` lane imply dispatcher moves to those targets, and transitions
+ * match when `from` is the lane or `"*"`, `to` is the target, `"*"`, or `"@previous"` for the
+ * card's previous lane, and `by` lists the kind. This mirrors the server's `Workflow.check_move`.
  */
 export function allowedTargets(
   workflow: Workflow,
@@ -19,6 +30,11 @@ export function allowedTargets(
   previousLane: LaneSlug | null,
   kind: ActorKind,
 ): LaneSlug[] {
+  if (!workflow.lanes.some((candidate) => candidate.slug === lane)) return [];
+  if (kind === "owner") {
+    return workflow.lanes.map((candidate) => candidate.slug).filter((target) => target !== lane);
+  }
+  const implied = kind === "dispatcher" ? outcomeTargets(workflow, lane) : new Set<LaneSlug>();
   const matching = workflow.transitions.filter(
     (transition) =>
       (transition.from === lane || transition.from === "*") && transition.by.includes(kind),
@@ -28,12 +44,13 @@ export function allowedTargets(
     .filter(
       (target) =>
         target !== lane &&
-        matching.some(
-          (transition) =>
-            transition.to === target ||
-            transition.to === "*" ||
-            (transition.to === "@previous" && target === previousLane),
-        ),
+        (implied.has(target) ||
+          matching.some(
+            (transition) =>
+              transition.to === target ||
+              transition.to === "*" ||
+              (transition.to === "@previous" && target === previousLane),
+          )),
     );
 }
 
@@ -99,6 +116,15 @@ export function explainDisallowedMove(
   kind: ActorKind,
 ): DisallowedMove | null {
   if (from === to) return null;
+  if (
+    kind === "owner" &&
+    workflow.lanes.some((lane) => lane.slug === from) &&
+    workflow.lanes.some((lane) => lane.slug === to)
+  ) {
+    return null;
+  }
+  const outcomeAllows = outcomeTargets(workflow, from).has(to);
+  if (kind === "dispatcher" && outcomeAllows) return null;
   const matching = workflow.transitions.filter(
     (transition) =>
       (transition.from === from || transition.from === "*") &&
@@ -114,9 +140,12 @@ export function explainDisallowedMove(
   );
 
   let reason: DisallowedReason;
-  if (matching.length > 0) {
-    const allowedActors = ALL_ACTOR_KINDS.filter((candidate) =>
-      matching.some((transition) => transition.by.includes(candidate)),
+  if (matching.length > 0 || outcomeAllows) {
+    const allowedActors = ALL_ACTOR_KINDS.filter(
+      (candidate) =>
+        candidate === "owner" ||
+        (candidate === "dispatcher" && outcomeAllows) ||
+        matching.some((transition) => transition.by.includes(candidate)),
     );
     reason = { kind: "wrong-actor", allowedActors };
   } else {

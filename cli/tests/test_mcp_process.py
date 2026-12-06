@@ -146,8 +146,7 @@ def test_ends_with_its_input_and_starts_without_a_server(closed_port: int) -> No
         ((), {"KABAN_RUN": "r1"}),
         (("--all-boards", "--card", "task-0001"), {}),
         (("--all-boards",), {"KABAN_CARD": "task-0001"}),
-        ((), {"KABAN_ACTOR": "<unset>"}),
-        ((), {"KABAN_ACTOR": ""}),
+        (("--actor", ""), {}),
         ((), {"KABAN_TOKEN": "kaban_secret-typo"}),
         ((), {"KABAN_TOKEN_FILE": "/nonexistent/token"}),
         ((), {"KABAN_TOKEN": TOKEN, "KABAN_TOKEN_FILE": "/nonexistent/token"}),
@@ -193,6 +192,18 @@ def test_a_token_is_never_shown(stand_in: MakeStandIn) -> None:
     assert [s.headers.get("authorization") for s in stand.seen] == [
         f"Bearer {TOKEN}"
     ] * 2
+
+
+def test_default_actor_starts_cleanly_as_owner(stand_in: MakeStandIn) -> None:
+    stand = stand_in(Reply(200, {"identity": False, "actor": None}))
+    code, out, err, _ = session(
+        stand.url,
+        line(call("whoami", {}, 1)),
+        KABAN_ACTOR="<unset>",
+    )
+    assert code == 0
+    assert messages(out)[0]["result"]["structuredContent"]["actor"] == "owner"
+    assert err == b"kaban mcp: serving board alpha as owner\n"
 
 
 def test_malformed_and_over_long_lines(closed_port: int) -> None:

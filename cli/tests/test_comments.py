@@ -154,15 +154,22 @@ def test_no_board_is_exit_2_without_a_request(
     assert server.seen == []
 
 
-def test_a_comment_needs_an_actor_and_a_listing_does_not(
+def test_a_comment_defaults_to_owner_and_refuses_empty_actor_flag(
     capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
 ) -> None:
-    server = stand_in(comments())
+    server = stand_in(Reply(201, comment(author="owner", text="x")))
     no_actor = {"KABAN_BOARD": "alpha"}
     result = add(capsys, server, "--text", "x", env=no_actor)
-    assert result.code == 2 and server.seen == []
-    listed = run(capsys, "card", "comments", "task-0001", url=server.url, env=no_actor)
-    assert listed.code == 0 and len(server.seen) == 1
+    assert result.code == 0 and sent(server) == [
+        ("POST", PATH, {"text": "x", "actor": "owner"})
+    ]
+    refused = add(capsys, server, "--text", "x", "--actor", "", env=no_actor)
+    assert refused.code == 2 and len(server.seen) == 1
+    list_server = stand_in(comments())
+    listed = run(
+        capsys, "card", "comments", "task-0001", url=list_server.url, env=no_actor
+    )
+    assert listed.code == 0 and len(list_server.seen) == 1
 
 
 def test_a_token_stands_in_for_the_actor(

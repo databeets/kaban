@@ -108,7 +108,7 @@ def _is_optional_field(model: type[BaseModel], key: str) -> bool:
 
 class LaneIn(StrictModel):
     slug: str
-    name: SingleLine
+    name: SingleLine | None = None
     kind: LaneKind
     display: Display | None = None  # left out or null: column
     skill: SingleLine | None = None
@@ -161,7 +161,7 @@ AgingIn = dict[str, LaneAgingIn]
 class WorkflowIn(StrictModel):
     start: str
     lanes: list[LaneIn]
-    transitions: list[TransitionIn]
+    transitions: list[TransitionIn] | None = None
     actors: ActorsIn | None = None
     outcomes: OutcomesIn | None = None
     aging: AgingIn | None = None

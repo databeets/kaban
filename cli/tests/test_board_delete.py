@@ -190,7 +190,7 @@ def test_bad_answer_is_exit_6(
             "--actor",
             "owner",
         ),
-        ("board", "delete", "alpha", "--confirm", "alpha"),
+        ("board", "delete", "alpha", "--confirm", "alpha", "--actor", ""),
     ],
 )
 def test_usage_errors_send_nothing(
@@ -202,6 +202,19 @@ def test_usage_errors_send_nothing(
     result = run(capsys, *argv, url=server.url, env={})
     assert result.code == 2 and result.out == "" and result.err != ""
     assert server.seen == []
+
+
+def test_delete_without_actor_defaults_to_owner(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(Reply(200, ANSWER))
+    result = run(
+        capsys, "board", "delete", "alpha", "--confirm", "alpha", url=server.url, env={}
+    )
+    assert result.code == 0 and server.seen[0].json() == {
+        "actor": "owner",
+        "confirm": "alpha",
+    }
 
 
 def test_kaban_board_env_does_not_choose_or_break_delete(

@@ -595,13 +595,13 @@ def test_live_card_eta_sse_updates(kaban_server: ServerHandle, page: Page) -> No
 def test_factory_backwards_move_and_disallowed_explainer(
     kaban_server: ServerHandle, page: Page
 ) -> None:
-    """Needs input -> Backlog works; disallowed drop opens explainer."""
+    """Owner moves anywhere on factory; non-owner disallowed drop opens explainer."""
     kaban_server.create_board("factory", name="Factory", workflow=FACTORY_WORKFLOW)
     c_needs: str = kaban_server.create_card("factory", "Park from needs input")["id"]
     kaban_server.move_card("factory", c_needs, "propose", actor="owner")
     kaban_server.move_card("factory", c_needs, "needs-input", actor="dispatcher")
 
-    c_prop: str = kaban_server.create_card("factory", "Blocked forward skip")["id"]
+    c_prop: str = kaban_server.create_card("factory", "Owner direct forward")["id"]
     kaban_server.move_card("factory", c_prop, "propose", actor="owner")
 
     _open_board(page, kaban_server, board="factory")
@@ -615,20 +615,38 @@ def test_factory_backwards_move_and_disallowed_explainer(
     expect(backlog_open).to_be_visible()
     assert kaban_server.get_card("factory", c_needs)["lane"] == "backlog"
 
-    # Disallowed move: Propose -> Approve (dispatcher-only) opens explainer popup
+    # Step 2: Owner may make any move directly, including Propose -> Approve
     _drag_card_to_lane(page, c_prop, "approve")
-    explainer = page.get_by_role("dialog", name=f"Cannot move {c_prop} to Approve")
+    expect(_card_in_lane(page, "approve", c_prop)).to_be_visible()
+    assert kaban_server.get_card("factory", c_prop)["lane"] == "approve"
+
+    # When the web actor ("owner") is not listed in actors.owner, restricted drops
+    # still open MoveExplainer and let the user pick a valid target.
+    restricted = {
+        **FACTORY_WORKFLOW,
+        "actors": {"owner": ["desk"], "dispatcher": ["dispatcher"]},
+        "transitions": [
+            *FACTORY_WORKFLOW["transitions"],
+            {"from": "propose", "to": "inbox", "by": ["agent"]},
+        ],
+    }
+    kaban_server.create_board("restricted", name="Restricted", workflow=restricted)
+    c_rest: str = kaban_server.create_card("restricted", "Blocked drop")["id"]
+    kaban_server.move_card("restricted", c_rest, "propose", actor="desk")
+
+    _open_board(page, kaban_server, board="restricted")
+    _drag_card_to_lane(page, c_rest, "approve")
+    explainer = page.get_by_role("dialog", name=f"Cannot move {c_rest} to Approve")
     expect(explainer).to_be_visible()
     expect(explainer).to_contain_text(
-        "Only dispatcher can move cards from Propose to Approve"
+        "Only owner or dispatcher can move cards from Propose to Approve"
     )
-    assert kaban_server.get_card("factory", c_prop)["lane"] == "propose"
+    assert kaban_server.get_card("restricted", c_rest)["lane"] == "propose"
 
-    # Picking a valid target inside the popup moves the card cleanly
     explainer.get_by_role("button", name="Inbox", exact=True).click()
     expect(explainer).to_be_hidden()
-    expect(_card_in_lane(page, "inbox", c_prop)).to_be_visible()
-    assert kaban_server.get_card("factory", c_prop)["lane"] == "inbox"
+    expect(_card_in_lane(page, "inbox", c_rest)).to_be_visible()
+    assert kaban_server.get_card("restricted", c_rest)["lane"] == "inbox"
 
 
 def test_board_delete_flow_and_live_removal(

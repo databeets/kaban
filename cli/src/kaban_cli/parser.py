@@ -28,7 +28,7 @@ commands:
   card list                   list the cards of a board, optionally one lane
   card show ID                show a card with its body
   card add TITLE              add a card to the inbox
-  card edit ID                change a card (needs --revision N or --latest)
+  card edit ID                change a card (optional --revision N or --latest)
   card eta [BOARD] ID         set or clear a card's ETA
   card move ID LANE           move a card to a lane
   card wait ID LANE           wait until a card is in a lane
@@ -77,7 +77,8 @@ settings (each also an environment variable; a flag wins):
   KABAN_URL         server address, http://host[:port] (or --url)
   KABAN_PORT        port of a server on this machine, if KABAN_URL is unset
   KABAN_BOARD       board key (or --board)
-  KABAN_ACTOR       who is acting (or --actor); not needed with a token
+  KABAN_ACTOR       who is acting (or --actor); defaults to owner (not needed
+                    with a token)
   KABAN_TOKEN       access token for a server with identity on, sent on writes
   KABAN_TOKEN_FILE  file holding the access token instead (keep it private)
   KABAN_TOKEN_REF   secret ref (keychain:<svc>/<acct>, file:<path>, env:<VAR>)
@@ -90,12 +91,12 @@ There is no option for the token, so it never shows in the process list.
 EDIT_DESCRIPTION = """\
 Change the fields named on the command line and leave the others alone.
 
-Every edit needs --revision N or --latest.
+Without --revision, the edit applies to the latest revision (same as --latest):
+the client reads the card and then writes, which protects only against a change
+between that read and the write.
 --revision N: the edit is refused if the card is no longer at revision N; pass
 the revision you read when you decided what to write.
---latest: the client reads the card and then writes, which protects only
-against a change between that read and the write. A caller who decided on an
-earlier read passes --revision instead.
+--latest: explicit synonym for the default behaviour.
 
 The body comes from --body, or from --body-file (- is stdin). Empty contents
 from --body-file are refused; to empty the body on purpose, use --body "".
@@ -499,9 +500,10 @@ def build_parser() -> Parser:
         metavar="FIELD",
         help="clear an optional field; may be repeated",
     )
-    # Exactly one is needed; `commands.card_edit` checks that, so the message
-    # is ours. A group here only keeps the two together in the help.
-    base = card_edit.add_argument_group("what the edit is based on (one of)")
+    # Optional; when neither is given, `commands.card_edit` uses the latest.
+    base = card_edit.add_argument_group(
+        "what the edit is based on (optional, defaults to latest)"
+    )
     base.add_argument(
         "--revision",
         type=_positive_integer,
@@ -765,12 +767,13 @@ settings (each also an environment variable; an option wins):
                     (KABAN_BOARD is ignored)
   --card ID         KABAN_CARD: the card the tools default to (one board only)
   --run RUN         KABAN_RUN: the run the tools default to (needs a card)
-  --actor NAME      KABAN_ACTOR: who acts; not needed with a token
+  --actor NAME      KABAN_ACTOR: who acts; defaults to owner (not needed with a
+                    token)
   KABAN_TOKEN       access token, KABAN_TOKEN_FILE (a file holding it), or
                     KABAN_TOKEN_REF (secret ref); read at start and sent on
                     writes and whoami only
-A session needs a board or --all-boards, and an actor or a token. --json does
-not apply: standard output carries protocol messages.
+A session needs a board or --all-boards. --json does not apply: standard output
+carries protocol messages.
 """
 
 

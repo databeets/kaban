@@ -27,6 +27,26 @@ const docs = (laneSlug: string, extra = {}) =>
 const build = (laneSlug: string, extra = {}) =>
   openWith("build", factory, [makeCard({ id: A, board: "build", lane: laneSlug, ...extra })]);
 
+/** Document-review where web acts as dispatcher rather than owner, so workflow restrictions apply. */
+const dispatcherDocs = variant(documentReview, (copy) => {
+  copy.actors = { owner: ["desk"], dispatcher: ["owner"] };
+});
+
+/** Factory where web acts as an agent with limited transitions, so MoveExplainer paths stay covered. */
+const agentFactory = variant(factory, (copy) => {
+  copy.actors = { owner: ["desk"], dispatcher: ["dispatcher"] };
+  copy.transitions = [
+    ...copy.transitions,
+    { from: "inbox", to: "propose", by: ["agent"] },
+    { from: "propose", to: "backlog", by: ["agent"] },
+    { from: "propose", to: "inbox", by: ["agent"] },
+    { from: "propose", to: "archive", by: ["agent"] },
+    { from: "approve", to: "implement", by: ["agent"] },
+    { from: "needs-input", to: "backlog", by: ["agent"] },
+    { from: "needs-input", to: "@previous", by: ["agent"] },
+  ];
+});
+
 async function menuOf(id: string): Promise<string[]> {
   await userEvent.click(screen.getByRole("button", { name: `Move ${id}` }));
   const names = within(screen.getByRole("menu", { name: `Move ${id} to` }))
@@ -37,24 +57,28 @@ async function menuOf(id: string): Promise<string[]> {
 }
 
 describe("the moves a menu offers", () => {
-  test("out of Drafted only Open for comment", async () => {
+  test("for the owner, offers every other lane in workflow order", async () => {
     await docs("drafted");
-    expect(await menuOf(A)).toEqual(["Open for comment"]);
+    expect(await menuOf(A)).toEqual([
+      "Open for comment",
+      "Revising",
+      "Awaiting decision",
+      "Decided",
+    ]);
   });
 
-  test("out of Awaiting decision three lanes, in the workflow's order", async () => {
-    await docs("awaiting-decision", { previous_lane: "revising" });
-    expect(await menuOf(A)).toEqual(["Open for comment", "Revising", "Decided"]);
-  });
-
-  test("the way back from Needs input includes backlog, inbox, propose, previous lane, and archive", async () => {
-    await build("needs-input", { previous_lane: "propose" });
-    expect(await menuOf(A)).toEqual(["Backlog", "Inbox", "Propose", "Archive"]);
-  });
-
-  test("out of Inbox on the factory board", async () => {
+  test("out of Inbox on the factory board for the owner", async () => {
     await build("inbox");
-    expect(await menuOf(A)).toEqual(["Backlog", "Propose", "Archive"]);
+    expect(await menuOf(A)).toEqual([
+      "Backlog",
+      "Propose",
+      "Approve",
+      "Implement",
+      "Verify",
+      "Land",
+      "Needs input",
+      "Archive",
+    ]);
   });
 
   test("out of Approve on the default board, the seven other lanes", async () => {
@@ -72,10 +96,7 @@ describe("the moves a menu offers", () => {
   });
 
   test("a name the workflow lists as a dispatcher is offered the dispatcher's moves", async () => {
-    const dispatcherOwner = variant(documentReview, (copy) => {
-      copy.actors = { owner: ["desk"], dispatcher: ["owner"] };
-    });
-    const { server } = await openWith("docs2", dispatcherOwner, [
+    const { server } = await openWith("docs2", dispatcherDocs, [
       makeCard({ id: A, board: "docs2", lane: "revising" }),
     ]);
     expect(await menuOf(A)).toEqual(["Awaiting decision"]);
@@ -100,10 +121,12 @@ describe("the moves a menu offers", () => {
 
 describe("a card with no allowed move", () => {
   test("has its control disabled, says why, and Shift with an arrow sends nothing", async () => {
-    const { server } = await docs("revising", { previous_lane: "open-for-comment" });
+    const { server } = await openWith("docs", dispatcherDocs, [
+      makeCard({ id: A, board: "docs", lane: "drafted" }),
+    ]);
     const moveButton = screen.getByRole<HTMLButtonElement>("button", { name: `Move ${A}` });
     expect(moveButton.disabled).toBe(true);
-    expect(moveButton.title).toBe("No moves allowed from Revising");
+    expect(moveButton.title).toBe("No moves allowed from Drafted");
     const description = document.getElementById(card(A).getAttribute("aria-describedby") ?? "");
     expect(description?.textContent).toContain("No moves allowed");
     card(A).focus();
@@ -124,20 +147,35 @@ describe("dropping a card", () => {
     expect(idsIn("Open for comment")).toEqual([A]);
   });
 
-  test("on a lane the workflow does not allow sets is-denied without a slot hint and opens the explainer", async () => {
-    const { server } = await docs("drafted");
-    dragOver(card(A), lane("Revising"));
+  test("the owner can move directly between any two distinct lanes", async () => {
+    const { server } = await build("propose");
+    drag(card(A), lane("Approve"));
     await settle();
-    expect(lane("Revising").classList.contains("is-denied")).toBe(true);
-    expect(lane("Revising").classList.contains("is-target")).toBe(false);
-    expect(screen.queryByText("Move to Revising")).toBeNull();
-    drag(card(A), lane("Revising"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.callsOf("moveCard")).toEqual([
+      { kind: "moveCard", board: "build", id: A, lane: "approve" },
+    ]);
+    expect(idsIn("Approve")).toEqual([A]);
+  });
+
+  test("on a lane the workflow does not allow sets is-denied without a slot hint and opens the explainer", async () => {
+    const { server } = await openWith("docs", dispatcherDocs, [
+      makeCard({ id: A, board: "docs", lane: "open-for-comment" }),
+    ]);
+    dragOver(card(A), lane("Drafted"));
+    await settle();
+    expect(lane("Drafted").classList.contains("is-denied")).toBe(true);
+    expect(lane("Drafted").classList.contains("is-target")).toBe(false);
+    expect(screen.queryByText("Move to Drafted")).toBeNull();
+    drag(card(A), lane("Drafted"));
     await settle();
     expect(server.count("moveCard")).toBe(0);
-    expect(idsIn("Drafted")).toEqual([A]);
-    const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Revising` });
-    expect(dialog.textContent).toContain("does not allow moving cards from Drafted to Revising");
-    expect(within(dialog).getByRole("button", { name: "Open for comment" })).toBeTruthy();
+    expect(idsIn("Open for comment")).toEqual([A]);
+    const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Drafted` });
+    expect(dialog.textContent).toContain(
+      "does not allow moving cards from Open for comment to Drafted",
+    );
+    expect(within(dialog).getByRole("button", { name: "Revising" })).toBeTruthy();
   });
 
   test("shows the hint on an allowed lane", async () => {
@@ -173,11 +211,13 @@ describe("dropping a card", () => {
   });
 
   test("on a closed rail the workflow does not allow sends nothing and opens the explainer", async () => {
-    const { server } = await docs("drafted");
+    const { server } = await openWith("docs", dispatcherDocs, [
+      makeCard({ id: A, board: "docs", lane: "open-for-comment" }),
+    ]);
     drag(card(A), lane("Decided"));
     await settle();
     expect(server.count("moveCard")).toBe(0);
-    expect(idsIn("Drafted")).toEqual([A]);
+    expect(idsIn("Open for comment")).toEqual([A]);
     expect(laneCount("Decided")).toBe("0/0");
     expect(screen.getByRole("dialog", { name: `Cannot move ${A} to Decided` })).toBeTruthy();
   });
@@ -208,12 +248,16 @@ describe("dropping a card", () => {
 
 describe("disallowed move explainer popup", () => {
   test("explains wrong-actor refusal and lets the user pick a valid move", async () => {
-    const { server } = await build("propose", { previous_lane: "inbox" });
+    const { server } = await openWith("build", agentFactory, [
+      makeCard({ id: A, board: "build", lane: "propose", previous_lane: "inbox" }),
+    ]);
     drag(card(A), lane("Approve"));
     await settle();
     const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Approve` });
-    expect(dialog.textContent).toContain("Only dispatcher can move cards from Propose to Approve");
-    expect(dialog.textContent).toContain("you are acting as owner");
+    expect(dialog.textContent).toContain(
+      "Only owner or dispatcher can move cards from Propose to Approve",
+    );
+    expect(dialog.textContent).toContain("you are acting as agent");
     expect(
       within(dialog)
         .getAllByRole("button")
@@ -231,7 +275,9 @@ describe("disallowed move explainer popup", () => {
   });
 
   test("picking a valid target out of a gate opens GateConfirm", async () => {
-    const { server } = await build("approve", { previous_lane: "propose" });
+    const { server } = await openWith("build", agentFactory, [
+      makeCard({ id: A, board: "build", lane: "approve", previous_lane: "propose" }),
+    ]);
     drag(card(A), lane("Verify"));
     await settle();
     const explainer = screen.getByRole("dialog", { name: `Cannot move ${A} to Verify` });
@@ -243,7 +289,9 @@ describe("disallowed move explainer popup", () => {
   });
 
   test("explains @previous context on Needs input", async () => {
-    await build("needs-input", { previous_lane: "propose" });
+    await openWith("build", agentFactory, [
+      makeCard({ id: A, board: "build", lane: "needs-input", previous_lane: "propose" }),
+    ]);
     drag(card(A), lane("Implement"));
     await settle();
     const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Implement` });
@@ -254,17 +302,17 @@ describe("disallowed move explainer popup", () => {
     expect(within(dialog).getByRole("button", { name: "Propose" })).toBeTruthy();
   });
 
-  test("when no moves are allowed for owner, names the actor that can move the card out", async () => {
-    await docs("revising", { previous_lane: "open-for-comment" });
+  test("when no moves are allowed for the acting role, names the actors that can move the card out", async () => {
+    await openWith("docs", dispatcherDocs, [makeCard({ id: A, board: "docs", lane: "drafted" })]);
     drag(card(A), lane("Decided"));
     await settle();
     const dialog = screen.getByRole("dialog", { name: `Cannot move ${A} to Decided` });
-    expect(dialog.textContent).toContain("No moves from Revising are allowed for owner");
-    expect(dialog.textContent).toContain("only dispatcher can move cards out");
+    expect(dialog.textContent).toContain("No moves from Drafted are allowed for dispatcher");
+    expect(dialog.textContent).toContain("only owner can move cards out");
   });
 
   test("Escape, Got it, and backdrop close the explainer and restore focus to the card", async () => {
-    await build("inbox");
+    await openWith("build", agentFactory, [makeCard({ id: A, board: "build", lane: "inbox" })]);
     // Open & close with Escape
     drag(card(A), lane("Implement"));
     await settle();
@@ -294,7 +342,9 @@ describe("disallowed move explainer popup", () => {
   });
 
   test("auto-closes if the card moves elsewhere while the explainer is open", async () => {
-    const { server, page } = await build("propose", { previous_lane: "inbox" });
+    const { server, page } = await openWith("build", agentFactory, [
+      makeCard({ id: A, board: "build", lane: "propose", previous_lane: "inbox" }),
+    ]);
     drag(card(A), lane("Approve"));
     await settle();
     expect(screen.getByRole("dialog", { name: `Cannot move ${A} to Approve` })).toBeTruthy();
@@ -315,8 +365,22 @@ describe("Shift with an arrow key", () => {
     expect(server.count("moveCard")).toBe(0);
   });
 
-  test("skips lanes the workflow does not allow when moving right out of Land", async () => {
+  test("moves right to the adjacent lane out of Land for the owner", async () => {
     const { server } = await build("land", { previous_lane: "verify" });
+    card(A).focus();
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await settle();
+    expect(server.callsOf("moveCard")[0]?.lane).toBe("needs-input");
+  });
+
+  test("skips lanes the workflow does not allow for non-owner actors", async () => {
+    const skipper = variant(factory, (copy) => {
+      copy.actors = { owner: ["desk"], dispatcher: ["owner"] };
+      copy.transitions = [{ from: "inbox", to: "archive", by: ["dispatcher"] }];
+    });
+    const { server } = await openWith("build", skipper, [
+      makeCard({ id: A, board: "build", lane: "inbox" }),
+    ]);
     card(A).focus();
     await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
     await settle();
@@ -470,18 +534,25 @@ describe("a move the server refuses", () => {
 });
 
 describe("the previous lane stays current", () => {
-  test("a move from elsewhere changes the way back", async () => {
-    const { server, page } = await openWith("build", factory, [
+  test("a move from elsewhere changes the way back for a non-owner role", async () => {
+    const backWorkflow = variant(factory, (copy) => {
+      copy.actors = { owner: ["desk"], dispatcher: ["owner"] };
+      copy.transitions = [
+        { from: "needs-input", to: "backlog", by: ["dispatcher"] },
+        { from: "needs-input", to: "@previous", by: ["dispatcher"] },
+      ];
+    });
+    const { server, page } = await openWith("build", backWorkflow, [
       makeCard({ id: A, board: "build", lane: "implement", previous_lane: "approve" }),
     ]);
     await page.deliver(server.moveElsewhere(A, "needs-input"));
     expect(idsIn("Needs input")).toEqual([A]);
-    expect(await menuOf(A)).toEqual(["Backlog", "Inbox", "Propose", "Implement", "Archive"]);
+    expect(await menuOf(A)).toEqual(["Backlog", "Implement"]);
   });
 });
 
 describe("walking a card through document-review", () => {
-  test("from Drafted to Decided, the control disabled while it is in Revising", async () => {
+  test("from Drafted to Decided by the owner, including out of Revising", async () => {
     const { server, page } = await docs("drafted");
     const move = async (to: string) => {
       await userEvent.click(screen.getByRole("button", { name: `Move ${A}` }));
@@ -491,7 +562,7 @@ describe("walking a card through document-review", () => {
     await move("Open for comment");
     await move("Revising");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: `Move ${A}` }).disabled).toBe(
-      true,
+      false,
     );
     await page.deliver(server.moveElsewhere(A, "awaiting-decision"));
     await move("Decided");

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kaban",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/api/v1/boards": {
@@ -185,7 +185,14 @@
                         "title": "Slug"
                       },
                       "name": {
-                        "type": "string",
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
                         "title": "Name"
                       },
                       "kind": {
@@ -261,7 +268,7 @@
                     },
                     "additionalProperties": false,
                     "type": "object",
-                    "required": ["slug", "name", "kind"],
+                    "required": ["slug", "kind"],
                     "title": "LaneIn"
                   },
                   "LaneOutcomesIn": {
@@ -365,10 +372,17 @@
                         "title": "Lanes"
                       },
                       "transitions": {
-                        "items": {
-                          "$ref": "#/$defs/TransitionIn"
-                        },
-                        "type": "array",
+                        "anyOf": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/TransitionIn"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
                         "title": "Transitions"
                       },
                       "actors": {
@@ -412,7 +426,7 @@
                     },
                     "additionalProperties": false,
                     "type": "object",
-                    "required": ["start", "lanes", "transitions"],
+                    "required": ["start", "lanes"],
                     "title": "WorkflowIn"
                   }
                 },
@@ -2312,8 +2326,15 @@
                         "type": "string"
                       },
                       "name": {
-                        "title": "Name",
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Name"
                       },
                       "kind": {
                         "enum": ["queue", "agent", "gate", "waiting", "done"],
@@ -2386,7 +2407,7 @@
                         "title": "Skills By Type"
                       }
                     },
-                    "required": ["slug", "name", "kind"],
+                    "required": ["slug", "kind"],
                     "title": "LaneIn",
                     "type": "object"
                   },
@@ -2484,11 +2505,18 @@
                         "type": "array"
                       },
                       "transitions": {
-                        "items": {
-                          "$ref": "#/$defs/TransitionIn"
-                        },
-                        "title": "Transitions",
-                        "type": "array"
+                        "anyOf": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/TransitionIn"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Transitions"
                       },
                       "actors": {
                         "anyOf": [
@@ -2529,7 +2557,7 @@
                         "title": "Aging"
                       }
                     },
-                    "required": ["start", "lanes", "transitions"],
+                    "required": ["start", "lanes"],
                     "title": "WorkflowIn",
                     "type": "object"
                   }

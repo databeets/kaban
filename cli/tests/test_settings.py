@@ -71,15 +71,17 @@ def test_board_from_flag_then_environment() -> None:
 
 
 def test_actor_from_flag_then_environment() -> None:
-    assert actor_name("agent:a", {"KABAN_ACTOR": "owner"}) == "agent:a"
-    assert actor_name(None, {"KABAN_ACTOR": "owner"}) == "owner"
+    assert actor_name("agent:a", {"KABAN_ACTOR": "dispatcher"}) == "agent:a"
+    assert actor_name(None, {"KABAN_ACTOR": "dispatcher"}) == "dispatcher"
+    assert actor_name(None, {}) == "owner"
+    assert actor_name(None, {"KABAN_ACTOR": ""}) == "owner"
 
 
 @pytest.mark.parametrize(
     ("flag", "env"),
-    [(None, {}), (None, {"KABAN_ACTOR": ""}), ("", {"KABAN_ACTOR": "owner"})],
+    [("", {"KABAN_ACTOR": "owner"}), ("   ", {}), (None, {"KABAN_ACTOR": "   "})],
 )
-def test_no_actor_or_an_empty_one_is_refused(
+def test_explicit_empty_or_blank_actor_is_refused(
     flag: str | None, env: dict[str, str]
 ) -> None:
     with pytest.raises(UsageError):

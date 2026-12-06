@@ -161,7 +161,7 @@ def test_cli_rename_board_kaban_board_env_ignored(
         ("board", "rename", "alpha"),
         ("board", "rename"),
         ("board", "rename", "alpha", "New", "--board", "alpha", "--actor", "owner"),
-        ("board", "rename", "alpha", "New"),
+        ("board", "rename", "alpha", "New", "--actor", ""),
     ],
 )
 def test_cli_rename_board_usage_errors_send_nothing(
@@ -173,6 +173,19 @@ def test_cli_rename_board_usage_errors_send_nothing(
     result = run(capsys, *argv, url=server.url, env={})
     assert result.code == 2 and result.out == "" and result.err != ""
     assert server.seen == []
+
+
+def test_cli_rename_board_without_actor_defaults_to_owner(
+    capsys: pytest.CaptureFixture[str], stand_in: MakeStandIn
+) -> None:
+    server = stand_in(Reply(200, RENAMED_ALPHA))
+    result = run(
+        capsys, "board", "rename", "alpha", "New", url=server.url, env={}
+    )
+    assert result.code == 0 and server.seen[0].json() == {
+        "name": "New",
+        "actor": "owner",
+    }
 
 
 @pytest.mark.parametrize(

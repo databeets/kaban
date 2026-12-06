@@ -153,7 +153,7 @@ def test_required_lists() -> None:
     tools = {tool.name: tool.input_schema for tool in build_tools(make_session())}
     assert tools["show_card"]["required"] == ["card"]
     assert tools["report_run"]["required"] == ["card", "run", "outcome"]
-    assert tools["edit_card"]["required"] == ["card", "revision"]
+    assert tools["edit_card"]["required"] == ["card"]
     defaults = {
         tool.name: tool.input_schema
         for tool in build_tools(make_session(card="task-0001", run="r1"))
@@ -331,12 +331,42 @@ def test_edit_card_sends_exactly_the_edit(stand_in: MakeStandIn) -> None:
     }
 
 
+def test_edit_card_without_revision_applies_to_latest(
+    stand_in: MakeStandIn,
+) -> None:
+    stand = stand_in(
+        routes(
+            {
+                ("GET", "/api/v1/boards/alpha/cards/task-0001"): Reply(
+                    200, {**CARD, "revision": 4}
+                ),
+                ("PATCH", "/api/v1/boards/alpha/cards/task-0001"): Reply(
+                    200, {**CARD, "title": "Latest", "revision": 5}
+                ),
+            }
+        )
+    )
+    found = structured(
+        one_call(stand, "edit_card", {"card": "task-0001", "title": "Latest"})
+    )
+    assert (found["title"], found["revision"]) == ("Latest", 5)
+    assert [(s.method, s.target) for s in stand.seen] == [
+        ("GET", "/api/v1/boards/alpha/cards/task-0001"),
+        ("PATCH", "/api/v1/boards/alpha/cards/task-0001"),
+    ]
+    assert stand.seen[1].json() == {
+        "revision": 4,
+        "actor": "agent:test",
+        "title": "Latest",
+    }
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"card": "task-0001", "title": "X"},
         {"card": "task-0001", "revision": 0, "title": "X"},
         {"card": "task-0001", "revision": 1},
+        {"card": "task-0001", "title": None},
         {"card": "task-0001", "revision": 1, "title": None},
         {"card": "task-0001", "revision": 1, "body": None},
         {"card": "task-0001", "revision": True, "title": "X"},
@@ -347,7 +377,7 @@ def test_edits_refused_before_a_request(
 ) -> None:
     stand = stand_in(Reply(200, CARD))
     found = structured(one_call(stand, "edit_card", arguments))
-    assert found["status"] is None and "revision (required)" in found["hint"]
+    assert found["status"] is None and "card (required)" in found["hint"]
     assert stand.seen == []
 
 
@@ -514,14 +544,57 @@ def review_lanes(actor: str, lane: str, previous: str | None) -> list[str]:
 def test_allowed_moves_on_the_review_workflow() -> None:
     assert review_lanes("agent:test", "drafted", None) == []
     assert review_lanes("owner", "awaiting-decision", "revising") == [
+        "drafted",
         "open-for-comment",
         "revising",
+        "decided",
+    ]
+    assert review_lanes("owner", "revising", "open-for-comment") == [
+        "drafted",
+        "open-for-comment",
+        "awaiting-decision",
         "decided",
     ]
     assert review_lanes("dispatcher", "revising", "open-for-comment") == [
         "awaiting-decision"
     ]
     assert review_lanes("Owner", "drafted", None) == []  # names are exact
+
+
+def test_allowed_moves_step2_defaults_and_implied_outcomes() -> None:
+    from kaban_mcp.moves import allowed_moves
+
+    minimal = {
+        "start": "inbox",
+        "lanes": [
+            {"slug": "inbox", "kind": "queue"},
+            {"slug": "process", "kind": "agent"},
+            {"slug": "needs-input", "kind": "gate"},
+            {"slug": "done", "kind": "done"},
+        ],
+        "outcomes": {
+            "process": {
+                "done": "done",
+                "needs-input": "needs-input",
+                "failed": "needs-input",
+            }
+        },
+    }
+    in_process = {**CARD, "lane": "process", "previous_lane": "inbox"}
+    owner_res = allowed_moves("amy", in_process, minimal, "owner")
+    assert owner_res["kind"] == "owner"
+    assert owner_res["moves"] == [
+        {"lane": "inbox", "name": "inbox", "kind": "queue"},
+        {"lane": "needs-input", "name": "needs-input", "kind": "gate"},
+        {"lane": "done", "name": "done", "kind": "done"},
+    ]
+    dispatcher_res = allowed_moves("amy", in_process, minimal, "dispatcher")
+    assert (dispatcher_res["kind"], lanes_of(dispatcher_res)) == (
+        "dispatcher",
+        ["needs-input", "done"],
+    )
+    agent_res = allowed_moves("amy", in_process, minimal, "agent:bot")
+    assert (agent_res["kind"], agent_res["moves"]) == ("agent", [])
 
 
 def test_star_and_previous() -> None:
