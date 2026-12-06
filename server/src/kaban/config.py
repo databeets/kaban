@@ -16,13 +16,17 @@ DEFAULT_DATA_DIR = "./data"
 DEFAULT_STORAGE = "sqlite"
 DEFAULT_PORT = 4180
 TOKENS_FILE_SETTING = "KABAN_TOKENS_FILE"
+WORKFLOWS_DIR_SETTING = "KABAN_WORKFLOWS_DIR"
+DEFAULT_WORKFLOWS_SUBDIR = "workflows"
 NO_CONFIG_SETTING = "KABAN_NO_CONFIG"
 CONFIG_SETTING = "KABAN_CONFIG"
 DATABEETS_CONFIG_SETTING = "DATABEETS_CONFIG"
 CONFIG_SUBPATH = Path("databeets") / "config.toml"
 MAX_CONFIG_BYTES = 1_048_576
 TRUTHY_FLAGS = frozenset({"1", "true", "yes"})
-SERVER_KEYS = frozenset({"port", "data_dir", "storage", "web_dir", "tokens_file"})
+SERVER_KEYS = frozenset(
+    {"port", "data_dir", "storage", "web_dir", "tokens_file", "workflows_dir"}
+)
 CLIENT_KEYS = frozenset({"url", "port", "board", "actor", "token_ref"})
 
 
@@ -37,6 +41,7 @@ class ServerConfigValues:
     storage: str | None = None
     web_dir: Path | None = None
     tokens_file: Path | None = None
+    workflows_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,7 @@ class Settings:
     # Set: identity is on, with this tokens file, as the setting gave it (relative
     # to the working directory, or resolved from config.toml's parent). Unset: off.
     tokens_file: str | None = None
+    workflows_dir: Path | None = None
 
 
 def is_no_config(env: Mapping[str, str]) -> bool:
@@ -172,6 +178,18 @@ def _reject_plaintext_token(path: Path, table: Mapping[str, Any], place: str) ->
         )
 
 
+def _optional_server_path(
+    path: Path, raw_section: Mapping[str, Any], key: str, env: Mapping[str, str]
+) -> Path | None:
+    if key not in raw_section:
+        return None
+    return _resolve_config_relative(
+        path,
+        _require_non_empty_str(path, f"server.{key}", raw_section[key]),
+        env,
+    )
+
+
 def _parse_server_section(
     path: Path, raw_section: object, env: Mapping[str, str]
 ) -> ServerConfigValues:
@@ -189,15 +207,6 @@ def _parse_server_section(
         if "port" in raw_section
         else None
     )
-    data_dir = (
-        _resolve_config_relative(
-            path,
-            _require_non_empty_str(path, "server.data_dir", raw_section["data_dir"]),
-            env,
-        )
-        if "data_dir" in raw_section
-        else None
-    )
     storage: str | None = None
     if "storage" in raw_section:
         storage = _require_non_empty_str(path, "server.storage", raw_section["storage"])
@@ -206,32 +215,13 @@ def _parse_server_section(
                 f"config file {path}: server.storage must be one of "
                 f"{', '.join(BACKENDS)}"
             )
-    web_dir = (
-        _resolve_config_relative(
-            path,
-            _require_non_empty_str(path, "server.web_dir", raw_section["web_dir"]),
-            env,
-        )
-        if "web_dir" in raw_section
-        else None
-    )
-    tokens_file = (
-        _resolve_config_relative(
-            path,
-            _require_non_empty_str(
-                path, "server.tokens_file", raw_section["tokens_file"]
-            ),
-            env,
-        )
-        if "tokens_file" in raw_section
-        else None
-    )
     return ServerConfigValues(
         port=port,
-        data_dir=data_dir,
+        data_dir=_optional_server_path(path, raw_section, "data_dir", env),
         storage=storage,
-        web_dir=web_dir,
-        tokens_file=tokens_file,
+        web_dir=_optional_server_path(path, raw_section, "web_dir", env),
+        tokens_file=_optional_server_path(path, raw_section, "tokens_file", env),
+        workflows_dir=_optional_server_path(path, raw_section, "workflows_dir", env),
     )
 
 
@@ -340,8 +330,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     elif config.server.port is not None:
         port = config.server.port
     elif (
-        config.url is not None
-        and (url_port := _port_from_url(config.url)) is not None
+        config.url is not None and (url_port := _port_from_url(config.url)) is not None
     ):
         port = url_port
     else:
@@ -361,7 +350,23 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         port=port,
         web_dir=web_dir,
         tokens_file=_tokens_file_from(env, config),
+        workflows_dir=_workflows_dir_from(env, config),
     )
+
+
+def _workflows_dir_from(env: Mapping[str, str], config: ConfigFile) -> Path | None:
+    if WORKFLOWS_DIR_SETTING in env:
+        text = env[WORKFLOWS_DIR_SETTING]
+        if not text:
+            raise ConfigError(f"{WORKFLOWS_DIR_SETTING} is set but empty")
+        return Path(text)
+    if config.server.workflows_dir is not None:
+        return config.server.workflows_dir
+    if config.path is not None:
+        auto_dir = config.path.parent / DEFAULT_WORKFLOWS_SUBDIR
+        if auto_dir.is_dir():
+            return auto_dir
+    return None
 
 
 def _tokens_file_from(env: Mapping[str, str], config: ConfigFile) -> str | None:

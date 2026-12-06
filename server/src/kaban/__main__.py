@@ -53,6 +53,7 @@ def main() -> None:
     from kaban.models import StoreError
     from kaban.store import make_store
     from kaban.web import check_web_dir
+    from kaban.workflows_sync import WorkflowSync, check_workflows_dir
 
     try:
         settings = load_settings(os.environ)
@@ -64,6 +65,13 @@ def main() -> None:
         except ConfigError as error:
             _fail(str(error))
     token_count = _check_tokens_file(settings)
+    if settings.workflows_dir is not None:
+        try:
+            check_workflows_dir(
+                settings.workflows_dir, settings.data_dir, settings.web_dir
+            )
+        except ConfigError as error:
+            _fail(str(error))
     # One server per data directory: held until the process exits.
     try:
         lock_data_dir(settings.data_dir)
@@ -79,9 +87,18 @@ def main() -> None:
     if token_count is not None:
         _log_identity_on(*token_count)
     hub = EventHub()
-    service = BoardService(store, hub, EventIdGenerator())
+    workflow_sync = (
+        WorkflowSync(settings.workflows_dir)
+        if settings.workflows_dir is not None
+        else None
+    )
+    service = BoardService(store, hub, EventIdGenerator(), workflow_sync=workflow_sync)
     app = create_app(
-        service, hub, web_dir=settings.web_dir, tokens_file=settings.tokens_file
+        service,
+        hub,
+        web_dir=settings.web_dir,
+        tokens_file=settings.tokens_file,
+        workflow_sync=workflow_sync,
     )
     try:
         uvicorn.run(

@@ -1,6 +1,7 @@
 """The HTTP layer: routes, error shapes and the event stream."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -96,6 +97,7 @@ from kaban.safety import (
 from kaban.tokens import TokensPath
 from kaban.web import WebApp
 from kaban.workflow import Workflow, parse_workflow, workflow_json
+from kaban.workflows_sync import WorkflowSync
 
 PING_SECONDS = 5.0
 DISCONNECT_WAIT_SECONDS = 1.0
@@ -465,19 +467,29 @@ def create_app(
     ping_seconds: float = PING_SECONDS,
     web_dir: Path | None = None,
     tokens_file: TokensPath | None = None,
+    workflow_sync: WorkflowSync | None = None,
 ) -> FastAPI:
     """The app. With `tokens_file` set, identity is on for every write."""
+    active_sync = workflow_sync if workflow_sync is not None else service.workflow_sync
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        watch_task: asyncio.Task[None] | None = None
         try:
+            if active_sync is not None:
+                await active_sync.sync_startup(service)
+                watch_task = asyncio.create_task(active_sync.watch_loop(service))
             yield
         finally:
+            if watch_task is not None:
+                watch_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await watch_task
             service.close()
 
     app = KabanApp(
         title="Kaban",
-        version="0.5.0",
+        version="0.6.0",
         responses=ERROR_RESPONSES,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",

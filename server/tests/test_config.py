@@ -13,6 +13,7 @@ def test_defaults() -> None:
     assert settings.port == 4180
     assert settings.web_dir is None
     assert settings.tokens_file is None
+    assert settings.workflows_dir is None
 
 
 def test_set_values() -> None:
@@ -288,3 +289,57 @@ def test_top_level_loopback_url_sets_server_port(tmp_path: Path) -> None:
     # Remote url does not hijack local server bind port.
     cfg.write_text('url = "https://kaban.example.com:8443"\n', encoding="utf-8")
     assert load_settings({"KABAN_CONFIG": str(cfg)}).port == 4180
+
+
+def test_workflows_dir_resolution_precedence(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    cfg_dir = home / ".config" / "databeets"
+    cfg_dir.mkdir(parents=True)
+    cfg = cfg_dir / "config.toml"
+    cfg.write_text("[server]\nport = 4180\n", encoding="utf-8")
+
+    # Without a workflows/ sibling directory, workflows_dir stays None.
+    assert load_settings({"HOME": str(home)}).workflows_dir is None
+
+    # Creating <config_dir>/workflows/ activates auto-detection when config.toml loads.
+    auto_dir = cfg_dir / "workflows"
+    auto_dir.mkdir()
+    assert load_settings({"HOME": str(home)}).workflows_dir == auto_dir
+
+    # A regular file named workflows/ does NOT auto-activate.
+    auto_dir.rmdir()
+    auto_dir.write_text("not a dir", encoding="utf-8")
+    assert load_settings({"HOME": str(home)}).workflows_dir is None
+    auto_dir.unlink()
+    auto_dir.mkdir()
+
+    # KABAN_NO_CONFIG=1 keeps workflows_dir None even if workflows/ exists.
+    assert (
+        load_settings({"HOME": str(home), "KABAN_NO_CONFIG": "1"}).workflows_dir is None
+    )
+
+    # Without config.toml, <dir>/workflows/ alone does NOT auto-activate.
+    cfg.unlink()
+    assert load_settings({"HOME": str(home)}).workflows_dir is None
+    cfg.write_text('[server]\nworkflows_dir = "~/custom-wf"\n', encoding="utf-8")
+
+    # [server].workflows_dir overrides <config_dir>/workflows/ and expands ~.
+    assert load_settings({"HOME": str(home)}).workflows_dir == home / "custom-wf"
+
+    # Relative [server].workflows_dir resolves relative to config.toml parent.
+    cfg.write_text('[server]\nworkflows_dir = "rel-wf"\n', encoding="utf-8")
+    assert load_settings({"HOME": str(home)}).workflows_dir == cfg_dir / "rel-wf"
+
+    # KABAN_WORKFLOWS_DIR overrides [server].workflows_dir and auto-detection.
+    assert load_settings(
+        {"HOME": str(home), "KABAN_WORKFLOWS_DIR": "/env/wf"}
+    ).workflows_dir == Path("/env/wf")
+
+    # Empty KABAN_WORKFLOWS_DIR raises ConfigError.
+    with pytest.raises(ConfigError, match="KABAN_WORKFLOWS_DIR"):
+        load_settings({"KABAN_WORKFLOWS_DIR": ""})
+
+    # Empty server.workflows_dir in config.toml raises ConfigError.
+    cfg.write_text('[server]\nworkflows_dir = ""\n', encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_settings({"KABAN_CONFIG": str(cfg)})

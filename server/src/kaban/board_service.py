@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from kaban.comments import (
     Comment,
@@ -64,6 +64,9 @@ from kaban.runs import (
 )
 from kaban.store import Store
 from kaban.workflow import DEFAULT_WORKFLOW, MoveCheck, Workflow
+
+if TYPE_CHECKING:
+    from kaban.workflows_sync import WorkflowSync
 
 
 class ServiceError(Exception):
@@ -182,15 +185,21 @@ class BoardService:
         hub: EventHub,
         event_ids: EventIdGenerator,
         now: Callable[[], datetime] = utc_now,
+        workflow_sync: WorkflowSync | None = None,
     ) -> None:
         self._store = store
         self._hub = hub
         self._event_ids = event_ids
         self._now = now
+        self._workflow_sync = workflow_sync
         self._lock = asyncio.Lock()
         latest = self._store.latest_event_id()
         if latest is not None:
             self._event_ids.advance_past(latest)
+
+    @property
+    def workflow_sync(self) -> WorkflowSync | None:
+        return self._workflow_sync
 
     def close(self) -> None:
         self._store.close()
@@ -274,6 +283,7 @@ class BoardService:
         workflow: Workflow | None = None,
         *,
         actor: ActorClaim,
+        write_back: bool = True,
     ) -> Board:
         """Create a board, with its own workflow or (without one) the default.
 
@@ -297,9 +307,15 @@ class BoardService:
                 lambda: Board(key=key, name=name, created=format_timestamp(self._now()))
             )
             await self._save_board(board, workflow)
+            if write_back and self._workflow_sync is not None:
+                self._workflow_sync.write_board(
+                    board, DEFAULT_WORKFLOW if workflow is None else workflow
+                )
             return board
 
-    async def delete_board(self, key: str, actor: ActorClaim) -> tuple[Board, int, str]:
+    async def delete_board(
+        self, key: str, actor: ActorClaim, *, write_back: bool = True
+    ) -> tuple[Board, int, str]:
         """Soft-delete a board in storage, keeping all its rows intact.
 
         In order: 404 for an unknown board, 400/403 for the actor, 403 unless
@@ -327,6 +343,8 @@ class BoardService:
                 raise DeleteFailedError(
                     f"could not delete board {key}: {error}"
                 ) from None
+            if write_back and self._workflow_sync is not None:
+                self._workflow_sync.remove_board(key)
             self._emit(
                 BoardDeleted(
                     id=self._event_ids.next_id(),
@@ -338,7 +356,12 @@ class BoardService:
             return board, cards, at
 
     async def rename_board(
-        self, board: str, name: str, actor: ActorClaim
+        self,
+        board: str,
+        name: str,
+        actor: ActorClaim,
+        *,
+        write_back: bool = True,
     ) -> Board:
         """Rename a board's display name in place; only an owner may.
 
@@ -363,6 +386,8 @@ class BoardService:
                 updated = self._store.rename_board(board, name)
             except BoardNotFoundError:
                 raise NotFoundError("board not found") from None
+            if write_back and self._workflow_sync is not None:
+                self._workflow_sync.write_board(updated, workflow)
             self._emit(
                 BoardRenamedEvent(
                     id=self._event_ids.next_id(),
@@ -589,7 +614,12 @@ class BoardService:
         self._publish_run(run, at=moved.updated, actor=actor)
 
     async def replace_workflow(
-        self, board: str, workflow: Workflow, actor: ActorClaim
+        self,
+        board: str,
+        workflow: Workflow,
+        actor: ActorClaim,
+        *,
+        write_back: bool = True,
     ) -> Workflow:
         """Make `workflow` the board's workflow; only an owner may.
 
@@ -598,7 +628,7 @@ class BoardService:
         the no-op, then the write.
         """
         async with self._lock:
-            self.get_board(board)
+            existing_board = self.get_board(board)
             name = self._resolve(actor)
             current = self._store.get_workflow(board)
             if current.actor_kind(name) != "owner":
@@ -617,6 +647,8 @@ class BoardService:
             if workflow == current:
                 return current
             self._store.save_workflow(board, workflow)
+            if write_back and self._workflow_sync is not None:
+                self._workflow_sync.write_board(existing_board, workflow)
             self._emit(
                 WorkflowReplaced(
                     id=self._event_ids.next_id(),

@@ -194,6 +194,7 @@ enabled = true
 [server]
 port = 4199
 data_dir = "./data"
+workflows_dir = "./workflows"
 
 [client]
 board = "factory"

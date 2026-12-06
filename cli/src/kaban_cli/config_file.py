@@ -19,7 +19,9 @@ DATABEETS_CONFIG_SETTING = "DATABEETS_CONFIG"
 CONFIG_SUBPATH = Path("databeets") / "config.toml"
 MAX_CONFIG_BYTES = 1_048_576
 TRUTHY_FLAGS = frozenset({"1", "true", "yes"})
-SERVER_KEYS = frozenset({"port", "data_dir", "storage", "web_dir", "tokens_file"})
+SERVER_KEYS = frozenset(
+    {"port", "data_dir", "storage", "web_dir", "tokens_file", "workflows_dir"}
+)
 CLIENT_KEYS = frozenset({"url", "port", "board", "actor", "token_ref"})
 
 _CLIENT_HEADER_RE = re.compile(r"^\s*\[\s*client\s*\]\s*(?:#.*)?$")
@@ -39,6 +41,7 @@ class ServerConfigValues:
     storage: str | None = None
     web_dir: Path | None = None
     tokens_file: Path | None = None
+    workflows_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -228,6 +231,17 @@ def _validate_and_extract(
                     env,
                 )
                 if "tokens_file" in raw_server
+                else None
+            ),
+            workflows_dir=(
+                _resolve_config_relative(
+                    path,
+                    _require_non_empty_str(
+                        path, "server.workflows_dir", raw_server["workflows_dir"]
+                    ),
+                    env,
+                )
+                if "workflows_dir" in raw_server
                 else None
             ),
         )
