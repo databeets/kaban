@@ -155,7 +155,12 @@ def free_port() -> int:
 def running_server(data_dir: Path) -> Iterator[str]:
     port = free_port()
     env = {
-        **{k: v for k, v in os.environ.items() if not k.startswith("KABAN_")},
+        **{
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+        },
+        "KABAN_NO_CONFIG": "1",
         "KABAN_DATA_DIR": str(data_dir),
         "KABAN_PORT": str(port),
     }

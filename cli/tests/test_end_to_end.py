@@ -48,7 +48,12 @@ def data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def server_url(data_dir: Path) -> Iterator[str]:
     port = free_port()
     env = {
-        **{k: v for k, v in os.environ.items() if not k.startswith("KABAN_")},
+        **{
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+        },
+        "KABAN_NO_CONFIG": "1",
         "KABAN_DATA_DIR": str(data_dir),
         "KABAN_PORT": str(port),
     }
@@ -172,7 +177,12 @@ def test_watch_receives_a_move_from_the_real_server(
             capsys, server_url, "card", "add", "W", "--board", "watched", "--json"
         ).out
     )
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     env["KABAN_URL"] = server_url
     process = subprocess.Popen(
         [sys.executable, "-m", "kaban_cli", "watch", "--board", "watched", "--json"],
@@ -345,7 +355,12 @@ def test_watch_receives_an_edit_from_the_real_server(
     card = json.loads(
         kaban(capsys, server_url, "card", "add", "E", "--board", "edited", "--json").out
     )
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     env["KABAN_URL"] = server_url
     process = subprocess.Popen(
         [sys.executable, "-m", "kaban_cli", "watch", "--board", "edited", "--json"],
@@ -388,7 +403,12 @@ def test_ask_answer_watch_and_list_against_the_real_server(
     card = as_json(kaban(capsys, server_url, "card", "add", "Q", *board, "--json"))
     probe = as_json(kaban(capsys, server_url, "card", "add", "P", *board, "--json"))
     assert (card["comment_count"], card["open_questions"]) == (0, [])
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     env["KABAN_URL"] = server_url
     process = subprocess.Popen(
         [sys.executable, "-m", "kaban_cli", "watch", "--board", "asked", "--json"],
@@ -504,7 +524,12 @@ def test_a_run_from_claim_to_outcome_move_against_the_real_server(
     card = as_json(go("card", "add", "Parse the logs", "--json", actor="owner"))
     moved = as_json(go("card", "move", card["id"], "propose", "--json", actor="owner"))
     visit = str(moved["lane_revision"])
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     env["KABAN_URL"] = server_url
     watcher = subprocess.Popen(
         [sys.executable, "-m", "kaban_cli", "watch", *board, "--json"],

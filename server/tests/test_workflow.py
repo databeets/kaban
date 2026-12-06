@@ -679,10 +679,6 @@ def test_amy_workflow_transitions_and_outcomes() -> None:
     assert process.skills_by_type == (
         ("slack-amy", SkillRoute("amy-slack-intake")),
         ("duty:*", SkillRoute("amy-ritual")),
-        (
-            "inbox:email",
-            SkillRoute("amy-untrusted-triage", "amy-untrusted"),
-        ),
     )
     assert process.resolve_skill_runner("slack-amy") == (
         "amy-slack-intake",
@@ -691,10 +687,6 @@ def test_amy_workflow_transitions_and_outcomes() -> None:
     assert process.resolve_skill_runner("duty:morning") == (
         "amy-ritual",
         "amy-worker",
-    )
-    assert process.resolve_skill_runner("inbox:email") == (
-        "amy-untrusted-triage",
-        "amy-untrusted",
     )
     assert process.resolve_skill_runner("change") == ("amy-process", "amy-worker")
     assert process.resolve_skill_runner(None) == ("amy-process", "amy-worker")

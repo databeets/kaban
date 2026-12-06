@@ -15,9 +15,6 @@ lanes:
     skills_by_type:
       "slack-amy": amy-slack-intake
       "duty:*": amy-ritual
-      "inbox:email":
-        skill: amy-untrusted-triage
-        runner: amy-untrusted
   - slug: done
     name: Done
     kind: done

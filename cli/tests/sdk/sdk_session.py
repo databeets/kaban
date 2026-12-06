@@ -22,7 +22,12 @@ async def session(mode: str, url: str, command: list[str]) -> dict[str, Any]:
     server = StdioServerParameters(
         command=command[0],
         args=command[1:],
-        env={"KABAN_URL": url, "KABAN_BOARD": "alpha", "KABAN_ACTOR": "agent:sdk"},
+        env={
+            "KABAN_NO_CONFIG": "1",
+            "KABAN_URL": url,
+            "KABAN_BOARD": "alpha",
+            "KABAN_ACTOR": "agent:sdk",
+        },
     )
     report: dict[str, Any] = {"mode": mode}
     try:

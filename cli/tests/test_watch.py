@@ -151,7 +151,12 @@ def test_watch_needs_no_actor(
 
 
 def start_watch(url: str, *extra: str) -> subprocess.Popen[str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     env["KABAN_URL"] = url
     return subprocess.Popen(
         [sys.executable, "-m", "kaban_cli", "watch", "--all-boards", *extra],
@@ -187,7 +192,12 @@ def test_sigint_exits_0_even_when_the_shell_started_it_ignoring_sigint(
     fake_kaban: FakeKaban,
 ) -> None:
     # A shell's background job starts with SIGINT ignored.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     env["KABAN_URL"] = fake_kaban.url
     process = subprocess.Popen(
         [sys.executable, "-m", "kaban_cli", "watch", "--all-boards"],

@@ -37,10 +37,11 @@ def _mcp_env(server: ServerHandle) -> dict[str, str]:
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith("KABAN_") and k != "VIRTUAL_ENV"
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG" and k != "VIRTUAL_ENV"
     }
     env.update(
         {
+            "KABAN_NO_CONFIG": "1",
             "KABAN_URL": server.url,
             "KABAN_ACTOR": "agent:e2e",
             "KABAN_BOARD": "alpha",

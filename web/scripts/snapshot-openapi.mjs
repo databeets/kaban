@@ -3,7 +3,7 @@
 // test also reads openapi.identity.snapshot.json, saved from a server with identity on.
 import { mkdirSync, writeFileSync } from "node:fs";
 
-const port = process.env["KABAN_PORT"] ?? "4100";
+const port = process.env["KABAN_PORT"] ?? "4180";
 const name = process.argv[2] ?? "openapi.snapshot.json";
 if (!/^[a-z.]+\.json$/.test(name)) {
   console.error(`not a snapshot file name: ${name}`);

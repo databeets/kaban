@@ -22,6 +22,7 @@ from kaban.models import (
     CardChanges,
     EtaStatus,
     NewCard,
+    check_card_type,
     check_date,
     check_eta,
     check_eta_note,
@@ -45,7 +46,7 @@ Body = Annotated[str, AfterValidator(check_body)]
 SingleLine = Annotated[str, AfterValidator(check_single_line)]
 Actor = SingleLine
 BoardKey = Annotated[str, Str(pattern=BOARD_KEY_PATTERN.pattern)]
-CardType = Annotated[Line, Str(pattern=r"^(change|note|duty:[^\s]+)$")]
+CardType = Annotated[str, AfterValidator(check_card_type)]
 Score = Annotated[int, Field(ge=1, le=3)]
 Budget = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 # A positive JSON integer. Strict mode refuses `true`, `1.0` and `"1"` for an int.

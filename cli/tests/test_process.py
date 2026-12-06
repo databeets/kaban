@@ -16,7 +16,12 @@ MakeStandIn = Callable[..., StandIn]
 def kaban_process(
     *argv: str | bytes, url: str | None = None, extra: dict[str, str] | None = None
 ) -> subprocess.Popen[bytes]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     env.update(extra or {})
     if url is not None:
         env["KABAN_URL"] = url

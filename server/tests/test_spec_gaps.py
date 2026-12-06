@@ -102,8 +102,10 @@ def test_duplicate_board_leaves_board_file_unchanged(
         {"title": "A", "actor": ""},
         "Fix the login page",
         ["x"],
-        {"title": "A", **OWNER, "type": "bug"},
-        {"title": "A", **OWNER, "type": "duty:"},
+        {"title": "A", **OWNER, "type": ""},
+        {"title": "A", **OWNER, "type": "a b"},
+        {"title": "A", **OWNER, "type": "-bad"},
+        {"title": "A", **OWNER, "type": "a" * 65},
         {"title": "A", **OWNER, "type": "Change"},
         {"title": "A", **OWNER, "impact": 2.5},
         {"title": "A", **OWNER, "urgency": "2"},
@@ -129,7 +131,15 @@ def test_card_create_refusals_add_no_file(
 
 def test_accepted_type_values(client: TestClient) -> None:
     make_board(client)
-    for value in ("change", "note", "duty:triage"):
+    for value in (
+        "change",
+        "note",
+        "duty:triage",
+        "duty:morning",
+        "slack-amy",
+        "inbox:email",
+        "pr-review",
+    ):
         assert make_card(client, type=value)["type"] == value
 
 

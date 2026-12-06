@@ -79,10 +79,6 @@ def test_context_factory_examples_have_expected_lanes_and_outcomes() -> None:
         "skills_by_type": {
             "slack-amy": "amy-slack-intake",
             "duty:*": "amy-ritual",
-            "inbox:email": {
-                "skill": "amy-untrusted-triage",
-                "runner": "amy-untrusted",
-            },
         },
     }
     assert amy["outcomes"] == {"process": {"done": "done"}}
@@ -93,9 +89,7 @@ def test_context_factory_examples_have_expected_lanes_and_outcomes() -> None:
     assert {"from": "inbox", "to": "process", "by": ["owner", "agent"]} in amy[
         "transitions"
     ]
-    assert {"from": "process", "to": "done", "by": ["dispatcher"]} in amy[
-        "transitions"
-    ]
+    assert {"from": "process", "to": "done", "by": ["dispatcher"]} in amy["transitions"]
     assert amy["actors"] == {"owner": ["owner"], "dispatcher": ["dispatcher"]}
 
     reviews = example("reviews")

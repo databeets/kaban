@@ -3,7 +3,7 @@ import type { ProxyOptions } from "vite";
 import { defineConfig } from "vitest/config";
 
 // Where the Kaban server listens; the dev and preview servers forward /api to it.
-const target = `http://127.0.0.1:${process.env["KABAN_PORT"] ?? "4100"}`;
+const target = `http://127.0.0.1:${process.env["KABAN_PORT"] ?? "4180"}`;
 
 // The policy the Kaban server sends with every file it serves (add-web-app-serving).
 const contentSecurityPolicy = [

@@ -5,7 +5,7 @@ from kaban_cli.settings import actor_name, board_key, server_address
 
 
 def test_default_address() -> None:
-    assert server_address(None, {}) == "http://127.0.0.1:4100"
+    assert server_address(None, {}) == "http://127.0.0.1:4180"
 
 
 def test_order_flag_then_url_then_port_then_default() -> None:
@@ -23,11 +23,11 @@ def test_an_empty_variable_counts_as_unset() -> None:
 @pytest.mark.parametrize(
     ("given", "expected"),
     [
-        ("http://127.0.0.1:4100", "http://127.0.0.1:4100"),
-        ("http://127.0.0.1:4100/", "http://127.0.0.1:4100"),
+        ("http://127.0.0.1:4180", "http://127.0.0.1:4180"),
+        ("http://127.0.0.1:4180/", "http://127.0.0.1:4180"),
         ("http://localhost", "http://localhost"),
         ("https://kaban.example:8443/", "https://kaban.example:8443"),
-        ("http://[::1]:4100", "http://[::1]:4100"),
+        ("http://[::1]:4180", "http://[::1]:4180"),
     ],
 )
 def test_accepted_addresses(given: str, expected: str) -> None:
@@ -37,12 +37,12 @@ def test_accepted_addresses(given: str, expected: str) -> None:
 @pytest.mark.parametrize(
     "given",
     [
-        "ftp://127.0.0.1:4100",
-        "127.0.0.1:4100",
-        "localhost:4100",
-        "http://127.0.0.1:4100/api/v1",
-        "http://127.0.0.1:4100/x",
-        "http://127.0.0.1:4100?a=b",
+        "ftp://127.0.0.1:4180",
+        "127.0.0.1:4180",
+        "localhost:4180",
+        "http://127.0.0.1:4180/api/v1",
+        "http://127.0.0.1:4180/x",
+        "http://127.0.0.1:4180?a=b",
         "http://127.0.0.1:abc",
         "http://127.0.0.1:0",
         "http://user@127.0.0.1",

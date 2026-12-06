@@ -176,7 +176,7 @@ def test_plain_http_to_a_named_host(capsys: pytest.CaptureFixture[str]) -> None:
     started = time.monotonic()
     result = run(
         capsys,
-        "card", "add", "A", "--board", "alpha", "--url", "http://kaban.example:4100",
+        "card", "add", "A", "--board", "alpha", "--url", "http://kaban.example:4180",
         env={"KABAN_TOKEN": made_up_token()},
     )  # fmt: skip
     assert result.code == 2 and time.monotonic() - started < 5
@@ -186,10 +186,10 @@ def test_plain_http_to_a_named_host(capsys: pytest.CaptureFixture[str]) -> None:
 @pytest.mark.parametrize(
     "address",
     [
-        "http://192.168.0.9:4100",
-        "http://127.0.0.2:4100",
+        "http://192.168.0.9:4180",
+        "http://127.0.0.2:4180",
         "http://[::2]:1",
-        "http://[::1]:4100",
+        "http://[::1]:4180",
     ],
 )
 def test_plain_http_to_other_addresses_is_refused(address: str) -> None:
@@ -202,9 +202,9 @@ def test_plain_http_to_other_addresses_is_refused(address: str) -> None:
     "address",
     [
         "https://kaban.example",
-        "http://127.0.0.1:4100",
-        "http://localhost:4100",
-        "http://LOCALHOST:4100",
+        "http://127.0.0.1:4180",
+        "http://localhost:4180",
+        "http://LOCALHOST:4180",
     ],
 )
 def test_https_and_loopback_are_allowed(address: str) -> None:

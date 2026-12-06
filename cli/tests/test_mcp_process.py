@@ -30,8 +30,19 @@ START_LINE = b"kaban mcp: serving board alpha as agent:test\n"
 
 
 def environment(url: str, **extra: str) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
-    env.update({"KABAN_URL": url, "KABAN_ACTOR": "agent:test", "KABAN_BOARD": "alpha"})
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env.update(
+        {
+            "KABAN_NO_CONFIG": "1",
+            "KABAN_URL": url,
+            "KABAN_ACTOR": "agent:test",
+            "KABAN_BOARD": "alpha",
+        }
+    )
     for name, value in extra.items():
         if value == "<unset>":
             env.pop(name, None)
@@ -140,7 +151,7 @@ def test_ends_with_its_input_and_starts_without_a_server(closed_port: int) -> No
         ((), {"KABAN_TOKEN": "kaban_secret-typo"}),
         ((), {"KABAN_TOKEN_FILE": "/nonexistent/token"}),
         ((), {"KABAN_TOKEN": TOKEN, "KABAN_TOKEN_FILE": "/nonexistent/token"}),
-        ((), {"KABAN_TOKEN": TOKEN, "KABAN_URL": "http://kaban.example:4100"}),
+        ((), {"KABAN_TOKEN": TOKEN, "KABAN_URL": "http://kaban.example:4180"}),
         (("--json",), {}),
     ],
 )

@@ -195,6 +195,11 @@ export function PanelFields({
   const sourceHref = safeHttpUrl(draft.source);
   const showingPreview = previewBody && problems.body === undefined;
 
+  const typeOptions =
+    draft.type !== "" && !["change", "note", "duty"].includes(draft.type)
+      ? ["change", "note", "duty", draft.type]
+      : ["change", "note", "duty"];
+
   return (
     <div className="cf-grid pn-grid">
       <Row
@@ -220,7 +225,7 @@ export function PanelFields({
           (type) => {
             onEdit({ type });
           },
-          ["change", "note", "duty"],
+          typeOptions,
         )}
         {beside("type")}
       </Row>

@@ -12,6 +12,7 @@ from kaban.text import check_line, check_single_line, check_text
 
 CARD_ID_PATTERN = re.compile(r"^[a-z]{4}-([0-9]{4,})$")
 BOARD_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9]{1,19}$")
+CARD_TYPE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,63}$", re.ASCII)
 DATE_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 TIMESTAMP_PATTERN = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
@@ -101,13 +102,15 @@ def check_actor(value: str) -> None:
     _check("actor", lambda: check_single_line(_string("actor", value)))
 
 
-def check_card_type(value: str) -> None:
-    """`change`, `note`, or `duty:` and a name with no white space."""
-    is_duty = value.startswith("duty:") and len(value) > 5
-    if value not in ("change", "note") and not (
-        is_duty and not any(char.isspace() for char in value[5:])
-    ):
-        raise InvalidValue("type must be change, note or duty:<name>")
+def check_card_type(value: str) -> str:
+    """Clean single-token card type: 1..64 chars of [a-z0-9._:-], alphanumeric start."""
+    _string("type", value)
+    if CARD_TYPE_PATTERN.fullmatch(value) is None:
+        raise InvalidValue(
+            "type must be 1 to 64 characters of lowercase letters, digits, "
+            "'.', '_', ':', or '-', starting with a letter or digit"
+        )
+    return value
 
 
 def check_eta(value: str) -> str:
@@ -338,8 +341,7 @@ class Card:
         check_timestamp("lane_entered", self.lane_entered)
         _check("body", lambda: check_text(_string("body", self.body), multiline=True))
         if self.type is not None:
-            check_card_type(_string("type", self.type))
-            _check("type", lambda: check_line(self.type or ""))
+            check_card_type(self.type)
         for name in ("goal", "source", "repo", "change", "external_ref"):
             _optional_line(name, getattr(self, name))
         _score("impact", self.impact)

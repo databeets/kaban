@@ -56,7 +56,7 @@ def test_other_hosts_are_421_on_every_method_and_path(
 
 
 @pytest.mark.parametrize(
-    "host", ["localhost", "127.0.0.1", "LOCALHOST:4100", "127.0.0.1:1"]
+    "host", ["localhost", "127.0.0.1", "LOCALHOST:4180", "127.0.0.1:1"]
 )
 def test_loopback_hosts_are_accepted(client: TestClient, host: str) -> None:
     assert client.get("/api/v1/boards", headers={"Host": host}).status_code == 200
@@ -97,7 +97,7 @@ def test_foreign_origin_on_post_is_403_and_changes_nothing(
     [
         "http://localhost:3000",
         "http://127.0.0.1",
-        "http://127.0.0.1:4100",
+        "http://127.0.0.1:4180",
         "https://localhost",
         "https://localhost:5173",
         "https://127.0.0.1",

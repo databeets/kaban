@@ -65,8 +65,8 @@ export function buildCreateRequest(values: ComposerValues): Built {
 
   const body: Omit<CardCreate, "actor"> = { title };
   if (values.body.trim() !== "") body.body = values.body;
-  if (values.type === "change" || values.type === "note") body.type = values.type;
   if (values.type === "duty") body.type = `duty:${dutyName}`;
+  else if (values.type !== "") body.type = values.type;
   if (goal !== "") body.goal = goal;
   if (values.impact !== "") body.impact = Number(values.impact);
   if (values.urgency !== "") body.urgency = Number(values.urgency);

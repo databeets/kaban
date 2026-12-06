@@ -15,7 +15,7 @@ from kaban_cli.errors import (
     VisitRefused,
 )
 from kaban_cli.parser import NO_COMMAND, bind_values, build_parser, prepare
-from kaban_cli.settings import TOKEN_FILE_SETTING, TOKEN_SETTING
+from kaban_cli.settings import TOKEN_FILE_SETTING, TOKEN_REF_SETTING, TOKEN_SETTING
 from kaban_client.errors import (
     ApiRefused,
     ClientError,
@@ -61,6 +61,7 @@ def _check_encodable(args: Sequence[str], environment: Mapping[str, str]) -> Non
         if name.startswith("KABAN_") and name not in (
             TOKEN_SETTING,
             TOKEN_FILE_SETTING,
+            TOKEN_REF_SETTING,
         ):
             try:
                 value.encode("utf-8")

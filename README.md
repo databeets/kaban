@@ -43,15 +43,17 @@ KABAN_DATA_DIR=/absolute/path/to/data uv run --project server kaban-server
 
 The server's command was renamed from `kaban` to `kaban-server`: the plain name `kaban` now belongs to the command-line client.
 
-Settings, all environment variables:
+Settings (`KABAN_*` environment variables override `[server]` in `~/.config/databeets/config.toml`, unless `KABAN_NO_CONFIG=1` is set):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KABAN_DATA_DIR` | `./data` | Directory holding `kaban.db` (and its WAL/SHM sidecars and `.kaban.lock`). Created if missing. |
 | `KABAN_STORAGE` | `sqlite` | Storage backend. `sqlite` is the only one. |
-| `KABAN_PORT` | `4100` | TCP port, 1 to 65535. |
-| `KABAN_WEB_DIR` | unset (no app) | Folder of built web app files to serve outside the API. Must exist, hold an `index.html` and not overlap `KABAN_DATA_DIR`. A relative path is taken from the working directory. |
-| `KABAN_TOKENS_FILE` | unset (identity off) | The tokens file. Set, actor identity is on and every write needs an access token (see "Actor identity"). Must be a valid tokens file outside `KABAN_DATA_DIR` and `KABAN_WEB_DIR`. A relative path is taken from the working directory. |
+| `KABAN_PORT` | `4180` | TCP port, 1 to 65535. |
+| `KABAN_WEB_DIR` | unset (no app) | Folder of built web app files to serve outside the API. Must exist, hold an `index.html` and not overlap `KABAN_DATA_DIR`. A relative path is taken from the working directory (or relative to `config.toml` when configured there). |
+| `KABAN_TOKENS_FILE` | unset (identity off) | The tokens file. Set (or configured via `[server].tokens_file`), actor identity is on and every write needs an access token (see "Actor identity"). Must be a valid tokens file outside `KABAN_DATA_DIR` and `KABAN_WEB_DIR`. |
+| `KABAN_CONFIG` | unset (`~/.config/databeets/config.toml`) | Explicit path to `config.toml` (else `DATABEETS_CONFIG`, `XDG_CONFIG_HOME/databeets/config.toml`, or `~/.config/databeets/config.toml`). |
+| `KABAN_NO_CONFIG` | unset | Set to `1`, `true`, or `yes` to skip loading any `config.toml` file. |
 
 ### Storage and migration
 
@@ -73,26 +75,26 @@ The server listens on `127.0.0.1` only. The HTTP API is under `/api/v1`; the API
 Create the `factory` board:
 
 ```
-curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"factory","name":"Factory","actor":"owner"}'
+curl -X POST localhost:4180/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"factory","name":"Factory","actor":"owner"}'
 ```
 
 Every request is checked in this order: `Host` must be `localhost` or `127.0.0.1` (421); a POST, PATCH or PUT with an `Origin` header needs a loopback origin (403); with actor identity on, a POST, PATCH or PUT in the API space needs a valid access token (401, or 503 when the tokens file cannot be used); a POST, PATCH or PUT must have `Content-Type: application/json` (415); the body must be at most 1,048,576 bytes (413). Then an unknown board, card or run is 404, and only then is the body validated (400; for a comment, that includes an answer naming no question of the card). With identity on, an `actor` in the body that is not the token's actor is refused next (403). After that come the board workflow's rules (see "Board workflows": for a move, 409 when no transition allows it, then 403 for the wrong kind of actor; for a replacement, 403 for an actor who is not an owner, then 409 for lanes that hold cards), and last the other conflicts (409 for a stale `revision` or `lane_revision`, or for a comment a question already answered or a card whose comments are full). For runs, the dispatcher check of a claim and the reporter check of a report count as the workflow's rules (403), and every refusal with a `reason` as a conflict (409); see "Runs". With identity on, `GET /api/v1/whoami` has the token check of a write, right after the `Host` check.
 
-The generated API description is at `http://127.0.0.1:4100/api/openapi.json` and a page to try it at `http://127.0.0.1:4100/api/docs`.
+The generated API description is at `http://127.0.0.1:4180/api/openapi.json` and a page to try it at `http://127.0.0.1:4180/api/docs`.
 
 ### Reading and editing a card
 
 Create a card on the `factory` board, then read it. The answer has every card field and the `body`:
 
 ```
-curl -X POST localhost:4100/api/v1/boards/factory/cards -H 'Content-Type: application/json' -d '{"title":"Fix the login page","body":"First draft","actor":"owner"}'
-curl localhost:4100/api/v1/boards/factory/cards/task-0001
+curl -X POST localhost:4180/api/v1/boards/factory/cards -H 'Content-Type: application/json' -d '{"title":"Fix the login page","body":"First draft","actor":"owner"}'
+curl localhost:4180/api/v1/boards/factory/cards/task-0001
 ```
 
 An edit is a `PATCH` on the card's address. It names the `revision` it is based on (the one just read), an `actor`, and the fields to change. Each named field is replaced whole (`body` and `depends_on` too), a field set to `null` is cleared, and fields not named keep their values:
 
 ```
-curl -X PATCH localhost:4100/api/v1/boards/factory/cards/task-0001 -H 'Content-Type: application/json' -d '{"revision":1,"actor":"owner","body":"Decision: use files.","impact":2}'
+curl -X PATCH localhost:4180/api/v1/boards/factory/cards/task-0001 -H 'Content-Type: application/json' -d '{"revision":1,"actor":"owner","body":"Decision: use files.","impact":2}'
 ```
 
 The answer is the edited card with `revision` 2. Moving a card to another lane can name a `revision` the same way; without one, a move applies whatever the card's revision is.
@@ -114,9 +116,9 @@ Every card has a thread of comments, kept apart from the card's own fields. A co
 Ask a question on `task-0001`, answer it, and list the card's comments:
 
 ```
-curl -X POST localhost:4100/api/v1/boards/factory/cards/task-0001/comments -H 'Content-Type: application/json' -d '{"actor":"agent:writer","kind":"question","text":"Which store should it use?"}'
-curl -X POST localhost:4100/api/v1/boards/factory/cards/task-0001/comments -H 'Content-Type: application/json' -d '{"actor":"owner","kind":"answer","answers":"c1","text":"Use files."}'
-curl localhost:4100/api/v1/boards/factory/cards/task-0001/comments
+curl -X POST localhost:4180/api/v1/boards/factory/cards/task-0001/comments -H 'Content-Type: application/json' -d '{"actor":"agent:writer","kind":"question","text":"Which store should it use?"}'
+curl -X POST localhost:4180/api/v1/boards/factory/cards/task-0001/comments -H 'Content-Type: application/json' -d '{"actor":"owner","kind":"answer","answers":"c1","text":"Use files."}'
+curl localhost:4180/api/v1/boards/factory/cards/task-0001/comments
 ```
 
 Each answer is `201` with the comment, and the list is `{"comments": [...]}`, oldest first:
@@ -130,7 +132,7 @@ A comment without `kind` is a plain `comment`. Ids are `c1`, `c2`, ... per card,
 Every card the API returns carries `comment_count` and `open_questions`, the ids of its questions that have no answer yet, in the order they were asked:
 
 ```
-curl localhost:4100/api/v1/boards/factory/cards/task-0001
+curl localhost:4180/api/v1/boards/factory/cards/task-0001
 {"id":"task-0001", ..., "comment_count":2,"open_questions":[],"body":"..."}
 ```
 
@@ -158,19 +160,19 @@ Or through the API alone, converting the YAML to JSON first (from the repository
 
 ```
 WORKFLOW=$(uv run --project server python -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' examples/workflows/document-review.yaml)
-curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d "{\"key\":\"docs\",\"name\":\"Design reviews\",\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
+curl -X POST localhost:4180/api/v1/boards -H 'Content-Type: application/json' -d "{\"key\":\"docs\",\"name\":\"Design reviews\",\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
 ```
 
 Read a board's workflow, always with every key (`display` defaults to `column`, an unset `skill` or `runner` is `null`):
 
 ```
-curl localhost:4100/api/v1/boards/docs/workflow
+curl localhost:4180/api/v1/boards/docs/workflow
 ```
 
 Replace it with a `PUT` holding `actor` and `workflow`. What `GET` returned can be sent back as it is:
 
 ```
-curl -X PUT localhost:4100/api/v1/boards/docs/workflow -H 'Content-Type: application/json' -d "{\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
+curl -X PUT localhost:4180/api/v1/boards/docs/workflow -H 'Content-Type: application/json' -d "{\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
 ```
 
 A replacement that changes something emits one `workflow.replaced` event (it names the board and the actor, not the definition, so a client reads the workflow again). One that changes nothing answers 200 and writes nothing.
@@ -215,8 +217,8 @@ It also shows the way round for another attempt. A card has at most one run per 
 
 ```
 WORKFLOW=$(uv run --project server python -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' examples/workflows/factory.yaml)
-curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d "{\"key\":\"build\",\"name\":\"Build\",\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
-curl localhost:4100/api/v1/boards/build/workflow
+curl -X POST localhost:4180/api/v1/boards -H 'Content-Type: application/json' -d "{\"key\":\"build\",\"name\":\"Build\",\"actor\":\"owner\",\"workflow\":$WORKFLOW}"
+curl localhost:4180/api/v1/boards/build/workflow
 ```
 
 A board that adopted the `factory` example before outcomes existed keeps the workflow it has, without outcomes, until the owner replaces it again (one `PUT` with an `outcomes` block).
@@ -256,16 +258,17 @@ mkdir -m 700 ~/.config/kaban
 export KABAN_TOKENS_FILE=~/.config/kaban/tokens.json
 ```
 
-Manage tokens with the server's own command, run from the repository root with the same `KABAN_TOKENS_FILE`, whether or not the server is running:
+Manage tokens with the server's own command, run from the repository root with the same `KABAN_TOKENS_FILE` (or `[server].tokens_file` in `config.toml`), whether or not the server is running:
 
 ```
 (umask 077; uv run --project server kaban-server token add owner > ~/.config/kaban/owner-cli-token)
+uv run --project server kaban-server token add owner --save-keychain
 uv run --project server kaban-server token add dispatcher
 uv run --project server kaban-server token list
 uv run --project server kaban-server token remove 0a1b2c3d
 ```
 
-- `token add <actor>` creates the tokens file if needed (mode 600), prints the new token alone on standard output, and its `id` on standard error. The token is shown only then, so save it at once: `>` writes exactly the token and a line break to a file, and `umask 077` in the same subshell makes that file private from the moment it exists. Concurrent `token add` and `token remove` commands take turns, through a lock file beside the tokens file (`tokens.json.lock`); it holds no data, and a command that cannot get it within 10 seconds changes nothing and exits 2. An actor name is at most 100 characters. An actor may have several tokens, each with its own `id`.
+- `token add <actor> [--save-keychain [--keychain-service NAME] [--keychain-account NAME]]` creates the tokens file if needed (mode 600), prints the new token alone on standard output, and its `id` on standard error. With `--save-keychain` on macOS, it stores the token in macOS Keychain via `security -i` stdin (`service` defaults to `databeets.kaban`, `account` to `<actor>`) and prints only `keychain:<service>/<account>` to stdout. Without `--save-keychain`, the token is shown only then, so save it at once: `>` writes exactly the token and a line break to a file, and `umask 077` in the same subshell makes that file private from the moment it exists. Concurrent `token add` and `token remove` commands take turns, through a lock file beside the tokens file (`tokens.json.lock`); it holds no data, and a command that cannot get it within 10 seconds changes nothing and exits 2. An actor name is at most 100 characters. An actor may have several tokens, each with its own `id`.
 - `token list` prints one line per token: `id`, `actor` and `created`, separated by tabs. It never prints a token or a hash.
 - `token remove <id>` removes one token; exit code 1 when no token has that `id`.
 - Exit code 2 for a usage error, an unset `KABAN_TOKENS_FILE`, a folder that does not exist, or a tokens file that cannot be used. `kaban-server` with any argument other than `token ...` is a usage error and starts nothing.
@@ -298,7 +301,7 @@ Switching it off: start the server without `KABAN_TOKENS_FILE`. The tokens and t
 Ask which actor a token acts as with `GET /api/v1/whoami`. With identity off it answers `{"identity":false,"actor":null}` whatever it is sent. With identity on it is the one read that needs a token: it answers `{"identity":true,"actor":"dispatcher"}` for the dispatcher's token, and refuses a missing or unknown token as a write is refused (401 with the same `WWW-Authenticate` header and one error text for every refused token, or 503 while the tokens file cannot be used; the log line says `request refused` where a write's says `write refused`), so a program can check its token before its first write:
 
 ```
-curl localhost:4100/api/v1/whoami -H "Authorization: Bearer $(cat ~/.config/kaban/owner-cli-token)"
+curl localhost:4180/api/v1/whoami -H "Authorization: Bearer $(cat ~/.config/kaban/owner-cli-token)"
 ```
 
 ### Runs
@@ -308,17 +311,17 @@ A run is the record of one agent attempt on a card while it sits in a lane of ki
 The examples use a board `runs` with the default workflow, whose `agent` lanes are `propose` and `implement`. Create it and a card, and move the card to `propose` (from the repository root; `CARD` keeps the new card's id):
 
 ```
-curl -X POST localhost:4100/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"runs","name":"Runs","actor":"owner"}'
-CARD=$(curl -s -X POST localhost:4100/api/v1/boards/runs/cards -H 'Content-Type: application/json' -d '{"title":"Write the parser","actor":"owner"}' | uv run --project server python -c 'import json, sys; print(json.load(sys.stdin)["id"])')
-curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/move -H 'Content-Type: application/json' -d '{"lane":"propose","actor":"owner"}'
+curl -X POST localhost:4180/api/v1/boards -H 'Content-Type: application/json' -d '{"key":"runs","name":"Runs","actor":"owner"}'
+CARD=$(curl -s -X POST localhost:4180/api/v1/boards/runs/cards -H 'Content-Type: application/json' -d '{"title":"Write the parser","actor":"owner"}' | uv run --project server python -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+curl -X POST localhost:4180/api/v1/boards/runs/cards/$CARD/move -H 'Content-Type: application/json' -d '{"lane":"propose","actor":"owner"}'
 ```
 
 The move answers the card with `lane_revision` 2: the revision at which it entered `propose`, which names this visit to the lane (the `revision` of the `card.moved` event is the same number). Claim the visit, naming the agent that will report; then start the run and report `done` with a note and a cost in US dollars:
 
 ```
-curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/runs -H 'Content-Type: application/json' -d '{"actor":"dispatcher","lane_revision":2,"reporter":"agent:planner"}'
-curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/runs/r1/report -H 'Content-Type: application/json' -d '{"actor":"agent:planner","state":"running"}'
-curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/runs/r1/report -H 'Content-Type: application/json' -d '{"actor":"agent:planner","state":"done","note":"Proposal written.\nSee the comments.","cost_usd":0.42}'
+curl -X POST localhost:4180/api/v1/boards/runs/cards/$CARD/runs -H 'Content-Type: application/json' -d '{"actor":"dispatcher","lane_revision":2,"reporter":"agent:planner"}'
+curl -X POST localhost:4180/api/v1/boards/runs/cards/$CARD/runs/r1/report -H 'Content-Type: application/json' -d '{"actor":"agent:planner","state":"running"}'
+curl -X POST localhost:4180/api/v1/boards/runs/cards/$CARD/runs/r1/report -H 'Content-Type: application/json' -d '{"actor":"agent:planner","state":"done","note":"Proposal written.\nSee the comments.","cost_usd":0.42}'
 ```
 
 A run has exactly the keys `id` (`r1`, `r2`, ... per card), `board`, `card`, `lane`, `lane_revision`, `state`, `skill` and `runner` (the lane's, as they were at the claim), `claimed_by`, `reporter`, `claimed`, `started`, `ended`, `end_reason` (`reported`, or `card-moved`), `ended_by`, `cost_usd`, `question` and `note`; an unset value is `null`. Its state goes `claimed`, then `running`, then `done`, `needs-input` or `failed`, which end it. An outcome may also be reported straight from `claimed`. A run is never reopened, and a repeated `running` answers the run unchanged and emits nothing. A report never moves the card, and a claim or report never changes the card or its revision.
@@ -326,13 +329,13 @@ A run has exactly the keys `id` (`r1`, `r2`, ... per card), `board`, `card`, `la
 Every card object has `run`, the run of the card's current visit to its lane, open or ended, as `id`, `state`, `runner`, `claimed_by`, `claimed`, `started` and `ended`; `null` when this visit has none. An agent is working on the card when `run.state` is `claimed` or `running`:
 
 ```
-curl localhost:4100/api/v1/boards/runs/cards
+curl localhost:4180/api/v1/boards/runs/cards
 ```
 
 A card has at most one run per visit to a lane. A second claim of the same visit, whatever the first run's state, is refused with 409, and its body carries that run, so a dispatcher whose claim answer was lost sees whether the run is its own:
 
 ```
-curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/runs -H 'Content-Type: application/json' -d '{"actor":"dispatcher","lane_revision":2}'
+curl -X POST localhost:4180/api/v1/boards/runs/cards/$CARD/runs -H 'Content-Type: application/json' -d '{"actor":"dispatcher","lane_revision":2}'
 # 409 {"error":"...","reason":"run-exists","run":{"id":"r1","state":"done",...}}
 ```
 
@@ -341,7 +344,7 @@ Another attempt is a new run in a new visit: the card leaves the lane and enters
 After the outcome, the dispatcher reads `outcomes` from the board's workflow and moves the card with the `lane_revision` it acted on, so the move is refused (409, with the card as it is now, exactly like a stale `revision`) if the card has left that visit meanwhile. An edit of the card raises `revision` but not `lane_revision`, so it does not make this move stale:
 
 ```
-curl -X POST localhost:4100/api/v1/boards/runs/cards/$CARD/move -H 'Content-Type: application/json' -d '{"lane":"approve","actor":"dispatcher","lane_revision":2}'
+curl -X POST localhost:4180/api/v1/boards/runs/cards/$CARD/move -H 'Content-Type: application/json' -d '{"lane":"approve","actor":"dispatcher","lane_revision":2}'
 ```
 
 A move that takes a card with an open run out of its lane ends that run as `failed` with `end_reason` `card-moved` and `ended_by` the mover, in the same SQLite transaction; a move within the lane, an edit and a workflow replacement leave runs alone. The server never ends a run because of its age.
@@ -349,9 +352,9 @@ A move that takes a card with an open run out of its lane ends that run as `fail
 Read a card's runs (newest first), one run, and a board's open runs (by card number, so a restarting dispatcher finds what it had claimed):
 
 ```
-curl localhost:4100/api/v1/boards/runs/cards/$CARD/runs
-curl localhost:4100/api/v1/boards/runs/cards/$CARD/runs/r1
-curl localhost:4100/api/v1/boards/runs/open-runs
+curl localhost:4180/api/v1/boards/runs/cards/$CARD/runs
+curl localhost:4180/api/v1/boards/runs/cards/$CARD/runs/r1
+curl localhost:4180/api/v1/boards/runs/open-runs
 ```
 
 Who may do what:
@@ -383,7 +386,7 @@ One data directory is served by one server process, and the server makes sure of
 An owner of a board deletes it with a `POST` to its `delete` path, repeating the board's key in `confirm` (exactly: letter case counts and nothing is trimmed), so a request sent to the wrong address deletes nothing:
 
 ```
-curl -X POST localhost:4100/api/v1/boards/runs/delete -H 'Content-Type: application/json' -d '{"actor":"owner","confirm":"runs"}'
+curl -X POST localhost:4180/api/v1/boards/runs/delete -H 'Content-Type: application/json' -d '{"actor":"owner","confirm":"runs"}'
 # 200 {"board":{"key":"runs","name":"Runs","created":"..."},"cards":1,"deleted_at":"2026-11-28T09:30:05Z"}
 ```
 
@@ -398,7 +401,7 @@ Nothing is erased: boards are soft-deleted in SQLite (`kaban.db`) by setting `bo
 `GET /api/v1/overview` answers, in one read across all boards, what waits on the owner, which cards agents work on, what waits on the outside, what is stuck and what was recently done. It is a query, not a board: it writes, stores and emits nothing, and needs no token with identity on.
 
 ```
-curl localhost:4100/api/v1/overview
+curl localhost:4180/api/v1/overview
 {"at":"2026-11-28T10:00:00Z","last_event":"1764324000000-000003","groups":[
  {"group":"waiting-on-me","count":1,"entries":[{"card":{"id":"task-0004","board":"build","lane":"approve", ...},
    "board_name":"Build","lane_name":"Approve","lane_entered":"2026-11-26T09:12:00Z","reasons":["lane-aged"]}]},
@@ -428,8 +431,8 @@ Each entry holds exactly `card` (the card as the card list returns it, never the
 The macOS app's Dock badge and its list of cards come from one read:
 
 ```
-curl 'localhost:4100/api/v1/overview?group=waiting-on-me'
-curl 'localhost:4100/api/v1/overview?group=waiting-on-me&limit=0'
+curl 'localhost:4180/api/v1/overview?group=waiting-on-me'
+curl 'localhost:4180/api/v1/overview?group=waiting-on-me&limit=0'
 ```
 
 `last_event` is the id of the latest event the server emitted before the answer, or `null` when it has emitted none since it started (creating a board emits none); the answer reflects every event up to it and none after. A client that shows the overview connects to `GET /api/v1/events/stream` first, then reads the overview, and reads it again after any event whose id sorts after `last_event` (every event when it is `null`), after every reconnect, and at least once a minute: a card becomes stuck, or leaves `recently-done`, by time alone, and no event says so.
@@ -445,7 +448,7 @@ Build the app, then start the server with the built folder, from the repository 
 KABAN_WEB_DIR=web/dist uv run --project server kaban-server
 ```
 
-Open `http://127.0.0.1:4100/`. The app's own addresses such as `/boards/factory` answer with `index.html`, so a reload works. A missing file under `/assets/` answers 404. Files are read on each request, so a rebuild is served without a restart. Files under `assets/` are sent with `Cache-Control: public, max-age=31536000, immutable`, so every file there must have a fingerprinted name (Vite does this); a file whose bytes change under the same name would stay stale in browsers for a year.
+Open `http://127.0.0.1:4180/`. The app's own addresses such as `/boards/factory` answer with `index.html`, so a reload works. A missing file under `/assets/` answers 404. Files are read on each request, so a rebuild is served without a restart. Files under `assets/` are sent with `Cache-Control: public, max-age=31536000, immutable`, so every file there must have a fingerprinted name (Vite does this); a file whose bytes change under the same name would stay stale in browsers for a year.
 
 Quality gate, run from `server/`:
 
@@ -476,29 +479,37 @@ The workflow commands brought the dependency with them, so a client installed be
 
 If the server was ever installed as a `uv` tool before it was renamed, that tool also owns the command `kaban` and the install above refuses. Run `uv tool uninstall kaban` first, then check that the remaining `kaban` is the client: `uv tool list` shows `kaban-cli`, and `command -v kaban` points into `uv`'s tool directory. An old checkout environment that is still activated can shadow the client until `uv sync --project server` is run again.
 
-Settings, each a flag or an environment variable (the flag wins), set once in the shell profile or the agent's environment:
+Settings follow strict precedence: CLI flag > `KABAN_*` environment variable > `[client]` in `~/.config/databeets/config.toml` > top-level `url` in `config.toml` > default (skipped when `KABAN_NO_CONFIG=1`):
 
-| What | Flag | Environment | Default |
+| What | Flag | Environment / `config.toml` | Default |
 | --- | --- | --- | --- |
-| Server address | `--url` | `KABAN_URL`, else `KABAN_PORT` (meaning `http://127.0.0.1:<port>`) | `http://127.0.0.1:4100` |
-| Board | `--board`, `-b` | `KABAN_BOARD` | none: card commands refuse |
-| Actor | `--actor` | `KABAN_ACTOR` | none: every write refuses (use `owner`, or `agent:<name>`), unless an access token is set |
-| Access token | none | `KABAN_TOKEN`, else the file named by `KABAN_TOKEN_FILE` | none |
+| Server address | `--url` | `KABAN_URL`, `KABAN_PORT`, `[client].url`, `[client].port`, top-level `url` | `http://127.0.0.1:4180` |
+| Board | `--board`, `-b` | `KABAN_BOARD`, `[client].board` | none: card commands refuse |
+| Actor | `--actor` | `KABAN_ACTOR`, `[client].actor` | none: every write refuses (use `owner`, or `agent:<name>`), unless an access token is set |
+| Access token | none | `KABAN_TOKEN`, `KABAN_TOKEN_FILE`, `KABAN_TOKEN_REF`, `[client].token_ref` | none |
 | Output | `--json` | none | readable text |
 
 An address is `http://` or `https://`, a host and an optional port, with no path. The settings flags may come before or after the command. Proxy variables are ignored.
 
-For a server with actor identity on (see "Actor identity"), give the client your access token in `KABAN_TOKEN`, or put it in a file and name the file in `KABAN_TOKEN_FILE` (the file holds the token, with at most one line break at its end). There is no option for it, so it never shows in the process list; an empty setting counts as unset, and setting both is a usage error. Keep the file private (`chmod 600`), and hand an agent only its own token, preferably as a file mounted into its sandbox:
+For a server with actor identity on (see "Actor identity"), provide your token via `KABAN_TOKEN`, `KABAN_TOKEN_FILE`, `KABAN_TOKEN_REF`, or `[client].token_ref` in `~/.config/databeets/config.toml` (never put a plaintext `token` key in `config.toml`; other Databeets top-level keys/sections in the shared `config.toml` are preserved). Secret references support `keychain:<service>/<account>` (macOS Keychain), `file:<path>` (enforces regular file and mode `0600`), and `env:<VAR>`. Manage macOS Keychain credentials and `[client].token_ref` with `kaban auth`:
+
+```
+kaban auth login --token-stdin --write-config   # stores in Keychain via security -i stdin, sets [client].token_ref
+kaban auth status [--json]                      # shows config path, resolved URL, token source, and keychain presence
+kaban auth logout                               # deletes the Keychain entry
+```
+
+Or use a private token file (`chmod 600`), handing an agent only its own token:
 
 ```
 export KABAN_TOKEN_FILE=~/.config/kaban/owner-cli-token
 ```
 
-Prefer `KABAN_TOKEN_FILE`. Do not type a real token into an `export KABAN_TOKEN=...` line: the shell keeps it in its history file. `KABAN_TOKEN` is meant for a harness that sets the environment itself.
+Prefer `kaban auth login` / `KABAN_TOKEN_REF` or `KABAN_TOKEN_FILE`. Do not type a real token into an `export KABAN_TOKEN=...` line: the shell keeps it in its history file. `KABAN_TOKEN` is meant for a harness that sets the environment itself.
 
 The token is sent as `Authorization: Bearer <token>` on writes only (`board create`, `board delete`, `card add`, `card edit`, `card eta`, `card move`, `card comment`, `workflow replace`, `run claim`, `run start`, `run report`) and on `whoami`; reads, `watch` and `card wait` never send it and never look at the settings. With a token set, `--actor` and `KABAN_ACTOR` are optional: without them no `actor` is sent and the server uses the token's, and with them the server refuses a name that is not the token's (403). A token that is not `kaban_` and 64 lowercase hexadecimal characters, an unreadable token file, or plain `http://` to a host other than `127.0.0.1` or `localhost` is a usage error (exit 2) before any request; so is `http://[::1]`, because the server does not listen there and any local program could. For `http://localhost` with a token, the client connects to `127.0.0.1` alone, whatever the name resolves to. The client never prints the token. A write refused with 401 keeps exit code 1, and its text line ends with which setting to look at: `(this server needs an access token: set KABAN_TOKEN or KABAN_TOKEN_FILE)`, or `(the access token from KABAN_TOKEN was refused)`. With `--json` the error object is as for any refusal, with `status` 401.
 
-Commands, with the board and actor taken from the settings above (examples are for a server on port 4100):
+Commands, with the board and actor taken from the settings above (examples are for a server on port 4180):
 
 ```
 export KABAN_ACTOR=owner KABAN_BOARD=factory
@@ -661,7 +672,7 @@ An MCP server entry for a harness, for one agent's run (the exact form is the ha
   "command": "kaban",
   "args": ["mcp"],
   "env": {
-    "KABAN_URL": "http://127.0.0.1:4100",
+    "KABAN_URL": "http://127.0.0.1:4180",
     "KABAN_BOARD": "factory",
     "KABAN_TOKEN_FILE": "/run/secrets/kaban-token",
     "KABAN_CARD": "task-0042",
@@ -680,7 +691,7 @@ Without installing, the command is `uv run --project <checkout>/cli kaban mcp`.
 | Card | `--card` | `KABAN_CARD` | the default card; one board only |
 | Run | `--run` | `KABAN_RUN` | the default run; needs a card |
 | Actor | `--actor` | `KABAN_ACTOR` | needed, unless a token is set |
-| Token | none | `KABAN_TOKEN`, `KABAN_TOKEN_FILE` | read and checked at start; sent on writes and on `whoami` only |
+| Token | none | `KABAN_TOKEN`, `KABAN_TOKEN_FILE`, `KABAN_TOKEN_REF` | read and checked at start; sent on writes and on `whoami` only |
 
 Scope: a session started with a board reaches that board only, and its tools take no board argument. With `--all-boards` every card tool takes a required `board`, and `list_boards` and `overview` are offered too. A card and run setting are defaults, not limits: the tools' `card` and `run` arguments become optional, and a card the model names wins. No tool takes an actor: every write is made as the session's actor, or with only a token as the token's actor.
 
@@ -737,7 +748,7 @@ Start a Kaban server first (see above), then either of:
 | `npm run dev` | `http://127.0.0.1:5173/` | Day-to-day work, with live reload. |
 | `npm run build && npm run preview` | `http://127.0.0.1:4173/` | The built app, as the server will serve it. |
 
-Both forward `/api` to the Kaban server at `http://127.0.0.1:${KABAN_PORT:-4100}`; set `KABAN_PORT` when the server listens on another port, for example `KABAN_PORT=4111 npm run dev`.
+Both forward `/api` to the Kaban server at `http://127.0.0.1:${KABAN_PORT:-4180}`; set `KABAN_PORT` when the server listens on another port, for example `KABAN_PORT=4111 npm run dev`.
 
 Open the app at `http://127.0.0.1:<port>` or `http://localhost:<port>`, never over `https`, a LAN address or another host name: the Kaban server refuses any other `Host` or `Origin` (421 and 403), and the app then tells you which address to use.
 

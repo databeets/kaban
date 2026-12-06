@@ -222,4 +222,10 @@ describe("what the panel shows", () => {
       true,
     );
   });
+
+  test("a card with a custom single-token type displays and keeps its type", async () => {
+    await open([makeCard({ id: A, type: "slack-amy" })]);
+    expect(value("Type")).toBe("slack-amy");
+    expect(within(dialog()).queryByLabelText("Duty name")).toBeNull();
+  });
 });

@@ -19,9 +19,14 @@ def free_port() -> int:
 
 
 def start(env: dict[str, str]) -> subprocess.Popen[str]:
+    base = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
     return subprocess.Popen(
         [sys.executable, "-m", "kaban"],
-        env={**os.environ, **env},
+        env={**base, "KABAN_NO_CONFIG": "1", **env},
         stderr=subprocess.PIPE,
         text=True,
     )
@@ -83,10 +88,14 @@ def test_missing_data_dir_is_created_and_default_is_data_in_cwd(
     port = free_port()
     work = tmp_path / "work"
     work.mkdir()
-    env = {k: v for k, v in os.environ.items() if k != "KABAN_DATA_DIR"}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k != "KABAN_DATA_DIR" and k != "DATABEETS_CONFIG"
+    }
     process = subprocess.Popen(
         [sys.executable, "-m", "kaban"],
-        env={**env, "KABAN_PORT": str(port)},
+        env={**env, "KABAN_NO_CONFIG": "1", "KABAN_PORT": str(port)},
         cwd=work,
         stderr=subprocess.PIPE,
         text=True,

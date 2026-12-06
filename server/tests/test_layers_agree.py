@@ -125,9 +125,11 @@ def test_text_rules_agree_for_every_sample_character() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "duty:triage", "duty:", "duty: x", "duty:a b", "duty:a\u00a0b", "duty:\u3000",
+        "duty:triage", "duty:morning", "slack-amy", "inbox:email", "pr-review",
+        "duty:", "duty: x", "duty:a b", "duty:a\u00a0b", "duty:\u3000",
         "duty:a\u2003", "duty:\x1f", "duty:a\x1cb", "duty:\u0085", "change", "note",
-        "Change", "bug", "duty", "duty:é", "duty:a/b", "",
+        "Change", "bug", "duty", "duty:é", "duty:a/b", "", "-bad", ":bad", ".bad",
+        "_bad", "1abc", "a" * 64, "a" * 65,
     ],
 )  # fmt: skip
 def test_type_rule_agrees(text: str) -> None:

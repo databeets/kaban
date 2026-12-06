@@ -2,12 +2,12 @@
 
 Run it whenever the server's API changes, from `cli/`, with a server running:
 
-    uv run python scripts/snapshot_openapi.py [http://127.0.0.1:4100 [file name]]
+    uv run python scripts/snapshot_openapi.py [http://127.0.0.1:4180 [file name]]
 
 The file name, in `tests/`, defaults to `openapi.snapshot.json`; the contract tests
 also read `openapi.identity.snapshot.json`, saved from a server with identity on.
 
-The address defaults to `KABAN_URL`, else `KABAN_PORT`, else port 4100. Only the
+The address defaults to `KABAN_URL`, else `KABAN_PORT`, else port 4180. Only the
 standard library is used, like the client.
 """
 
@@ -23,7 +23,7 @@ DEFAULT_NAME = "openapi.snapshot.json"
 
 
 def default_address() -> str:
-    port = os.environ.get("KABAN_PORT") or "4100"
+    port = os.environ.get("KABAN_PORT") or "4180"
     return os.environ.get("KABAN_URL") or f"http://127.0.0.1:{port}"
 
 

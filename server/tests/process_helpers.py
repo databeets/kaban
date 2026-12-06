@@ -32,7 +32,12 @@ def listening(port: int) -> bool:
 
 def base_env(**settings: str | Path) -> dict[str, str]:
     """The environment without any Kaban setting, plus the given ones."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     env.update({key: str(value) for key, value in settings.items()})
     return env
 
@@ -94,7 +99,7 @@ def running_server(
     with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
         process = subprocess.Popen(
             SERVER_COMMAND,
-            env={**env, "KABAN_PORT": str(port)},
+            env={"KABAN_NO_CONFIG": "1", **env, "KABAN_PORT": str(port)},
             cwd=cwd,
             stdout=out,
             stderr=err,
@@ -123,7 +128,9 @@ def running_server(
 def start_fails(env: dict[str, str], cwd: Path | None = None) -> Result:
     """Start the server where it must refuse; check that it never listened."""
     port = free_port()
-    result = run_server_command([], {**env, "KABAN_PORT": str(port)}, cwd)
+    result = run_server_command(
+        [], {"KABAN_NO_CONFIG": "1", **env, "KABAN_PORT": str(port)}, cwd
+    )
     assert not listening(port)
     return result
 

@@ -357,7 +357,7 @@ def test_safety_runs_before_the_web_app(tmp_path: Path) -> None:
     with _client(tmp_path, web) as client:
         for path in ("/", "/boards/factory", "/assets/app-1a2b3c.js"):
             assert_error(client.get(path, headers={"Host": "rebind.example"}), 421)
-        for host in ("localhost:4100", "127.0.0.1:4100"):
+        for host in ("localhost:4180", "127.0.0.1:4180"):
             assert client.get("/", headers={"Host": host}).content == INDEX
         assert_error(client.post("/boards", json=body, headers=evil), 403)
         text = {"Content-Type": "text/plain"}

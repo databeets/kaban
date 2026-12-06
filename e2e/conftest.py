@@ -48,8 +48,9 @@ def _clean_env(extra: dict[str, str]) -> dict[str, str]:
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith("KABAN_") and k != "VIRTUAL_ENV"
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG" and k != "VIRTUAL_ENV"
     }
+    env["KABAN_NO_CONFIG"] = "1"
     env.update(extra)
     return env
 

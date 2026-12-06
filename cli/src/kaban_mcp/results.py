@@ -89,7 +89,8 @@ RUN_TOOLS = frozenset({"start_run", "report_run"})
 
 HINT_TOKEN = (
     "The token this program was started with was refused, or none was set. "
-    "The person who runs it must fix KABAN_TOKEN or KABAN_TOKEN_FILE."
+    "The person who runs it must fix KABAN_TOKEN, KABAN_TOKEN_FILE, or "
+    "KABAN_TOKEN_REF."
 )
 HINT_FILE_CHANGED = (
     "A file of this card was changed by hand on the server, which will not "

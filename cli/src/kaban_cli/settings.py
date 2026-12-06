@@ -1,9 +1,11 @@
 """Where the server is, which board to work on, who is acting, and the token.
 
-Each answer comes from a flag, else from the environment, else (for the
-address only) from a default. There is no config file: environment variables
-are what every agent harness can set. The access token comes from the
-environment only, never from an option, so it never shows in the process list.
+Each setting follows strict precedence: CLI flag, then `KABAN_*` environment
+variable, then `[client]` in Databeets `config.toml` (falling back to top-level
+`url` for the server address), then the default address. Access tokens come from
+`KABAN_TOKEN`, `KABAN_TOKEN_FILE`, `KABAN_TOKEN_REF`, or `[client].token_ref`
+in `config.toml`, never from a CLI option, so a token never appears in the
+process list.
 """
 
 import re
@@ -11,11 +13,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from kaban_cli.config_file import ConfigFile, load_config_file
 from kaban_cli.errors import UsageError
+from kaban_cli.secret_ref import SecretRefError, resolve_secret_ref
 
-DEFAULT_ADDRESS = "http://127.0.0.1:4100"
+DEFAULT_ADDRESS = "http://127.0.0.1:4180"
 TOKEN_SETTING = "KABAN_TOKEN"
 TOKEN_FILE_SETTING = "KABAN_TOKEN_FILE"
+TOKEN_REF_SETTING = "KABAN_TOKEN_REF"
 TOKEN_PATTERN = re.compile(r"kaban_[0-9a-f]{64}")
 TOKEN_FORM = "kaban_ and 64 lowercase hexadecimal characters"
 # A token file holds 70 characters and a line break; anything much longer is not
@@ -58,7 +63,10 @@ def _checked_address(address: str) -> str:
 
 
 def server_address(flag: str | None, env: Mapping[str, str]) -> str:
-    """`--url`, else `KABAN_URL`, else `KABAN_PORT` on this machine, else 4100."""
+    """`--url`, else `KABAN_URL`, else `KABAN_PORT` on this machine, else
+    `[client].url` / `[client].port` / top-level `url` in `config.toml`, else
+    4180."""
+    config = load_config_file(env)
     if flag is not None:
         return _checked_address(flag)
     url = _setting(env, "KABAN_URL")
@@ -69,36 +77,54 @@ def server_address(flag: str | None, env: Mapping[str, str]) -> str:
         if not (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535):
             raise UsageError(f"KABAN_PORT must be a port number, not {port!r}")
         return f"http://127.0.0.1:{int(port)}"
+    if config.client.url is not None:
+        return _checked_address(config.client.url)
+    if config.client.port is not None:
+        return f"http://127.0.0.1:{config.client.port}"
+    if config.url is not None:
+        return _checked_address(config.url)
     return DEFAULT_ADDRESS
 
 
 def optional_board(flag: str | None, env: Mapping[str, str]) -> str | None:
-    """`--board`, else `KABAN_BOARD`, else none."""
-    return flag or _setting(env, "KABAN_BOARD")
+    """`--board`, else `KABAN_BOARD`, else `[client].board`, else none."""
+    config = load_config_file(env)
+    return flag or _setting(env, "KABAN_BOARD") or config.client.board
 
 
 def board_key(flag: str | None, env: Mapping[str, str]) -> str:
     """Like `optional_board`, for the commands that cannot run without one."""
     board = optional_board(flag, env)
     if board is None:
-        raise UsageError("no board: give --board or set KABAN_BOARD")
+        raise UsageError(
+            "no board: give --board, set KABAN_BOARD, or configure [client].board"
+        )
     return board
 
 
 def actor_name(flag: str | None, env: Mapping[str, str]) -> str:
-    """`--actor`, else `KABAN_ACTOR`. Every write needs one and there is no
-    default, so no change is ever recorded under a name nobody chose."""
-    actor = flag if flag is not None else env.get("KABAN_ACTOR")
+    """`--actor`, else `KABAN_ACTOR`, else `[client].actor`. Every write needs
+    one and there is no default, so no change is ever recorded under a name
+    nobody chose."""
+    config = load_config_file(env)
+    if flag is not None:
+        actor: str | None = flag
+    else:
+        actor = _setting(env, "KABAN_ACTOR") or config.client.actor
     if not actor:
-        raise UsageError("no actor: give --actor or set KABAN_ACTOR")
+        raise UsageError(
+            "no actor: give --actor, set KABAN_ACTOR, or configure [client].actor"
+        )
     return actor
 
 
 def optional_actor(flag: str | None, env: Mapping[str, str]) -> str | None:
-    """`--actor`, else `KABAN_ACTOR`, else none: with a token, the server takes
-    the token's actor when none is sent."""
-    actor = flag if flag is not None else env.get("KABAN_ACTOR")
-    return actor or None
+    """`--actor`, else `KABAN_ACTOR`, else `[client].actor`, else none: with a
+    token, the server takes the token's actor when none is sent."""
+    config = load_config_file(env)
+    if flag is not None:
+        return flag or None
+    return _setting(env, "KABAN_ACTOR") or config.client.actor
 
 
 @dataclass(frozen=True)
@@ -112,30 +138,95 @@ class Token:
     source: str
 
 
-def token_from(env: Mapping[str, str]) -> Token | None:
-    """`KABAN_TOKEN`, else the file named by `KABAN_TOKEN_FILE`, else none.
-
-    Only write commands call this. An empty setting counts as unset. Both set,
-    an unreadable file and a value without the token form are usage errors,
-    whose messages name the setting or the file but never hold the value.
-    """
+def _env_token_inputs(
+    env: Mapping[str, str],
+) -> tuple[str | None, str | None, str | None]:
     direct = _setting(env, TOKEN_SETTING)
     path = _setting(env, TOKEN_FILE_SETTING)
-    if direct is not None and path is not None:
-        raise UsageError(
-            f"set only one of {TOKEN_SETTING} and {TOKEN_FILE_SETTING}, not both"
+    ref = _setting(env, TOKEN_REF_SETTING)
+    given = [
+        name
+        for name, value in (
+            (TOKEN_SETTING, direct),
+            (TOKEN_FILE_SETTING, path),
+            (TOKEN_REF_SETTING, ref),
         )
+        if value is not None
+    ]
+    if len(given) == 2:
+        raise UsageError(f"set only one of {given[0]} and {given[1]}, not both")
+    if len(given) > 2:
+        raise UsageError(
+            f"set only one of {TOKEN_SETTING}, {TOKEN_FILE_SETTING}, "
+            f"and {TOKEN_REF_SETTING}"
+        )
+    return direct, path, ref
+
+
+def describe_token_source(
+    env: Mapping[str, str], config: ConfigFile | None = None
+) -> tuple[str, str | None]:
+    """Return `(token_source, token_ref)` without resolving or reading secrets."""
+    cfg = load_config_file(env) if config is None else config
+    direct, path, env_ref = _env_token_inputs(env)
+    if direct is not None:
+        return TOKEN_SETTING, None
+    if path is not None:
+        return TOKEN_FILE_SETTING, None
+    if env_ref is not None:
+        return TOKEN_REF_SETTING, env_ref
+    if cfg.client.token_ref is not None:
+        return "config.toml", cfg.client.token_ref
+    return "none", None
+
+
+def token_from(env: Mapping[str, str]) -> Token | None:
+    """`KABAN_TOKEN`, else `KABAN_TOKEN_FILE`, else `KABAN_TOKEN_REF`, else
+    `[client].token_ref` in `config.toml`, else none.
+
+    Only write commands (and `whoami` / `mcp`) call this. An empty setting counts
+    as unset. Setting more than one token env var, an unreadable file/ref, or a
+    value without the token form are usage errors whose messages never hold the
+    secret value.
+    """
+    config = load_config_file(env)
+    direct, path, env_ref = _env_token_inputs(env)
     if direct is not None:
         return _checked_token(direct, TOKEN_SETTING)
     if path is not None:
         return _checked_token(_read_token_file(path), TOKEN_FILE_SETTING)
+    if env_ref is not None:
+        try:
+            secret = resolve_secret_ref(
+                env_ref, env=env, base_dir=None, source=TOKEN_REF_SETTING
+            )
+        except SecretRefError as error:
+            raise UsageError(str(error)) from None
+        return _checked_token(secret, TOKEN_REF_SETTING)
+    if config.client.token_ref is not None:
+        assert config.path is not None
+        try:
+            secret = resolve_secret_ref(
+                config.client.token_ref,
+                env=env,
+                base_dir=config.path.parent,
+                source="config.toml",
+            )
+        except SecretRefError as error:
+            raise UsageError(str(error)) from None
+        return _checked_token(secret, "config.toml")
     return None
 
 
-def _checked_token(value: str, source: str) -> Token:
+def validate_token_value(value: str, source: str) -> str:
+    """Check that `value` matches the access-token format, without echoing it."""
     if TOKEN_PATTERN.fullmatch(value) is None:
         raise UsageError(f"{source} does not hold an access token ({TOKEN_FORM})")
-    return Token(value=value, source=source)
+    return value
+
+
+def _checked_token(value: str, source: str) -> Token:
+    return Token(value=validate_token_value(value, source), source=source)
 
 
 def _read_token_file(path: str) -> str:
@@ -244,7 +335,7 @@ def mcp_session(
     acting = optional_actor(actor, env)
     if acting is None and token is None:
         raise UsageError(
-            f"no actor: give --actor, set KABAN_ACTOR, or set {TOKEN_SETTING} "
-            f"or {TOKEN_FILE_SETTING}"
+            f"no actor: give --actor, set KABAN_ACTOR, or set {TOKEN_SETTING}, "
+            f"{TOKEN_FILE_SETTING}, or {TOKEN_REF_SETTING}"
         )
     return Session(address, chosen, all_boards, card_id, run_id, acting, token)

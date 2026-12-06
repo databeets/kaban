@@ -311,7 +311,7 @@ def test_null_in_a_required_field_is_400(alpha: TestClient, name: str) -> None:
         {"revision": 1, "actor": "o", "title": 5},
         {"revision": 1, "actor": "o", "impact": 4},
         {"revision": 1, "actor": "o", "impact": True},
-        {"revision": 1, "actor": "o", "type": "bug"},
+        {"revision": 1, "actor": "o", "type": "Bad Type"},
         {"revision": 1, "actor": "o", "ai_budget_usd": -1},
         {"revision": 1, "actor": "o", "depends_on": ["task-0099"]},
         {"revision": 1, "actor": "o", "depends_on": "task-0001"},

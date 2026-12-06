@@ -14,6 +14,7 @@ from typing import Any, NoReturn
 
 from kaban_cli import commands
 from kaban_cli.errors import UsageError
+from kaban_cli.secret_ref import DEFAULT_KEYCHAIN_ACCOUNT, DEFAULT_KEYCHAIN_SERVICE
 from kaban_client.client import JsonNumber
 from kaban_client.workflow_file import EXAMPLES
 
@@ -48,6 +49,9 @@ commands:
                               waits on the outside, stuck, recently done,
                               across every board (--counts: counts only)
   whoami                      show which actor the access token acts as
+  auth login                  store an access token in macOS Keychain
+  auth status                 show resolved config, URL, and token status
+  auth logout                 remove an access token from macOS Keychain
   mcp                         serve the Model Context Protocol on standard
                               input and output, for an agent harness
 
@@ -76,6 +80,9 @@ settings (each also an environment variable; a flag wins):
   KABAN_ACTOR       who is acting (or --actor); not needed with a token
   KABAN_TOKEN       access token for a server with identity on, sent on writes
   KABAN_TOKEN_FILE  file holding the access token instead (keep it private)
+  KABAN_TOKEN_REF   secret ref (keychain:<svc>/<acct>, file:<path>, env:<VAR>)
+  KABAN_CONFIG      path to Databeets config.toml (else DATABEETS_CONFIG)
+  KABAN_NO_CONFIG   set 1/true/yes to skip loading any config.toml
 There is no option for the token, so it never shows in the process list.
 """
 
@@ -608,6 +615,8 @@ def build_parser() -> Parser:
     who = leaf(groups, "whoami", "show which actor the access token acts as")
     who.set_defaults(run=commands.whoami)
 
+    _add_auth_commands(groups, leaf)
+
     _add_mcp_command(groups, leaf)
 
     return root
@@ -757,11 +766,79 @@ settings (each also an environment variable; an option wins):
   --card ID         KABAN_CARD: the card the tools default to (one board only)
   --run RUN         KABAN_RUN: the run the tools default to (needs a card)
   --actor NAME      KABAN_ACTOR: who acts; not needed with a token
-  KABAN_TOKEN       access token, or KABAN_TOKEN_FILE: a file holding it;
-                    read at start and sent on writes and whoami only
+  KABAN_TOKEN       access token, KABAN_TOKEN_FILE (a file holding it), or
+                    KABAN_TOKEN_REF (secret ref); read at start and sent on
+                    writes and whoami only
 A session needs a board or --all-boards, and an actor or a token. --json does
 not apply: standard output carries protocol messages.
 """
+
+
+def _add_auth_commands(
+    groups: argparse._SubParsersAction[Parser], leaf: Callable[..., Parser]
+) -> None:
+    """The `auth` group: login, status, and logout."""
+    auth = groups.add_parser("auth", help="manage keychain credentials and config")
+    auth_commands = auth.add_subparsers(
+        dest="command", metavar="COMMAND", required=True
+    )
+
+    login = leaf(auth_commands, "login", "store an access token in macOS Keychain")
+    login.add_argument(
+        "--service",
+        default=DEFAULT_KEYCHAIN_SERVICE,
+        metavar="NAME",
+        help=f"keychain service name (default: {DEFAULT_KEYCHAIN_SERVICE})",
+    )
+    login.add_argument(
+        "--account",
+        default=DEFAULT_KEYCHAIN_ACCOUNT,
+        metavar="NAME",
+        help=f"keychain account name (default: {DEFAULT_KEYCHAIN_ACCOUNT})",
+    )
+    login.add_argument(
+        "--token-stdin",
+        action="store_true",
+        help="read the access token from standard input instead of prompting",
+    )
+    login.add_argument(
+        "--write-config",
+        action="store_true",
+        help="write [client].token_ref to config.toml (mode 0600)",
+    )
+    login.set_defaults(run=commands.auth_login)
+
+    status = leaf(
+        auth_commands, "status", "show resolved config, URL, and keychain status"
+    )
+    status.add_argument(
+        "--service",
+        default=DEFAULT_KEYCHAIN_SERVICE,
+        metavar="NAME",
+        help=f"keychain service name (default: {DEFAULT_KEYCHAIN_SERVICE})",
+    )
+    status.add_argument(
+        "--account",
+        default=DEFAULT_KEYCHAIN_ACCOUNT,
+        metavar="NAME",
+        help=f"keychain account name (default: {DEFAULT_KEYCHAIN_ACCOUNT})",
+    )
+    status.set_defaults(run=commands.auth_status)
+
+    logout = leaf(auth_commands, "logout", "delete an access token from macOS Keychain")
+    logout.add_argument(
+        "--service",
+        default=DEFAULT_KEYCHAIN_SERVICE,
+        metavar="NAME",
+        help=f"keychain service name (default: {DEFAULT_KEYCHAIN_SERVICE})",
+    )
+    logout.add_argument(
+        "--account",
+        default=DEFAULT_KEYCHAIN_ACCOUNT,
+        metavar="NAME",
+        help=f"keychain account name (default: {DEFAULT_KEYCHAIN_ACCOUNT})",
+    )
+    logout.set_defaults(run=commands.auth_logout)
 
 
 def _add_mcp_command(

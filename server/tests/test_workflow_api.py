@@ -1165,7 +1165,6 @@ def test_amy_workflow_process_lane_and_skills_by_type_round_trip(api: Api) -> No
     assert process["skills_by_type"] == {
         "slack-amy": {"skill": "amy-slack-intake", "runner": None},
         "duty:*": {"skill": "amy-ritual", "runner": None},
-        "inbox:email": {"skill": "amy-untrusted-triage", "runner": "amy-untrusted"},
     }
     assert wf["outcomes"] == {
         "process": {"done": "done", "needs-input": None, "failed": None}

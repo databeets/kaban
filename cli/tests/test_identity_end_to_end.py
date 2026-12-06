@@ -27,8 +27,12 @@ SERVER = ["uv", "run", "--project", str(SERVER_PROJECT), "kaban-server"]
 
 
 def clean_env(**settings: str) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
-    return {**env, **settings}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    return {**env, "KABAN_NO_CONFIG": "1", **settings}
 
 
 @dataclass

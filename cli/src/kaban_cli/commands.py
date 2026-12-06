@@ -7,12 +7,26 @@ printed: `main` turns it into a message and an exit code.
 
 import argparse
 import contextlib
+import getpass
 import signal
 import sys
 from collections.abc import Iterator, Mapping
 
 from kaban_cli import output, settings
+from kaban_cli.config_file import (
+    ConfigFile,
+    is_no_config,
+    load_config_file,
+    write_client_token_ref,
+)
 from kaban_cli.errors import BoardGone, TokenRefused, UsageError, VisitRefused
+from kaban_cli.secret_ref import (
+    SecretRefError,
+    delete_keychain_secret,
+    has_keychain_secret,
+    store_keychain_secret,
+    validate_keychain_target,
+)
 from kaban_cli.settings import Token
 from kaban_cli.wait import wait_for_lane
 from kaban_cli.workflow_source import definition_from_options
@@ -64,7 +78,8 @@ def _token_hint(token: Token | None) -> Iterator[None]:
         if token is None:
             hint = (
                 "this server needs an access token: set "
-                f"{settings.TOKEN_SETTING} or {settings.TOKEN_FILE_SETTING}"
+                f"{settings.TOKEN_SETTING} or {settings.TOKEN_FILE_SETTING} "
+                f"or {settings.TOKEN_REF_SETTING}"
             )
         else:
             hint = f"the access token from {token.source} was refused"
@@ -632,6 +647,150 @@ def whoami(args: argparse.Namespace, env: Environment) -> None:
     with _token_hint(token):
         answer = client.whoami()
     output.print_result(answer, args.json, output.whoami_line)
+
+
+# Auth (keychain + config.toml)
+
+
+def _read_stdin_token() -> str:
+    limit = settings.MAX_TOKEN_FILE_BYTES
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is not None:
+        raw: bytes = buffer.read(limit + 1)
+        if len(raw) > limit:
+            raise UsageError(
+                f"standard input is longer than {limit} bytes, not an access token"
+            )
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = ""
+    else:
+        text = sys.stdin.read(limit + 1)
+        if len(text) > limit:
+            raise UsageError(
+                f"standard input is longer than {limit} bytes, not an access token"
+            )
+    if text.endswith("\r\n"):
+        return text[:-2]
+    return text.removesuffix("\n")
+
+
+def auth_login(args: argparse.Namespace, env: Environment) -> None:
+    """Store an access token in macOS Keychain via `security -i` stdin."""
+    service: str = args.service
+    account: str = args.account
+    try:
+        validate_keychain_target(service, account)
+    except SecretRefError as error:
+        raise UsageError(str(error)) from None
+    if args.token_stdin:
+        raw_token = _read_stdin_token()
+        source_label = "standard input"
+    else:
+        try:
+            raw_token = getpass.getpass("Access token: ")
+        except EOFError:
+            raise UsageError("no access token provided on input") from None
+        source_label = "access token"
+    token = settings.validate_token_value(raw_token, source_label)
+    try:
+        token_ref = store_keychain_secret(service, account, token)
+    except SecretRefError as error:
+        raise UsageError(str(error)) from None
+    written_path = write_client_token_ref(env, token_ref) if args.write_config else None
+    if args.json:
+        output.print_json(
+            {
+                "service": service,
+                "account": account,
+                "token_ref": token_ref,
+                "config": None if written_path is None else str(written_path),
+            }
+        )
+        return
+    line = f"stored token in keychain ({token_ref})"
+    if written_path is not None:
+        line += f"\tconfig: {written_path}"
+    output.print_line(line)
+
+
+def auth_status(args: argparse.Namespace, env: Environment) -> None:
+    """Report config path, resolved URL, token source, and keychain presence."""
+    service: str = args.service
+    account: str = args.account
+    try:
+        validate_keychain_target(service, account)
+    except SecretRefError as error:
+        raise UsageError(str(error)) from None
+    disabled = is_no_config(env)
+    config = ConfigFile() if disabled else load_config_file(env)
+    url = settings.server_address(args.url, env)
+    token_source, token_ref = settings.describe_token_source(env, config)
+    try:
+        stored = has_keychain_secret(service, account)
+    except SecretRefError as error:
+        raise UsageError(str(error)) from None
+    if args.json:
+        output.print_json(
+            {
+                "config": (
+                    "disabled via KABAN_NO_CONFIG"
+                    if disabled
+                    else (None if config.path is None else str(config.path))
+                ),
+                "config_exists": config.exists,
+                "url": url,
+                "token_source": token_source,
+                "token_ref": token_ref,
+                "service": service,
+                "account": account,
+                "stored": stored,
+            }
+        )
+        return
+    if disabled:
+        config_text = "disabled via KABAN_NO_CONFIG"
+    elif config.path is None:
+        config_text = "none"
+    elif config.exists:
+        config_text = str(config.path)
+    else:
+        config_text = f"{config.path} (not found)"
+    lines = [
+        f"config: {config_text}",
+        f"url: {url}",
+        f"token_source: {token_source}",
+    ]
+    if token_ref is not None:
+        lines.append(f"token_ref: {token_ref}")
+    lines.append(
+        f"keychain: {service}/{account} (stored: {'true' if stored else 'false'})"
+    )
+    output.print_text("\n".join(lines) + "\n")
+
+
+def auth_logout(args: argparse.Namespace, env: Environment) -> None:
+    """Delete an access token from macOS Keychain."""
+    service: str = args.service
+    account: str = args.account
+    try:
+        validate_keychain_target(service, account)
+        delete_keychain_secret(service, account)
+    except SecretRefError as error:
+        raise UsageError(str(error)) from None
+    token_ref = f"keychain:{service}/{account}"
+    if args.json:
+        output.print_json(
+            {
+                "service": service,
+                "account": account,
+                "token_ref": token_ref,
+                "deleted": True,
+            }
+        )
+        return
+    output.print_line(f"removed keychain entry ({token_ref})")
 
 
 # The MCP program (add-mcp-server)

@@ -48,7 +48,12 @@ def keys(url: str) -> list[str]:
 
 def started(url: str, *argv: str) -> subprocess.Popen[str]:
     """`kaban` as its own process, so its output is its own."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KABAN_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("KABAN_") and k != "DATABEETS_CONFIG"
+    }
+    env["KABAN_NO_CONFIG"] = "1"
     return subprocess.Popen(
         [sys.executable, "-m", "kaban_cli", *argv],
         env={**env, "KABAN_URL": url},
