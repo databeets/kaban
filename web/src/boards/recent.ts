@@ -1,4 +1,4 @@
-export const MAX_SHOWN = 3;
+export const MAX_SHOWN = 8;
 export const MAX_RECENT = 20;
 
 /**

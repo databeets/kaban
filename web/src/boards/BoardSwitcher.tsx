@@ -15,7 +15,7 @@ export function boardLabel(board: Board, waiting: number): string {
   return waiting > 0 ? `${base}, ${String(waiting)} waiting` : base;
 }
 
-/** Up to three boards, one activation away, in key order, with the current one marked. */
+/** Up to eight boards, one activation away, in key order, with the current one marked. */
 export function BoardSwitcher({
   boards,
   shown,

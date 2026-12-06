@@ -96,16 +96,47 @@ describe("Shown board deleted elsewhere", () => {
 
 describe("Another board deleted elsewhere", () => {
   test("it leaves the top bar and More, with its waiting count", async () => {
-    window.localStorage.setItem("kaban.recentBoards", JSON.stringify(["alpha", "beta", "gamma"]));
+    window.localStorage.setItem(
+      "kaban.recentBoards",
+      JSON.stringify(["alpha", "beta", "charlie", "echo", "foxtrot", "gamma", "hotel", "india"]),
+    );
     const server = new FakeServer(
-      [board("alpha"), board("beta"), board("gamma"), board("delta")],
+      [
+        board("alpha"),
+        board("beta"),
+        board("charlie"),
+        board("delta"),
+        board("echo"),
+        board("foxtrot"),
+        board("gamma"),
+        board("hotel"),
+        board("india"),
+      ],
       [makeCard({ id: A, board: "beta", lane: "approve" })],
     );
     const page = await renderApp(server, { path: "/boards/alpha" });
     await screen.findByRole("button", { name: /\(beta\), 1 waiting/ });
-    expect(tabs()).toEqual(["alpha", "beta", "gamma"]);
+    expect(tabs()).toEqual([
+      "alpha",
+      "beta",
+      "charlie",
+      "echo",
+      "foxtrot",
+      "gamma",
+      "hotel",
+      "india",
+    ]);
     await page.deliver(server.deleteElsewhere("beta"));
-    expect(tabs()).toEqual(["alpha", "delta", "gamma"]);
+    expect(tabs()).toEqual([
+      "alpha",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "gamma",
+      "hotel",
+      "india",
+    ]);
     await userEvent.click(screen.getByRole("button", { name: "More" }));
     expect(screen.queryByRole("menuitem", { name: /\(beta\)/ })).toBeNull();
     expect(document.body.textContent).not.toContain("1 waiting");

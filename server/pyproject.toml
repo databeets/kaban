@@ -1,6 +1,6 @@
 [project]
 name = "kaban-server"
-version = "0.3.0"
+version = "0.3.1"
 description = "Kaban: a kanban board server that keeps cards as Markdown files."
 requires-python = ">=3.14,<3.15"
 dependencies = [

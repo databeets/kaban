@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { Board } from "../api/types";
 import { Icon } from "../ui/Icon";
@@ -32,6 +32,37 @@ export function MoreMenu({
   const [creating, setCreating] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const position = () => {
+      const wrapEl = wrap.current;
+      const menuEl = menu.current;
+      if (wrapEl === null || menuEl === null) return;
+      const wrapBox = wrapEl.getBoundingClientRect();
+      const menuWidth = menuEl.getBoundingClientRect().width;
+      if (menuWidth <= 0) return;
+      const margin = 12;
+      const maxLeft = Math.max(margin, window.innerWidth - menuWidth - margin);
+      // Align left with `More` by default; when pushed near the right edge, right-align to `More`,
+      // clamped inside the viewport so wide and narrow screens never clip it.
+      const targetLeft =
+        wrapBox.left <= maxLeft
+          ? wrapBox.left
+          : Math.max(margin, Math.min(maxLeft, wrapBox.right - menuWidth));
+      menuEl.style.setProperty("--menu-left", `${String(targetLeft - wrapBox.left)}px`);
+    };
+    position();
+    window.addEventListener("resize", position);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(position) : null;
+    const parent = wrap.current?.parentElement ?? null;
+    if (observer !== null && parent !== null) observer.observe(parent);
+    return () => {
+      window.removeEventListener("resize", position);
+      observer?.disconnect();
+    };
+  }, [open]);
 
   const close = (returnFocus: boolean) => {
     setOpen(false);
@@ -101,6 +132,7 @@ export function MoreMenu({
       </button>
       {open ? (
         <div
+          ref={menu}
           className="menu open"
           role={creating ? undefined : "menu"}
           aria-label="Boards"

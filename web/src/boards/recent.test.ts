@@ -1,22 +1,42 @@
 import { describe, expect, test } from "vitest";
-import { defaultBoard, parseRecent, pushRecent, shownBoards } from "./recent";
+import { MAX_SHOWN, defaultBoard, parseRecent, pushRecent, shownBoards } from "./recent";
 
-const all = ["alpha", "beta", "gamma", "delta"];
+// MAX_SHOWN + 1 boards in alphabetical key order so overflow, eviction, and backfill are exercised.
+const all = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"];
 
 describe("Boards in the top bar", () => {
   test("current and recent boards are shown, in key order", () => {
-    expect(shownBoards(all, ["delta", "alpha", "gamma"], "delta")).toEqual([
-      "alpha",
-      "delta",
-      "gamma",
-    ]);
+    expect(all).toHaveLength(MAX_SHOWN + 1);
+    expect(
+      shownBoards(
+        all,
+        ["india", "alpha", "hotel", "charlie", "golf", "delta", "foxtrot", "echo"],
+        "india",
+      ),
+    ).toEqual(["alpha", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"]);
   });
 
   test("a fresh browser fills up by key", () => {
-    expect(shownBoards(["delta", "beta", "alpha", "gamma"], ["gamma"], "gamma")).toEqual([
+    const shuffled = [
+      "india",
+      "delta",
+      "golf",
+      "bravo",
       "alpha",
-      "beta",
-      "gamma",
+      "hotel",
+      "foxtrot",
+      "charlie",
+      "echo",
+    ];
+    expect(shownBoards(shuffled, ["india"], "india")).toEqual([
+      "alpha",
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "india",
     ]);
   });
 
@@ -35,20 +55,45 @@ describe("Boards in the top bar", () => {
 
 describe("More boards", () => {
   test("choosing from More promotes the board in place of the least recent", () => {
-    // alpha was opened less recently than beta; the user is on gamma and chooses delta.
-    const recent = pushRecent(["gamma", "beta", "alpha"], "delta");
-    expect(shownBoards(all, recent, "delta")).toEqual(["beta", "delta", "gamma"]);
+    // alpha was opened less recently than bravo..hotel; the user is on hotel and chooses india.
+    const recent = pushRecent(
+      ["hotel", "golf", "foxtrot", "echo", "delta", "charlie", "bravo", "alpha"],
+      "india",
+    );
+    expect(shownBoards(all, recent, "india")).toEqual([
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+    ]);
   });
 });
 
 describe("Shown board no longer exists", () => {
   test("a vanished board is dropped and its place filled by key", () => {
-    const remaining = ["alpha", "gamma", "delta"];
-    expect(shownBoards(remaining, ["alpha", "beta", "gamma"], "alpha")).toEqual([
+    // bravo vanished from a 10-board set; delta precedes juliet by key so delta fills the slot.
+    const remaining = [
       "alpha",
+      "charlie",
       "delta",
-      "gamma",
-    ]);
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+      "juliet",
+    ];
+    expect(
+      shownBoards(
+        remaining,
+        ["alpha", "bravo", "charlie", "echo", "foxtrot", "golf", "hotel", "india"],
+        "alpha",
+      ),
+    ).toEqual(["alpha", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"]);
   });
 });
 

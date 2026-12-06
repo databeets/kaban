@@ -368,7 +368,17 @@ describe("the top bar", () => {
   test("on the overview: recent boards topped up in key order, none current, each with its badge", async () => {
     window.localStorage.setItem("kaban.recentBoards", JSON.stringify(["gamma", "docs"]));
     const server = new FakeServer(
-      [board("alpha"), board("build"), board("docs"), board("gamma")],
+      [
+        board("alpha"),
+        board("build"),
+        board("charlie"),
+        board("delta"),
+        board("docs"),
+        board("echo"),
+        board("foxtrot"),
+        board("gamma"),
+        board("hotel"),
+      ],
       [makeCard({ id: A, board: "alpha", lane: "approve" })],
     );
     await open(server);
@@ -377,7 +387,12 @@ describe("the top bar", () => {
       .filter((button) => button.classList.contains("btab"));
     expect(tabs.map((tab) => tab.getAttribute("title"))).toEqual([
       "alpha (alpha)",
+      "build (build)",
+      "charlie (charlie)",
+      "delta (delta)",
       "docs (docs)",
+      "echo (echo)",
+      "foxtrot (foxtrot)",
       "gamma (gamma)",
     ]);
     expect(tabs.some((tab) => tab.getAttribute("aria-current") === "page")).toBe(false);

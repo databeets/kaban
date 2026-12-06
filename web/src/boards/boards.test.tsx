@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { makeCard } from "../test/factory";
 import { FakeServer, board, laneCount, renderApp, settle } from "../test/harness";
 
@@ -12,21 +12,63 @@ const tabs = () =>
     .map((button) => /\(([a-z0-9]+)\)/.exec(button.getAttribute("aria-label") ?? "")?.[1])
     .filter((key): key is string => key !== undefined);
 
-const four = () => new FakeServer([board("alpha"), board("beta"), board("gamma"), board("delta")]);
+const nineKeys = [
+  "alpha",
+  "bravo",
+  "charlie",
+  "delta",
+  "echo",
+  "foxtrot",
+  "golf",
+  "hotel",
+  "india",
+] as const;
+const nine = () => new FakeServer(nineKeys.map((key) => board(key)));
 
 describe("boards in the top bar", () => {
   test("the current and the most recent boards, in key order, with the current marked", async () => {
-    window.localStorage.setItem("kaban.recentBoards", JSON.stringify(["delta", "alpha", "gamma"]));
-    await renderApp(four(), { path: "/boards/delta" });
-    expect(tabs()).toEqual(["alpha", "delta", "gamma"]);
+    window.localStorage.setItem(
+      "kaban.recentBoards",
+      JSON.stringify(["india", "alpha", "hotel", "charlie", "golf", "delta", "foxtrot", "echo"]),
+    );
+    await renderApp(nine(), { path: "/boards/india" });
+    expect(tabs()).toEqual([
+      "alpha",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+    ]);
     const current = within(nav()).getByRole("button", { current: "page" });
-    expect(current.getAttribute("aria-label")).toContain("(delta)");
+    expect(current.getAttribute("aria-label")).toContain("(india)");
   });
 
   test("a fresh browser fills up by key", async () => {
-    const server = new FakeServer([board("delta"), board("beta"), board("alpha"), board("gamma")]);
-    await renderApp(server, { path: "/boards/gamma" });
-    expect(tabs()).toEqual(["alpha", "beta", "gamma"]);
+    const server = new FakeServer([
+      board("india"),
+      board("delta"),
+      board("golf"),
+      board("bravo"),
+      board("alpha"),
+      board("hotel"),
+      board("foxtrot"),
+      board("charlie"),
+      board("echo"),
+    ]);
+    await renderApp(server, { path: "/boards/india" });
+    expect(tabs()).toEqual([
+      "alpha",
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "india",
+    ]);
   });
 
   test("switching takes one click and shows that board's cards only", async () => {
@@ -77,17 +119,38 @@ describe("More", () => {
   });
 
   test("choosing a board there puts it in the top bar in place of the least recent", async () => {
-    window.localStorage.setItem("kaban.recentBoards", JSON.stringify(["gamma", "beta", "alpha"]));
-    await renderApp(four(), { path: "/boards/gamma" });
-    expect(tabs()).toEqual(["beta", "gamma", "alpha"].sort());
+    window.localStorage.setItem(
+      "kaban.recentBoards",
+      JSON.stringify(["hotel", "golf", "foxtrot", "echo", "delta", "charlie", "bravo", "alpha"]),
+    );
+    await renderApp(nine(), { path: "/boards/hotel" });
+    expect(tabs()).toEqual([
+      "alpha",
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+    ]);
     await userEvent.click(screen.getByRole("button", { name: "More" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: /\(delta\)/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /\(india\)/ }));
     await settle();
-    expect(window.location.pathname).toBe("/boards/delta");
-    expect(tabs()).toEqual(["beta", "delta", "gamma"]);
+    expect(window.location.pathname).toBe("/boards/india");
+    expect(tabs()).toEqual([
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+    ]);
     expect(
       within(nav()).getByRole("button", { current: "page" }).getAttribute("aria-label"),
-    ).toContain("(delta)");
+    ).toContain("(india)");
   });
 
   test("a board created elsewhere appears when More is opened", async () => {
@@ -99,15 +162,63 @@ describe("More", () => {
   });
 
   test("a board that vanished from the list is dropped and its place filled", async () => {
-    const server = four();
-    window.localStorage.setItem("kaban.recentBoards", JSON.stringify(["alpha", "beta", "gamma"]));
+    const server = nine();
+    window.localStorage.setItem(
+      "kaban.recentBoards",
+      JSON.stringify(["alpha", "bravo", "charlie", "echo", "foxtrot", "golf", "hotel", "india"]),
+    );
     await renderApp(server, { path: "/boards/alpha" });
-    expect(tabs()).toEqual(["alpha", "beta", "gamma"]);
-    server.boards = server.boards.filter((candidate) => candidate.key !== "beta");
+    expect(tabs()).toEqual([
+      "alpha",
+      "bravo",
+      "charlie",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+    ]);
+    server.boards = server.boards.filter((candidate) => candidate.key !== "bravo");
     await userEvent.click(screen.getByRole("button", { name: "More" }));
     await settle();
-    expect(screen.queryByRole("menuitem", { name: /\(beta\)/ })).toBeNull();
-    expect(tabs()).toEqual(["alpha", "delta", "gamma"]);
+    expect(screen.queryByRole("menuitem", { name: /\(bravo\)/ })).toBeNull();
+    expect(tabs()).toEqual([
+      "alpha",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+    ]);
+  });
+
+  test("keeps the menu inside the viewport when More is near the right edge or on narrow screens", async () => {
+    const originalWidth = window.innerWidth;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("more-wrap")) {
+          return new DOMRect(300, 10, 66, 28);
+        }
+        if (this.classList.contains("menu")) {
+          return new DOMRect(0, 44, 320, 200);
+        }
+        return new DOMRect(0, 0, 0, 0);
+      });
+    try {
+      Object.defineProperty(window, "innerWidth", { value: 380, configurable: true });
+      await renderApp(nine(), { path: "/boards/alpha" });
+      await userEvent.click(screen.getByRole("button", { name: "More" }));
+      const menu = screen.getByRole("menu", { name: "Boards" });
+      // wrap.right (366) - menuWidth (320) = 46, which stays >= 12 and <= maxLeft (48),
+      // so offset from wrap.left (300) is -254px (right-aligned with More).
+      expect(menu.style.getPropertyValue("--menu-left")).toBe("-254px");
+    } finally {
+      rectSpy.mockRestore();
+      Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
+    }
   });
 });
 
@@ -146,17 +257,21 @@ describe("the waiting badge", () => {
 
   test("a board not in the top bar shows its count in More", async () => {
     const server = new FakeServer(
-      [board("alpha"), board("beta"), board("gamma"), board("delta")],
+      nineKeys.map((key) => board(key)),
       [
-        makeCard({ id: "task-0001", board: "delta", lane: "needs-input" }),
-        makeCard({ id: "task-0002", board: "delta", lane: "needs-input" }),
+        makeCard({ id: "task-0001", board: "india", lane: "needs-input" }),
+        makeCard({ id: "task-0002", board: "india", lane: "needs-input" }),
       ],
     );
-    window.localStorage.setItem("kaban.recentBoards", JSON.stringify(["alpha", "beta", "gamma"]));
+    window.localStorage.setItem(
+      "kaban.recentBoards",
+      JSON.stringify(["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]),
+    );
     await renderApp(server, { path: "/boards/alpha" });
+    expect(tabs()).not.toContain("india");
     await userEvent.click(screen.getByRole("button", { name: "More" }));
-    const delta = await screen.findByRole("menuitem", { name: /\(delta\), 2 waiting/ });
-    expect(within(delta).getByText("2")).toBeTruthy();
+    const india = await screen.findByRole("menuitem", { name: /\(india\), 2 waiting/ });
+    expect(within(india).getByText("2")).toBeTruthy();
   });
 
   test("follows moves and creates on another board through the stream", async () => {
