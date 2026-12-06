@@ -645,15 +645,75 @@ describe("card.eta", () => {
   });
 });
 
+const renamedJson = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    id: "e13",
+    at: "2026-01-02T00:00:00Z",
+    source: "board",
+    kind: "board.renamed",
+    board: "alpha",
+    name: "👩‍💻 amy",
+    actor: "owner",
+    ...overrides,
+  });
+
+describe("board.renamed", () => {
+  test("is on STREAM_KINDS and parsed with board, name, and actor", () => {
+    expect(STREAM_KINDS).toContain("board.renamed");
+    expect(parseEvent(renamedJson())).toEqual({
+      id: "e13",
+      at: "2026-01-02T00:00:00Z",
+      source: "board",
+      kind: "board.renamed",
+      board: "alpha",
+      name: "👩‍💻 amy",
+      actor: "owner",
+    });
+  });
+
+  test.each([
+    ["missing board", { board: undefined }],
+    ["empty board", { board: "" }],
+    ["missing name", { name: undefined }],
+    ["blank name", { name: "   " }],
+    ["non-string name", { name: 42 }],
+  ])("drops a board.renamed with %s", (_label, overrides) => {
+    expect(parseEvent(renamedJson(overrides))).toBeNull();
+  });
+
+  test("is delivered on the stream, forwards its id, and counts as activity", () => {
+    const { stream, sources, events, ids } = setup();
+    stream.start();
+    sources[0]?.open();
+    sources[0]?.send(PING, "stream.ping");
+    vi.advanceTimersByTime(10_000);
+    sources[0]?.send(renamedJson(), "board.renamed");
+    sources[0]?.send(renamedJson({ name: "" }), "board.renamed");
+    expect(ids).toEqual(["e13", "e13"]);
+    expect(events).toEqual([
+      {
+        id: "e13",
+        at: "2026-01-02T00:00:00Z",
+        source: "board",
+        kind: "board.renamed",
+        board: "alpha",
+        name: "👩‍💻 amy",
+        actor: "owner",
+      },
+    ]);
+    expect(sources[0]?.closed).toBe(false);
+  });
+});
+
 describe("message ids", () => {
   test("a kind added to the list but not parsed hands its id on, and is no event", () => {
-    // `board.deleted` is on the list now (add-board-delete); a later kind stands in for it.
-    const { stream, sources, events, ids } = setup(undefined, [...STREAM_KINDS, "board.renamed"]);
+    // `board.deleted` and `board.renamed` are known now; a later kind stands in for a future one.
+    const { stream, sources, events, ids } = setup(undefined, [...STREAM_KINDS, "board.archived"]);
     stream.start();
     sources[0]?.open();
     sources[0]?.send(
-      JSON.stringify({ id: "e9", kind: "board.renamed", board: "alpha" }),
-      "board.renamed",
+      JSON.stringify({ id: "e9", kind: "board.archived", board: "alpha" }),
+      "board.archived",
     );
     expect(ids).toEqual(["e9"]);
     expect(events).toEqual([]);

@@ -60,6 +60,7 @@ class HeldCard:
     card: Card
     entry: Callable[[], dict[str, Any]]
     run: Run | None
+    has_open_questions: bool = False
 
 
 def seconds(timestamp: str) -> int:
@@ -102,6 +103,7 @@ def stuck_reasons(held: HeldCard, now: int) -> list[str]:
         run is not None
         and run.state in _OUTCOMES
         and run.ended is not None
+        and held.workflow.target(card.lane, run.state) is not None
         and now >= seconds(run.ended) + OUTCOME_GRACE_S
     ):
         reasons.append("outcome-not-moved")
@@ -127,6 +129,14 @@ class _Computed:
     @property
     def tie(self) -> tuple[str, int]:
         return (self.held.board.key, card_number(self.held.card.id))
+
+    @property
+    def run(self) -> Run | None:
+        return self.held.run
+
+    @property
+    def has_open_questions(self) -> bool:
+        return self.held.has_open_questions
 
     def entry(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -178,7 +188,20 @@ def _claimed(item: _Computed) -> int:
 _RULES: dict[
     str, tuple[Callable[[_Computed, int], bool], Callable[[_Computed], int]]
 ] = {
-    "waiting-on-me": (lambda item, now: item.kind == "gate", lambda i: i.entered),
+    "waiting-on-me": (
+        lambda item, now: item.kind == "gate"
+        or (
+            item.kind != "done"
+            and (
+                item.has_open_questions
+                or (
+                    item.run is not None
+                    and item.run.state in ("needs-input", "failed")
+                )
+            )
+        ),
+        lambda i: i.entered,
+    ),
     "agents-working": (lambda item, now: _is_open(item), _claimed),
     "waiting-outside": (lambda item, now: item.kind == "waiting", lambda i: i.entered),
     "stuck": (lambda item, now: bool(item.reasons), lambda i: i.entered),

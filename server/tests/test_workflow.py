@@ -12,7 +12,9 @@ from kaban.lanes import LANES
 from kaban.models import InvalidValue
 from kaban.workflow import (
     DEFAULT_WORKFLOW,
+    LaneDef,
     MoveCheck,
+    SkillRoute,
     Workflow,
     parse_workflow,
     workflow_data,
@@ -105,6 +107,7 @@ def test_left_out_keys_are_filled_in() -> None:
                 "display": "column",
                 "skill": None,
                 "runner": None,
+                "skills_by_type": None,
             },
             {
                 "slug": "done",
@@ -113,6 +116,7 @@ def test_left_out_keys_are_filled_in() -> None:
                 "display": "column",
                 "skill": None,
                 "runner": None,
+                "skills_by_type": None,
             },
         ],
         "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}],
@@ -125,7 +129,9 @@ def test_left_out_keys_are_filled_in() -> None:
 def test_nulls_mean_left_out_where_the_request_form_allows_them() -> None:
     data = document_review()
     data["actors"] = {"owner": None, "dispatcher": ["d"]}
-    lane(data, "drafted").update(display=None, skill=None, runner=None)
+    lane(data, "drafted").update(
+        display=None, skill=None, runner=None, skills_by_type=None
+    )
     workflow = parse_workflow(data)
     assert workflow.owners == () and workflow.dispatchers == ("d",)
     assert workflow.lanes[0].display == "column"
@@ -405,9 +411,23 @@ def test_full_form_has_every_key() -> None:
         "aging",
     }
     for item in full["lanes"]:
-        assert set(item) == {"slug", "name", "kind", "display", "skill", "runner"}
-        assert (item["display"], item["skill"], item["runner"]) == (
+        assert set(item) == {
+            "slug",
+            "name",
+            "kind",
+            "display",
+            "skill",
+            "runner",
+            "skills_by_type",
+        }
+        assert (
+            item["display"],
+            item["skill"],
+            item["runner"],
+            item["skills_by_type"],
+        ) == (
             "column",
+            None,
             None,
             None,
         )
@@ -424,6 +444,7 @@ def test_lane_fields_are_returned_as_given() -> None:
         "display": "column",
         "skill": "revise-document",
         "runner": "writer",
+        "skills_by_type": None,
     }
 
 
@@ -520,18 +541,26 @@ def test_any_matching_row_listing_the_kind_allows_the_move() -> None:
 
 DEFAULT_IN_FULL = json.loads(
     '{"start": "inbox", "lanes": [{"slug": "backlog", "name": "Backlog",'
-    ' "kind": "queue", "display": "rail", "skill": null, "runner": null},'
+    ' "kind": "queue", "display": "rail", "skill": null, "runner": null,'
+    ' "skills_by_type": null},'
     ' {"slug": "inbox", "name": "Inbox", "kind": "queue", "display": "column",'
-    ' "skill": null, "runner": null}, {"slug": "propose", "name": "Propose",'
-    ' "kind": "agent", "display": "column", "skill": null, "runner": null},'
+    ' "skill": null, "runner": null, "skills_by_type": null},'
+    ' {"slug": "propose", "name": "Propose",'
+    ' "kind": "agent", "display": "column", "skill": null, "runner": null,'
+    ' "skills_by_type": null},'
     ' {"slug": "approve", "name": "Approve", "kind": "gate", "display": "column",'
-    ' "skill": null, "runner": null}, {"slug": "implement", "name": "Implement",'
-    ' "kind": "agent", "display": "column", "skill": null, "runner": null},'
+    ' "skill": null, "runner": null, "skills_by_type": null},'
+    ' {"slug": "implement", "name": "Implement",'
+    ' "kind": "agent", "display": "column", "skill": null, "runner": null,'
+    ' "skills_by_type": null},'
     ' {"slug": "verify", "name": "Verify", "kind": "gate", "display": "column",'
-    ' "skill": null, "runner": null}, {"slug": "needs-input", "name":'
+    ' "skill": null, "runner": null, "skills_by_type": null},'
+    ' {"slug": "needs-input", "name":'
     ' "Needs input", "kind": "gate", "display": "column", "skill": null,'
-    ' "runner": null}, {"slug": "archive", "name": "Archive", "kind": "done",'
-    ' "display": "rail", "skill": null, "runner": null}], "transitions":'
+    ' "runner": null, "skills_by_type": null},'
+    ' {"slug": "archive", "name": "Archive", "kind": "done",'
+    ' "display": "rail", "skill": null, "runner": null, "skills_by_type": null}],'
+    ' "transitions":'
     ' [{"from": "*", "to": "*", "by": ["owner", "dispatcher", "agent"]}],'
     ' "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},'
     ' "outcomes": {}, "aging": {}}'
@@ -639,101 +668,73 @@ def test_factory_land_lane_transitions_and_outcomes() -> None:
 def test_amy_workflow_transitions_and_outcomes() -> None:
     wf = parse_workflow(amy())
     assert wf.start == "inbox"
-    assert wf.slugs == (
-        "inbox",
-        "triage",
-        "decide",
-        "create",
-        "waiting",
-        "needs-input",
+    assert wf.slugs == ("later", "inbox", "process", "done")
+    process = wf.lane("process")
+    assert process is not None
+    assert (process.kind, process.skill, process.runner) == (
+        "agent",
+        "amy-process",
+        "amy-worker",
+    )
+    assert process.skills_by_type == (
+        ("slack-amy", SkillRoute("amy-slack-intake")),
+        ("duty:*", SkillRoute("amy-ritual")),
+        (
+            "inbox:email",
+            SkillRoute("amy-untrusted-triage", "amy-untrusted"),
+        ),
+    )
+    assert process.resolve_skill_runner("slack-amy") == (
+        "amy-slack-intake",
+        "amy-worker",
+    )
+    assert process.resolve_skill_runner("duty:morning") == (
+        "amy-ritual",
+        "amy-worker",
+    )
+    assert process.resolve_skill_runner("inbox:email") == (
+        "amy-untrusted-triage",
+        "amy-untrusted",
+    )
+    assert process.resolve_skill_runner("change") == ("amy-process", "amy-worker")
+    assert process.resolve_skill_runner(None) == ("amy-process", "amy-worker")
+    assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == [
+        "later",
         "done",
-    )
-    triage = wf.lane("triage")
-    assert triage is not None
-    assert (triage.kind, triage.skill, triage.runner) == (
-        "agent",
-        "amy-triage",
-        "amy-worker",
-    )
-    create = wf.lane("create")
-    assert create is not None
-    assert (create.kind, create.skill, create.runner) == (
-        "agent",
-        "amy-create",
-        "amy-worker",
-    )
-    assert [lane.slug for lane in wf.lanes if lane.display == "rail"] == ["done"]
-    # Owner and interactive agents queue triage or route inbox cards directly
-    # to needs-input; dispatcher finishes triage. Unlisted actor names count as
-    # agent via actor_kind.
+    ]
+    # Owner and interactive agents queue process from inbox; owner queues from
+    # later; dispatcher moves completed work from process to done.
     agent_kind = wf.actor_kind("agent:interactive")
     assert agent_kind == "agent"
     assert wf.actor_kind("agent") == "agent"
-    assert wf.check_move("inbox", "triage", None, "owner") is MoveCheck.ALLOWED
-    assert wf.check_move("inbox", "triage", None, agent_kind) is MoveCheck.ALLOWED
-    assert wf.check_move("inbox", "triage", None, "dispatcher") is MoveCheck.WRONG_KIND
-    assert wf.check_move("inbox", "needs-input", None, "owner") is MoveCheck.ALLOWED
-    assert wf.check_move("inbox", "needs-input", None, agent_kind) is MoveCheck.ALLOWED
-    assert (
-        wf.check_move("inbox", "needs-input", None, "dispatcher")
-        is MoveCheck.WRONG_KIND
-    )
-    assert wf.check_move("triage", "decide", "inbox", "dispatcher") is MoveCheck.ALLOWED
-    assert wf.check_move("triage", "decide", "inbox", "owner") is MoveCheck.WRONG_KIND
-    assert wf.check_move("triage", "decide", "inbox", "agent") is MoveCheck.WRONG_KIND
-    assert (
-        wf.check_move("triage", "needs-input", "inbox", "dispatcher")
-        is MoveCheck.ALLOWED
-    )
-    assert wf.check_move("decide", "create", "triage", "owner") is MoveCheck.ALLOWED
-    assert wf.check_move("decide", "create", "triage", "dispatcher") is (
+    assert wf.check_move("inbox", "process", None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("inbox", "process", None, agent_kind) is MoveCheck.ALLOWED
+    assert wf.check_move("inbox", "process", None, "dispatcher") is (
         MoveCheck.WRONG_KIND
     )
-    assert wf.check_move("create", "done", "decide", "dispatcher") is MoveCheck.ALLOWED
-    assert wf.check_move("create", "done", "decide", "agent") is MoveCheck.WRONG_KIND
-    assert (
-        wf.check_move("create", "needs-input", "decide", "dispatcher")
-        is MoveCheck.ALLOWED
+    assert wf.check_move("later", "process", None, "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("later", "process", None, agent_kind) is MoveCheck.WRONG_KIND
+    assert wf.check_move("process", "done", "inbox", "dispatcher") is MoveCheck.ALLOWED
+    assert wf.check_move("process", "done", "inbox", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("process", "done", "inbox", agent_kind) is (
+        MoveCheck.WRONG_KIND
     )
-    assert (
-        wf.check_move("create", "needs-input", "decide", "owner")
-        is MoveCheck.WRONG_KIND
+    assert wf.check_move("process", "inbox", "inbox", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("process", "later", "inbox", "owner") is MoveCheck.ALLOWED
+    assert wf.check_move("process", "inbox", "inbox", "dispatcher") is (
+        MoveCheck.WRONG_KIND
     )
-    assert wf.check_move("create", "decide", "decide", "owner") is MoveCheck.ALLOWED
-    assert (
-        wf.check_move("create", "decide", "decide", "dispatcher")
-        is MoveCheck.WRONG_KIND
-    )
-    assert wf.check_move("decide", "waiting", "triage", "owner") is MoveCheck.ALLOWED
-    assert wf.check_move("waiting", "decide", "decide", "owner") is MoveCheck.ALLOWED
-    assert wf.check_move("waiting", "triage", "decide", "owner") is MoveCheck.ALLOWED
-    assert (
-        wf.check_move("needs-input", "triage", "triage", "owner") is MoveCheck.ALLOWED
-    )
-    assert (
-        wf.check_move("needs-input", "create", "create", "owner") is MoveCheck.ALLOWED
-    )
-    assert (
-        wf.check_move("needs-input", "create", "create", "dispatcher")
-        is MoveCheck.WRONG_KIND
-    )
-    assert (
-        wf.check_move("needs-input", "triage", "inbox", "agent") is MoveCheck.WRONG_KIND
-    )
-    assert wf.check_move("triage", "done", "inbox", "owner") is MoveCheck.ALLOWED
-    assert wf.check_move("triage", "inbox", "inbox", "owner") is MoveCheck.ALLOWED
     assert workflow_json(wf)["outcomes"] == {
-        "triage": {
-            "done": "decide",
-            "needs-input": "needs-input",
-            "failed": "needs-input",
-        },
-        "create": {
+        "process": {
             "done": "done",
-            "needs-input": "needs-input",
-            "failed": "needs-input",
-        },
+            "needs-input": None,
+            "failed": None,
+        }
     }
+    assert wf.target("process", "done") == "done"
+    assert wf.target("process", "needs-input") is None
+    assert wf.target("process", "failed") is None
+    assert wf.target("inbox", "done") is None
 
 
 def test_reviews_workflow_chained_outcomes_and_transitions() -> None:
@@ -1051,3 +1052,162 @@ def test_actor_names_are_at_most_100_code_points() -> None:
         parse_workflow(data)
     data["actors"]["owner"] = ["owner", "o" * 100]
     assert parse_workflow(data).owners[1] == "o" * 100
+
+
+# skills_by_type
+
+
+def test_skills_by_type_parsing_and_forms() -> None:
+    data = document_review()
+    lane(data, "revising")["skills_by_type"] = {
+        "change": "revise-change",
+        "duty:*": {"skill": "revise-duty"},
+        "note": {"skill": "revise-note", "runner": "fast-writer"},
+        "other": {"skill": "revise-other", "runner": None},
+    }
+    wf = parse_workflow(data)
+    revising = wf.lane("revising")
+    assert revising is not None
+    assert revising.skills_by_type == (
+        ("change", SkillRoute("revise-change")),
+        ("duty:*", SkillRoute("revise-duty")),
+        ("note", SkillRoute("revise-note", "fast-writer")),
+        ("other", SkillRoute("revise-other", None)),
+    )
+    full = workflow_json(wf)
+    assert full["lanes"][2]["skills_by_type"] == {
+        "change": {"skill": "revise-change", "runner": None},
+        "duty:*": {"skill": "revise-duty", "runner": None},
+        "note": {"skill": "revise-note", "runner": "fast-writer"},
+        "other": {"skill": "revise-other", "runner": None},
+    }
+    short = workflow_data(wf)
+    assert short["lanes"][2]["skills_by_type"] == {
+        "change": "revise-change",
+        "duty:*": "revise-duty",
+        "note": {"skill": "revise-note", "runner": "fast-writer"},
+        "other": "revise-other",
+    }
+    assert parse_workflow(full) == wf
+    assert parse_workflow(short) == wf
+
+
+def test_empty_or_null_skills_by_type_on_agent_lane_is_unset() -> None:
+    empties: tuple[Any, ...] = (None, {})
+    for empty in empties:
+        data = document_review()
+        lane(data, "revising")["skills_by_type"] = empty
+        wf = parse_workflow(data)
+        revising = wf.lane("revising")
+        assert revising is not None and revising.skills_by_type == ()
+        assert workflow_json(wf)["lanes"][2]["skills_by_type"] is None
+        assert "skills_by_type" not in workflow_data(wf)["lanes"][2]
+
+
+@pytest.mark.parametrize(
+    ("lane_slug", "value"),
+    [
+        ("drafted", {"change": "s"}),
+        ("drafted", {}),
+        ("open-for-comment", {"change": "s"}),
+        ("awaiting-decision", {"change": "s"}),
+        ("decided", {"change": "s"}),
+    ],
+)
+def test_skills_by_type_refused_on_non_agent_lanes(
+    lane_slug: str, value: Any
+) -> None:
+    data = document_review()
+    lane(data, lane_slug)["skills_by_type"] = value
+    with pytest.raises(InvalidValue, match=r"skills_by_type.*agent"):
+        parse_workflow(data)
+
+
+@pytest.mark.parametrize(
+    "bad_routes",
+    [
+        ["change"],
+        "change",
+        {f"type-{i}": "skill" for i in range(51)},
+        {"": "skill"},
+        {"   ": "skill"},
+        {"a\nb": "skill"},
+        {"p" * 101: "skill"},
+        {"change": None},
+        {"change": 42},
+        {"change": []},
+        {"change": ""},
+        {"change": "  "},
+        {"change": "a\nb"},
+        {"change": "s" * 101},
+        {"change": {}},
+        {"change": {"runner": "r"}},
+        {"change": {"skill": None}},
+        {"change": {"skill": ""}},
+        {"change": {"skill": "a\nb"}},
+        {"change": {"skill": "s" * 101}},
+        {"change": {"skill": "s", "runner": ""}},
+        {"change": {"skill": "s", "runner": "a\nb"}},
+        {"change": {"skill": "s", "runner": "r" * 101}},
+        {"change": {"skill": "s", "extra": "x"}},
+    ],
+)
+def test_skills_by_type_validation_refusals(bad_routes: Any) -> None:
+    data = document_review()
+    lane(data, "revising")["skills_by_type"] = bad_routes
+    with pytest.raises(InvalidValue) as caught:
+        parse_workflow(data)
+    assert str(caught.value).startswith("workflow.lanes[2].skills_by_type")
+
+
+def test_skills_by_type_accepts_fifty_entries() -> None:
+    data = document_review()
+    lane(data, "revising")["skills_by_type"] = {
+        f"duty:t{i}": f"skill-{i}" for i in range(50)
+    }
+    wf = parse_workflow(data)
+    revising = wf.lane("revising")
+    assert revising is not None and len(revising.skills_by_type) == 50
+
+
+def test_resolve_skill_runner_exact_then_glob_then_fallback() -> None:
+    lane_def = LaneDef(
+        slug="process",
+        name="Process",
+        kind="agent",
+        skill="default-skill",
+        runner="default-runner",
+        skills_by_type=(
+            ("duty:*", SkillRoute("duty-glob")),
+            ("duty:m*", SkillRoute("duty-m", "m-runner")),
+            ("duty:morning", SkillRoute("duty-exact")),
+            ("inbox:email", SkillRoute("email-skill", "restricted")),
+        ),
+    )
+    # Exact match beats earlier glob patterns.
+    assert lane_def.resolve_skill_runner("duty:morning") == (
+        "duty-exact",
+        "default-runner",
+    )
+    # Glob patterns match in declared order (`duty:*` comes before `duty:m*`).
+    assert lane_def.resolve_skill_runner("duty:monday") == (
+        "duty-glob",
+        "default-runner",
+    )
+    # Case-sensitive glob matching.
+    assert lane_def.resolve_skill_runner("Duty:monday") == (
+        "default-skill",
+        "default-runner",
+    )
+    # Runner override works when specified.
+    assert lane_def.resolve_skill_runner("inbox:email") == (
+        "email-skill",
+        "restricted",
+    )
+    # Unmatched or empty/None falls back to lane defaults.
+    assert lane_def.resolve_skill_runner("change") == (
+        "default-skill",
+        "default-runner",
+    )
+    assert lane_def.resolve_skill_runner("") == ("default-skill", "default-runner")
+    assert lane_def.resolve_skill_runner(None) == ("default-skill", "default-runner")

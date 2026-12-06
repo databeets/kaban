@@ -13,6 +13,7 @@ MakeStandIn = Callable[..., StandIn]
 COMMANDS = [
     "board list",
     "board create",
+    "board rename",
     "card list",
     "card show",
     "card add",

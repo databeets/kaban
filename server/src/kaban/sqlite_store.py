@@ -27,8 +27,12 @@ from kaban.models import (
     InvalidValue,
     StoreError,
     card_number,
+    check_board_name,
     check_timestamp,
     format_card_id,
+)
+from kaban.models import (
+    BoardNotFoundError as BoardNotFoundError,
 )
 from kaban.runs import (
     EMPTY_HISTORY,
@@ -574,6 +578,29 @@ class SqliteStore:
                 raise StoreError(f"{self._db_path}: {error}") from error
             if cursor.rowcount != 1:
                 raise StoreError(f"board not found: {key}")
+
+    def rename_board(self, key: str, name: str) -> Board:
+        check_board_name(name)
+        with self.transaction():
+            conn = self._require_conn()
+            try:
+                cursor = conn.execute(
+                    "UPDATE boards SET name = ? "
+                    "WHERE key = ? AND deleted_at IS NULL",
+                    (name, key),
+                )
+                if cursor.rowcount != 1:
+                    raise BoardNotFoundError(f"board not found: {key}")
+                row = conn.execute(
+                    "SELECT key, name, created FROM boards "
+                    "WHERE key = ? AND deleted_at IS NULL",
+                    (key,),
+                ).fetchone()
+            except sqlite3.Error as error:
+                raise StoreError(f"{self._db_path}: {error}") from error
+            if row is None:
+                raise BoardNotFoundError(f"board not found: {key}")
+            return _row_to_board(row)
 
     def get_workflow(self, board: str) -> Workflow:
         with self._lock:

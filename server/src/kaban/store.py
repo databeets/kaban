@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Protocol
 from kaban.comments import Comment, CommentThread
 from kaban.events import AnyEvent, StoredEvent
 from kaban.models import Board, Card
+from kaban.models import BoardNotFoundError as BoardNotFoundError
 from kaban.runs import RunHistory
 from kaban.sqlite_store import SqliteStore
 from kaban.workflow import Workflow
@@ -30,6 +31,10 @@ class Store(Protocol):
 
     def delete_board(self, key: str, deleted_at: str) -> None:
         """Soft-delete an active board at `deleted_at` without erasing its rows."""
+        ...
+
+    def rename_board(self, key: str, name: str) -> Board:
+        """Rename an active board in place and return the updated board."""
         ...
 
     def get_workflow(self, board: str) -> Workflow:

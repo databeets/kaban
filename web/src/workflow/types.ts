@@ -16,7 +16,13 @@ export type LaneDisplay = (typeof LANE_DISPLAYS)[number];
 /** The kinds of actor a transition names. */
 export type ActorKind = "owner" | "dispatcher" | "agent";
 
-/** A lane as the page uses it, including optional `skill` and `runner` metadata. */
+/** Per-type skill and optional runner override for an `agent` lane. */
+export interface SkillRoute {
+  skill: string;
+  runner: string | null;
+}
+
+/** A lane as the page uses it, including optional `skill`, `runner`, and `skills_by_type` metadata. */
 export interface Lane {
   slug: LaneSlug;
   name: string;
@@ -24,6 +30,7 @@ export interface Lane {
   display: LaneDisplay;
   skill?: string | null;
   runner?: string | null;
+  skills_by_type?: Record<string, SkillRoute> | null;
 }
 
 /** `from` and `to` are slugs, or `"*"`; `to` may also be `"@previous"`. */
@@ -68,14 +75,16 @@ export interface Workflow {
 }
 
 /** The type of every key the page reads, for the contract test against the server's schema. */
-export const laneFields: Record<keyof Lane, "string" | readonly ("string" | "null")[]> = {
-  slug: "string",
-  name: "string",
-  kind: "string",
-  display: "string",
-  skill: ["string", "null"],
-  runner: ["string", "null"],
-};
+export const laneFields: Record<keyof Lane, "string" | readonly ("string" | "null" | "object")[]> =
+  {
+    slug: "string",
+    name: "string",
+    kind: "string",
+    display: "string",
+    skill: ["string", "null"],
+    runner: ["string", "null"],
+    skills_by_type: ["object", "null"],
+  };
 /** Keys of the server's lane schema that this page reads and ignores. */
 export const laneUnused: readonly string[] = [];
 

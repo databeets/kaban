@@ -101,6 +101,48 @@ def test_later_workflow_changes_do_not_rewrite_a_run(b: Board) -> None:
     assert b.run(card, board="build")["runner"] == "planner"
 
 
+def test_claim_records_resolved_skills_by_type(b: Board) -> None:
+    wf = factory()
+    propose = next(lane for lane in wf["lanes"] if lane["slug"] == "propose")
+    propose["skills_by_type"] = {
+        "duty:*": "ritual-skill",
+        "duty:daily": {"skill": "daily-skill", "runner": "daily-runner"},
+        "note": {"skill": "note-skill"},
+    }
+    b.board("routed", wf)
+
+    def create_and_claim(card_type: str | None) -> dict[str, Any]:
+        body: dict[str, Any] = {"title": "T", "actor": "owner"}
+        if card_type is not None:
+            body["type"] = card_type
+        created = b.client.post("/api/v1/boards/routed/cards", json=body)
+        assert created.status_code == 201, created.text
+        cid: str = created.json()["id"]
+        b.moved(cid, "propose", "routed")
+        res = b.claim(cid, 2, board="routed")
+        assert res.status_code == 201, res.text
+        claimed: dict[str, Any] = res.json()
+        return claimed
+
+    exact = create_and_claim("duty:daily")
+    assert (exact["skill"], exact["runner"]) == ("daily-skill", "daily-runner")
+
+    globbed = create_and_claim("duty:weekly")
+    assert (globbed["skill"], globbed["runner"]) == ("ritual-skill", "planner")
+
+    shorthand = create_and_claim("note")
+    assert (shorthand["skill"], shorthand["runner"]) == (
+        "note-skill",
+        "planner",
+    )
+
+    unmatched = create_and_claim("change")
+    assert (unmatched["skill"], unmatched["runner"]) == ("openspec-propose", "planner")
+
+    none_type = create_and_claim(None)
+    assert (none_type["skill"], none_type["runner"]) == ("openspec-propose", "planner")
+
+
 def test_ids_count_per_card(b: Board) -> None:
     card = b.in_propose()
     b.claimed(card)

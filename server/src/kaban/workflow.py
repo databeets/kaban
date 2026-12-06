@@ -7,6 +7,7 @@ disagree about what is valid. No Pydantic here: the storage layer uses this too.
 """
 
 import enum
+import fnmatch
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -39,9 +40,19 @@ MAX_TRANSITIONS = 200
 MAX_NAMES_PER_KIND = 50
 MAX_LANE_NAME = 40
 MAX_SKILL_OR_RUNNER = 100
+MAX_SKILL_ROUTES = 50
+MAX_CARD_TYPE_PATTERN = 100
 MAX_ACTOR_NAME = 100
 # Every length is counted in code points (Python's `len` of a `str`), not in
 # bytes: 40 emoji are a valid lane name although they take 160 bytes.
+
+
+@dataclass(frozen=True)
+class SkillRoute:
+    """One `skills_by_type` route: skill and optional runner override."""
+
+    skill: str
+    runner: str | None = None
 
 
 @dataclass(frozen=True)
@@ -52,6 +63,26 @@ class LaneDef:
     display: Display = "column"
     skill: str | None = None  # stored and returned, never interpreted
     runner: str | None = None  # stored and returned, never interpreted
+    skills_by_type: tuple[tuple[str, SkillRoute], ...] = ()
+
+    def resolve_skill_runner(
+        self, card_type: str | None
+    ) -> tuple[str | None, str | None]:
+        """Resolve `(skill, runner)` for `card_type`: exact, glob, or lane defaults."""
+        if card_type and self.skills_by_type:
+            for pattern, route in self.skills_by_type:
+                if pattern == card_type:
+                    return (
+                        route.skill,
+                        route.runner if route.runner is not None else self.runner,
+                    )
+            for pattern, route in self.skills_by_type:
+                if fnmatch.fnmatchcase(card_type, pattern):
+                    return (
+                        route.skill,
+                        route.runner if route.runner is not None else self.runner,
+                    )
+        return (self.skill, self.runner)
 
 
 @dataclass(frozen=True)
@@ -185,6 +216,20 @@ class Workflow:
         """The aging limits of the lane with this slug, if it has any."""
         return next((limits for lane, limits in self.aging if lane == slug), None)
 
+    def outcomes_for(self, slug: str) -> LaneOutcomes | None:
+        """The outcome targets of the lane with this slug, if it has any."""
+        return next((targets for lane, targets in self.outcomes if lane == slug), None)
+
+    def target(self, lane: str, outcome: str) -> str | None:
+        """The target lane for `outcome` in `lane`, or None if unset."""
+        outcomes = self.outcomes_for(lane)
+        if outcomes is None:
+            return None
+        for name, target in outcomes.targets():
+            if name == outcome:
+                return target
+        return None
+
     def actor_kind(self, actor: str) -> ActorKind:
         """The kind an actor name counts as: listed names exactly, else `agent`.
 
@@ -290,13 +335,22 @@ def _parse_lanes(data: object) -> tuple[LaneDef, ...]:
 
 def _parse_lane(path: str, data: object) -> LaneDef:
     lane = _mapping(path, data, required=("slug", "name", "kind"))
-    _only_keys(path, lane, ("slug", "name", "kind", "display", "skill", "runner"))
+    _only_keys(
+        path,
+        lane,
+        ("slug", "name", "kind", "display", "skill", "runner", "skills_by_type"),
+    )
     slug = _slug(f"{path}.slug", lane["slug"])
     name = _text(f"{path}.name", lane["name"], MAX_LANE_NAME)
     kind = cast(LaneKind, _one_of(f"{path}.kind", lane["kind"], LANE_KINDS))
     display: Display = "column"
     if lane.get("display") is not None:
         display = cast(Display, _one_of(f"{path}.display", lane["display"], DISPLAYS))
+    raw_routes = lane.get("skills_by_type")
+    if raw_routes is not None and kind != "agent":
+        raise InvalidValue(
+            f"{path}.skills_by_type may be set only for a lane of kind agent"
+        )
     return LaneDef(
         slug=slug,
         name=name,
@@ -304,7 +358,37 @@ def _parse_lane(path: str, data: object) -> LaneDef:
         display=display,
         skill=_optional_text(f"{path}.skill", lane.get("skill")),
         runner=_optional_text(f"{path}.runner", lane.get("runner")),
+        skills_by_type=_parse_skills_by_type(f"{path}.skills_by_type", raw_routes),
     )
+
+
+def _parse_skills_by_type(
+    path: str, data: object
+) -> tuple[tuple[str, SkillRoute], ...]:
+    """Per-type skill routing on an `agent` lane; left out or null is none."""
+    if data is None:
+        return ()
+    routes = _mapping(path, data, required=())
+    if len(routes) > MAX_SKILL_ROUTES:
+        raise InvalidValue(f"{path} must hold at most {MAX_SKILL_ROUTES} entries")
+    parsed: list[tuple[str, SkillRoute]] = []
+    for pattern, raw_route in routes.items():
+        entry_path = f"{path}.{pattern}" if pattern else path
+        _text(entry_path, pattern, MAX_CARD_TYPE_PATTERN)
+        if isinstance(raw_route, str):
+            skill = _text(entry_path, raw_route, MAX_SKILL_OR_RUNNER)
+            parsed.append((pattern, SkillRoute(skill=skill)))
+        elif isinstance(raw_route, Mapping):
+            route_map = _mapping(entry_path, raw_route, required=("skill",))
+            _only_keys(entry_path, route_map, ("skill", "runner"))
+            skill = _text(
+                f"{entry_path}.skill", route_map["skill"], MAX_SKILL_OR_RUNNER
+            )
+            runner = _optional_text(f"{entry_path}.runner", route_map.get("runner"))
+            parsed.append((pattern, SkillRoute(skill=skill, runner=runner)))
+        else:
+            raise InvalidValue(f"{entry_path} must be a string or an object")
+    return tuple(parsed)
 
 
 def _optional_text(path: str, data: object) -> str | None:
@@ -569,6 +653,14 @@ def workflow_json(workflow: Workflow) -> dict[str, Any]:
                 "display": lane.display,
                 "skill": lane.skill,
                 "runner": lane.runner,
+                "skills_by_type": (
+                    {
+                        pat: {"skill": route.skill, "runner": route.runner}
+                        for pat, route in lane.skills_by_type
+                    }
+                    if lane.skills_by_type
+                    else None
+                ),
             }
             for lane in workflow.lanes
         ],
@@ -601,6 +693,15 @@ def workflow_data(workflow: Workflow) -> dict[str, Any]:
             item["skill"] = lane.skill
         if lane.runner is not None:
             item["runner"] = lane.runner
+        if lane.skills_by_type:
+            item["skills_by_type"] = {
+                pat: (
+                    route.skill
+                    if route.runner is None
+                    else {"skill": route.skill, "runner": route.runner}
+                )
+                for pat, route in lane.skills_by_type
+            }
         lanes.append(item)
     data: dict[str, Any] = {
         "start": workflow.start,

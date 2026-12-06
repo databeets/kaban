@@ -20,6 +20,7 @@ WRITE_METHODS = {"POST", "PATCH", "PUT"}
 # A write route missing here fails the walk, so a new one is looked at.
 VALID_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", "/api/v1/boards"): {"key": "beta", "name": "Beta"},
+    ("PATCH", "/api/v1/boards/{board}"): {"name": "Alpha Renamed"},
     ("POST", "/api/v1/boards/{board}/delete"): {"confirm": "alpha"},
     ("POST", "/api/v1/boards/{board}/cards"): {"title": "A"},
     ("POST", "/api/v1/boards/{board}/cards/{card_id}/move"): {"lane": "propose"},

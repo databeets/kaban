@@ -9,15 +9,17 @@ from kaban.models import Board, Card, format_timestamp
 from kaban.overview import GROUPS, HeldCard, compute_overview, seconds
 from kaban.runs import Run
 from kaban.workflow import DEFAULT_WORKFLOW, Workflow, parse_workflow
-from tests.workflow_helpers import document_review, factory
+from tests.workflow_helpers import amy, document_review, factory
 
 NOW = datetime(2026, 11, 28, 12, 0, 0, tzinfo=UTC)
 AT = "2026-11-28T12:00:00Z"
 BUILD = Board(key="build", name="Build", created="2026-11-01T00:00:00Z")
 DOCS = Board(key="docs", name="Docs", created="2026-11-01T00:00:00Z")
 ALPHA = Board(key="alpha", name="Alpha", created="2026-11-01T00:00:00Z")
+AMY = Board(key="amy", name="Amy", created="2026-11-01T00:00:00Z")
 FACTORY = parse_workflow(factory())
 REVIEW = parse_workflow(document_review())
+AMY_WF = parse_workflow(amy())
 
 
 def ago(**delta: float) -> str:
@@ -75,6 +77,7 @@ def held(
     start_date: str | None = None,
     due_date: str | None = None,
     parent_id: str | None = None,
+    has_open_questions: bool = False,
 ) -> HeldCard:
     card_id = f"task-{number:04d}"
     stamp = entered or ago(minutes=1)
@@ -116,6 +119,7 @@ def held(
         card=card,
         entry=lambda: dict(entry),
         run=the_run,
+        has_open_questions=has_open_questions,
     )
 
 
@@ -224,9 +228,9 @@ def test_a_card_whose_run_is_null_after_a_move_is_in_no_group() -> None:
 # Stuck reasons
 
 
-def test_a_failed_run_is_stuck() -> None:
+def test_a_failed_run_is_stuck_and_waiting_on_me() -> None:
     body = answer([held(1, "propose", the_run=run("task-0001", "failed"))])
-    assert membership(body, "task-0001") == ["stuck"]
+    assert membership(body, "task-0001") == ["waiting-on-me", "stuck"]
     assert entry_of(body, "stuck", "task-0001")["reasons"] == ["run-failed"]
 
 
@@ -295,11 +299,43 @@ def test_run_stalled_orders_between_run_failed_and_run_aged() -> None:
 @pytest.mark.parametrize("state", ["done", "needs-input"])
 def test_an_outcome_not_moved_after_60_seconds(state: str) -> None:
     young = run("task-0001", state, ended=ago(seconds=59))
-    assert membership(answer([held(1, "propose", the_run=young)]), "task-0001") == []
+    expected_young = ["waiting-on-me"] if state == "needs-input" else []
+    assert membership(answer([held(1, "propose", the_run=young)]), "task-0001") == (
+        expected_young
+    )
     old = run("task-0001", state, ended=ago(seconds=60))
     body = answer([held(1, "propose", the_run=old)])
-    assert membership(body, "task-0001") == ["stuck"]
+    expected_old = (
+        ["waiting-on-me", "stuck"] if state == "needs-input" else ["stuck"]
+    )
+    assert membership(body, "task-0001") == expected_old
     assert entry_of(body, "stuck", "task-0001")["reasons"] == ["outcome-not-moved"]
+
+
+def test_in_place_null_outcome_surfaces_in_waiting_without_stuck() -> None:
+    old_needs_input = run(
+        "task-0001", "needs-input", ended=ago(hours=2), board="amy", lane="process"
+    )
+    body = answer([held(1, "process", AMY, AMY_WF, the_run=old_needs_input)])
+    assert membership(body, "task-0001") == ["waiting-on-me"]
+    assert entry_of(body, "waiting-on-me", "task-0001")["reasons"] == []
+
+
+def test_open_questions_surface_non_done_cards_in_waiting_on_me() -> None:
+    cards = [
+        held(1, "inbox", has_open_questions=True),
+        held(2, "propose", has_open_questions=True),
+        held(3, "open-for-comment", DOCS, REVIEW, has_open_questions=True),
+        held(4, "archive", has_open_questions=True),
+        held(5, "done", AMY, AMY_WF, the_run=run("task-0005", "failed", board="amy")),
+    ]
+    body = answer(cards)
+    assert membership(body, "task-0001") == ["waiting-on-me"]
+    assert membership(body, "task-0002") == ["waiting-on-me"]
+    assert membership(body, "task-0003") == ["waiting-on-me", "waiting-outside"]
+    assert membership(body, "task-0004") == ["recently-done"]
+    # Done lane cards never surface in waiting-on-me even with a failed run.
+    assert membership(body, "task-0005") == ["stuck", "recently-done"]
 
 
 def test_an_outcome_together_with_a_lane_limit() -> None:
@@ -566,6 +602,7 @@ def counted(cards: list[HeldCard]) -> tuple[list[HeldCard], list[str]]:
             card=item.card,
             entry=entry,
             run=item.run,
+            has_open_questions=item.has_open_questions,
         )
 
     return [wrap(item) for item in cards], built

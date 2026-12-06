@@ -27,10 +27,12 @@ from kaban.events import (
 from kaban.identity import ActorClaim
 from kaban.models import (
     Board,
+    BoardNotFoundError,
     Card,
     NewCard,
     StoreError,
     card_number,
+    check_board_name,
 )
 from kaban.runs import RunHistory
 from kaban.sqlite_store import SqliteStore
@@ -76,6 +78,16 @@ class MemoryStore:
             self.runs.pop(pair, None)
         for pair in [pair for pair in self.threads if pair[0] == key]:
             self.threads.pop(pair, None)
+
+    def rename_board(self, key: str, name: str) -> Board:
+        check_board_name(name)
+        existing = self.boards.get(key)
+        if existing is None:
+            raise BoardNotFoundError(f"board not found: {key}")
+        updated = replace(existing, name=name)
+        self.saves += 1
+        self.boards[key] = updated
+        return updated
 
     def get_workflow(self, board: str) -> Workflow:
         return self.workflows.get(board, DEFAULT_WORKFLOW)

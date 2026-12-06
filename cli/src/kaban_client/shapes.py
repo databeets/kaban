@@ -63,6 +63,8 @@ RUN_PRINTED = (
 RUN_EVENT = ("at", "board", "card", "run", "state", "lane", "actor")
 BOARD_DELETED = "board.deleted"
 BOARD_DELETED_EVENT = ("at", "board", "actor")
+BOARD_RENAMED = "board.renamed"
+BOARD_RENAMED_EVENT = ("at", "board", "name", "actor")
 
 
 def check_boards(body: JsonObject) -> JsonObject:
@@ -170,9 +172,9 @@ def check_whoami(body: JsonObject) -> JsonObject:
 
 def check_event(event_type: str, body: JsonObject) -> JsonObject:
     """Check the data of a stream message of type `event_type` (`card.moved`,
-    `card.updated`, `card.eta`, `card.commented`, `run.changed` or
-    `board.deleted`): the keys that kind has (for a comment, those its text line
-    prints), and that the
+    `card.updated`, `card.eta`, `card.commented`, `run.changed`,
+    `board.deleted` or `board.renamed`): the keys that kind has (for a comment,
+    those its text line prints), and that the
     data says the same kind as the message, so a message cannot claim one kind
     and carry another."""
     # A move without `kind` is accepted, as before the key was relied on; an
@@ -182,6 +184,10 @@ def check_event(event_type: str, body: JsonObject) -> JsonObject:
     if event_type == BOARD_DELETED:
         if not _record(body, BOARD_DELETED_EVENT):
             raise UnexpectedAnswer("a stream message is not a board delete event")
+        return body
+    if event_type == BOARD_RENAMED:
+        if not _record(body, BOARD_RENAMED_EVENT):
+            raise UnexpectedAnswer("a stream message is not a board rename event")
         return body
     if event_type == RUN_CHANGED:
         if not _record(body, RUN_EVENT):

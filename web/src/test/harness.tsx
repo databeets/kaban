@@ -4,6 +4,7 @@ import type {
   Board,
   BoardDeleted,
   BoardDeletedEvent,
+  BoardRenamedEvent,
   Card,
   CardCreated,
   CardDetail,
@@ -189,6 +190,22 @@ export class FakeServer {
       source: "board",
       kind: "board.deleted",
       board: key,
+      actor: "owner",
+    };
+  }
+
+  /** Renames a board as another client would, returning the `board.renamed` event. */
+  renameElsewhere(key: string, name: string): BoardRenamedEvent {
+    const existing = this.boards.find((item) => item.key === key);
+    if (existing === undefined) throw new Error(`no board ${key}`);
+    this.boards = this.boards.map((item) => (item.key === key ? { ...item, name } : item));
+    return {
+      id: `evt-renamed-${key}-${String(this.calls.length)}`,
+      at: iso(0),
+      source: "board",
+      kind: "board.renamed",
+      board: key,
+      name,
       actor: "owner",
     };
   }

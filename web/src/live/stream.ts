@@ -1,5 +1,6 @@
 import type {
   BoardDeletedEvent,
+  BoardRenamedEvent,
   CardCommentedEvent,
   CardEtaEvent,
   EtaStatus,
@@ -97,12 +98,14 @@ export const STREAM_KINDS = [
   "card.commented",
   "run.changed",
   "board.deleted",
+  "board.renamed",
 ] as const;
 
 /**
  * Parses an event defensively; anything that is not a well-formed `card.moved`, `card.updated`,
- * `card.eta`, `workflow.replaced`, `card.commented` or `run.changed` is null. A `stream.ping`
- * (add-stream-ping) is no event: its data parses as null, and its own listener never passes it here.
+ * `card.eta`, `workflow.replaced`, `card.commented`, `run.changed` or `board.renamed` is null.
+ * A `stream.ping` (add-stream-ping) is no event: its data parses as null, and its own listener
+ * never passes it here.
  */
 export function parseEvent(data: string): StreamEvent | null {
   let value: unknown;
@@ -117,6 +120,7 @@ export function parseEvent(data: string): StreamEvent | null {
   if (kind === "card.commented") return parseCommented(record);
   if (kind === "run.changed") return parseRunChanged(record);
   if (kind === "card.eta") return parseCardEta(record);
+  if (kind === "board.renamed") return parseBoardRenamed(record);
   if (kind !== "card.moved" && kind !== "card.updated" && kind !== "workflow.replaced") {
     return null;
   }
@@ -164,6 +168,23 @@ export function parseEvent(data: string): StreamEvent | null {
     revision,
     key: typeof record["key"] === "string" ? record["key"] : "",
     actor: typeof record["actor"] === "string" ? record["actor"] : "",
+  };
+}
+
+/** A `board.renamed` event: updates the board's display name in place. */
+function parseBoardRenamed(record: Record<string, unknown>): BoardRenamedEvent | null {
+  const text = (key: string) => (typeof record[key] === "string" ? record[key] : "");
+  const { board, name } = record;
+  if (typeof board !== "string" || board === "") return null;
+  if (typeof name !== "string" || name.trim() === "") return null;
+  return {
+    id: text("id"),
+    at: text("at"),
+    source: text("source"),
+    kind: "board.renamed",
+    board,
+    name,
+    actor: text("actor"),
   };
 }
 

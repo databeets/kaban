@@ -4,6 +4,7 @@ import type {
   Lane,
   LaneDisplay,
   LaneKind,
+  SkillRoute,
   Transition,
   Workflow,
   WorkflowAging,
@@ -32,6 +33,24 @@ function displayOf(value: unknown): LaneDisplay {
   return LANE_DISPLAYS.find((display) => display === value) ?? "column";
 }
 
+function parseSkillRoutes(value: unknown): Record<string, SkillRoute> | undefined {
+  if (!isRecord(value)) return undefined;
+  const routes: Record<string, SkillRoute> = {};
+  for (const [pattern, raw] of Object.entries(value)) {
+    if (pattern.trim() === "") continue;
+    if (typeof raw === "string") {
+      if (raw.trim() !== "") routes[pattern] = { skill: raw, runner: null };
+      continue;
+    }
+    if (!isRecord(raw)) continue;
+    const skill = optionalText(raw["skill"]);
+    if (skill === null || skill.trim() === "") continue;
+    const runner = optionalText(raw["runner"]);
+    routes[pattern] = { skill, runner: runner !== null && runner.trim() !== "" ? runner : null };
+  }
+  return Object.keys(routes).length > 0 ? routes : undefined;
+}
+
 function parseLane(value: unknown): Lane | null {
   if (!isRecord(value)) return null;
   const { slug, name } = value;
@@ -39,6 +58,7 @@ function parseLane(value: unknown): Lane | null {
   if (typeof name !== "string" || name === "") return null;
   const skill = optionalText(value["skill"]);
   const runner = optionalText(value["runner"]);
+  const skillsByType = parseSkillRoutes(value["skills_by_type"]);
   return {
     slug,
     name,
@@ -46,6 +66,7 @@ function parseLane(value: unknown): Lane | null {
     display: displayOf(value["display"]),
     ...(skill !== null ? { skill } : {}),
     ...(runner !== null ? { runner } : {}),
+    ...(skillsByType !== undefined ? { skills_by_type: skillsByType } : {}),
   };
 }
 

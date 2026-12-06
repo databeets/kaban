@@ -93,6 +93,12 @@ export function WorkflowModal({
 
   const laneNames = new Map<LaneSlug, string>(workflow.lanes.map((lane) => [lane.slug, lane.name]));
   const hasAging = workflow.aging !== undefined && Object.keys(workflow.aging).length > 0;
+  const skillRouteEntries = workflow.lanes.flatMap((lane) => {
+    const routes = lane.skills_by_type;
+    if (routes === undefined || routes === null) return [];
+    const entries = Object.entries(routes);
+    return entries.length > 0 ? [[lane.slug, entries] as const] : [];
+  });
   const outcomeEntries: [LaneSlug, LaneOutcomes][] = [];
   if (workflow.outcomes !== undefined) {
     const seen = new Set<string>();
@@ -243,6 +249,44 @@ export function WorkflowModal({
                     </li>
                   );
                 })}
+              </ul>
+            </section>
+          ) : null}
+
+          {skillRouteEntries.length > 0 ? (
+            <section className="wf-sec" aria-labelledby={`${ids}-skill-routes`}>
+              <h3 id={`${ids}-skill-routes`}>Skill routing</h3>
+              <ul className="wf-list">
+                {skillRouteEntries.map(([slug, routes]) => (
+                  <li key={slug} className="wf-outcome">
+                    <span className="mono wf-outcome-lane">
+                      <bdi>{slug}</bdi>
+                    </span>
+                    <span className="wf-outcome-map">
+                      {routes.map(([pattern, route], at) => (
+                        <span key={pattern} className="wf-outcome-pair">
+                          {at > 0 ? ", " : ""}
+                          <span className="mono wf-outcome-key">
+                            <bdi>{pattern}</bdi>
+                          </span>
+                          {" → "}
+                          <span className="mono">
+                            <bdi>{route.skill}</bdi>
+                          </span>
+                          {route.runner !== null ? (
+                            <>
+                              {" ("}
+                              <span className="mono">
+                                <bdi>{route.runner}</bdi>
+                              </span>
+                              {")"}
+                            </>
+                          ) : null}
+                        </span>
+                      ))}
+                    </span>
+                  </li>
+                ))}
               </ul>
             </section>
           ) : null}

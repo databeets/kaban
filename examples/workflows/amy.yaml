@@ -1,58 +1,38 @@
 start: inbox
 lanes:
+  - slug: later
+    name: Later
+    kind: queue
+    display: rail
   - slug: inbox
     name: Inbox
     kind: queue
-  - slug: triage
-    name: Triage
+  - slug: process
+    name: Process
     kind: agent
-    skill: amy-triage
+    skill: amy-process
     runner: amy-worker
-  - slug: decide
-    name: Decide
-    kind: gate
-  - slug: create
-    name: Create
-    kind: agent
-    skill: amy-create
-    runner: amy-worker
-  - slug: waiting
-    name: Waiting
-    kind: waiting
-  - slug: needs-input
-    name: Needs input
-    kind: gate
+    skills_by_type:
+      "slack-amy": amy-slack-intake
+      "duty:*": amy-ritual
+      "inbox:email":
+        skill: amy-untrusted-triage
+        runner: amy-untrusted
   - slug: done
     name: Done
     kind: done
     display: rail
 transitions:
+  - {from: "*", to: later, by: [owner]}
   - {from: "*", to: inbox, by: [owner]}
   - {from: "*", to: done, by: [owner]}
-  - {from: inbox, to: triage, by: [owner, agent]}
-  - {from: inbox, to: needs-input, by: [owner, agent]}
-  - {from: triage, to: decide, by: [dispatcher]}
-  - {from: triage, to: needs-input, by: [dispatcher]}
-  - {from: decide, to: triage, by: [owner]}
-  - {from: decide, to: create, by: [owner]}
-  - {from: decide, to: waiting, by: [owner]}
-  - {from: create, to: done, by: [dispatcher]}
-  - {from: create, to: needs-input, by: [dispatcher]}
-  - {from: create, to: decide, by: [owner]}
-  - {from: waiting, to: decide, by: [owner]}
-  - {from: waiting, to: triage, by: [owner]}
-  - {from: needs-input, to: "@previous", by: [owner]}
-  - {from: needs-input, to: triage, by: [owner]}
-  - {from: needs-input, to: create, by: [owner]}
+  - {from: later, to: process, by: [owner]}
+  - {from: inbox, to: process, by: [owner, agent]}
+  - {from: process, to: done, by: [dispatcher]}
 actors:
   owner: [owner]
   dispatcher: [dispatcher]
 outcomes:
-  triage:
-    done: decide
-    needs-input: needs-input
-    failed: needs-input
-  create:
+  process:
     done: done
-    needs-input: needs-input
-    failed: needs-input
+    # Omitted needs-input/failed keep the card flagged in place in `process`.

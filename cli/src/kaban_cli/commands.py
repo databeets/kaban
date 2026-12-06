@@ -98,6 +98,21 @@ def board_create(args: argparse.Namespace, env: Environment) -> None:
     output.print_result(board, args.json, output.board_line)
 
 
+def board_rename(args: argparse.Namespace, env: Environment) -> None:
+    """Rename the board named by the argument in place."""
+    if getattr(args, "board", None) is not None:
+        raise UsageError(
+            "board rename takes the board as its KEY argument; --board is not "
+            "accepted with it"
+        )
+    token = settings.token_from(env)
+    actor = _write_actor(args, env, token)
+    client = _write_client(args, env, token)
+    with _token_hint(token):
+        board = client.rename_board(args.key, args.name, actor)
+    output.print_result(board, args.json, output.board_line)
+
+
 def board_delete(args: argparse.Namespace, env: Environment) -> None:
     """Delete the board named by the argument, never by a setting. Every check
     comes before any request, and nothing is ever read from standard input."""

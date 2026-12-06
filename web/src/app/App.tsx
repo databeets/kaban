@@ -700,6 +700,24 @@ function Shell() {
       bus.emitId(id);
     },
     onEvent: (event) => {
+      if (event.kind === "board.renamed") {
+        const hasBoard = boardsRef.current.some((board) => board.key === event.board);
+        if (!hasBoard) {
+          coalescedRefresh.current?.();
+        } else {
+          const list = boardsRef.current.map((board) =>
+            board.key === event.board && board.name !== event.name
+              ? { ...board, name: event.name }
+              : board,
+          );
+          if (list.some((board, index) => board !== boardsRef.current[index])) {
+            boardsRef.current = list;
+            setBoards(list);
+          }
+        }
+        bus.emit(event);
+        return;
+      }
       if (event.kind === "workflow.replaced") {
         void workflows.read(event.board);
         bus.emit(event);

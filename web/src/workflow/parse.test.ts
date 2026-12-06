@@ -95,4 +95,31 @@ describe("parseWorkflow", () => {
       propose: { stuck_after: "2d", run_stuck_after: "30m" },
     });
   });
+
+  test("parses skills_by_type in both full object and shorthand string forms", () => {
+    const lanes = FACTORY_JSON["lanes"] as Record<string, unknown>[];
+    const workflow = parseWorkflow({
+      ...FACTORY_JSON,
+      lanes: lanes.map((lane) =>
+        lane["slug"] === "propose"
+          ? {
+              ...lane,
+              skills_by_type: {
+                "slack-amy": "amy-slack-intake",
+                "duty:*": { skill: "amy-ritual", runner: null },
+                "inbox:email": { skill: "amy-untrusted-triage", runner: "amy-untrusted" },
+              },
+            }
+          : lane,
+      ),
+    });
+    expect(workflow?.lanes.find((lane) => lane.slug === "propose")?.skills_by_type).toEqual({
+      "slack-amy": { skill: "amy-slack-intake", runner: null },
+      "duty:*": { skill: "amy-ritual", runner: null },
+      "inbox:email": { skill: "amy-untrusted-triage", runner: "amy-untrusted" },
+    });
+    expect(
+      workflow?.lanes.find((lane) => lane.slug === "implement")?.skills_by_type,
+    ).toBeUndefined();
+  });
 });

@@ -20,7 +20,15 @@ from tests.workflow_helpers import document_review, factory
 
 DEFAULT_IN_FULL = workflow_json(DEFAULT_WORKFLOW)
 JSON = {"Content-Type": "application/json"}
-LANE_KEYS = {"slug", "name", "kind", "display", "skill", "runner"}
+LANE_KEYS = {
+    "slug",
+    "name",
+    "kind",
+    "display",
+    "skill",
+    "runner",
+    "skills_by_type",
+}
 
 
 class Api:
@@ -304,6 +312,7 @@ def test_keys_of_a_returned_definition(api: Api) -> None:
         "display": "column",
         "skill": "revise-document",
         "runner": "writer",
+        "skills_by_type": None,
     }
     decided = body["lanes"][4]
     assert (decided["kind"], decided["display"]) == ("done", "rail")
@@ -358,6 +367,7 @@ def test_left_out_keys_are_filled_in(api: Api) -> None:
                 "display": "column",
                 "skill": None,
                 "runner": None,
+                "skills_by_type": None,
             },
             {
                 "slug": "done",
@@ -366,6 +376,7 @@ def test_left_out_keys_are_filled_in(api: Api) -> None:
                 "display": "column",
                 "skill": None,
                 "runner": None,
+                "skills_by_type": None,
             },
         ],
         "transitions": [{"from": "todo", "to": "done", "by": ["owner"]}],
@@ -1130,56 +1141,45 @@ def test_amy_workflow_interactive_agent_inbox_transitions(api: Api) -> None:
     from tests.workflow_helpers import amy
 
     assert api.board("amy", amy()).status_code == 201
-    hitl = api.card("amy", "agent:interactive")
-    triage_card = api.card("amy", "agent:inlet")
+    inbox_card = api.card("amy", "agent:interactive")
+    later_card = api.card("amy", "owner")
 
-    # Unlisted actor names count as agent and may route inbox cards directly
-    # to needs-input (HITL question) or to triage.
-    assert api.move(hitl, "needs-input", "agent:interactive").status_code == 200
-    assert api.move(triage_card, "triage", "agent:inlet").status_code == 200
+    # Unlisted actor names count as agent and may move inbox -> process.
+    assert api.move(inbox_card, "process", "agent:interactive").status_code == 200
+    assert api.move(later_card, "later", "owner").status_code == 200
+    assert api.move(later_card, "process", "agent:interactive").status_code == 403
+    assert api.move(later_card, "process", "owner").status_code == 200
 
-    # Dispatcher still cannot pull from inbox; agent cannot approve triage outcomes.
+    # Dispatcher still cannot pull from inbox; agent cannot finish process -> done.
     third = api.card("amy")
-    assert api.move(third, "needs-input", "dispatcher").status_code == 403
-    assert api.move(triage_card, "decide", "agent:interactive").status_code == 403
+    assert api.move(third, "process", "dispatcher").status_code == 403
+    assert api.move(inbox_card, "done", "agent:interactive").status_code == 403
 
 
-def test_amy_workflow_create_lane_transitions(api: Api) -> None:
+def test_amy_workflow_process_lane_and_skills_by_type_round_trip(api: Api) -> None:
     from tests.workflow_helpers import amy
 
     assert api.board("amy", amy()).status_code == 201
-    card = api.card("amy")
+    wf = api.workflow("amy").json()
+    process = next(lane for lane in wf["lanes"] if lane["slug"] == "process")
+    assert process["skills_by_type"] == {
+        "slack-amy": {"skill": "amy-slack-intake", "runner": None},
+        "duty:*": {"skill": "amy-ritual", "runner": None},
+        "inbox:email": {"skill": "amy-untrusted-triage", "runner": "amy-untrusted"},
+    }
+    assert wf["outcomes"] == {
+        "process": {"done": "done", "needs-input": None, "failed": None}
+    }
 
-    # Happy path: inbox -> triage -> decide -> create -> done
-    card = api.walk(
-        card,
-        ("triage", "owner"),
-        ("decide", "dispatcher"),
-        ("create", "owner"),
-        ("done", "dispatcher"),
-    )
+    card = api.card("amy")
+    card = api.walk(card, ("process", "owner"), ("done", "dispatcher"))
     assert card["lane"] == "done"
 
-    # Needs-input round-trip and return to decide from create
     second = api.card("amy")
-    second = api.walk(
-        second,
-        ("triage", "owner"),
-        ("decide", "dispatcher"),
-        ("create", "owner"),
-        ("needs-input", "dispatcher"),
-        ("create", "owner"),
-        ("decide", "owner"),
-    )
-    assert second["lane"] == "decide"
-
-    # Permission boundaries around create
-    assert api.move(second, "create", "dispatcher").status_code == 403
-    second = api.walk(second, ("create", "owner"))
-    assert api.move(second, "done", "agent:interactive").status_code == 403
-    assert api.move(second, "needs-input", "owner").status_code == 403
-    second = api.walk(second, ("needs-input", "dispatcher"))
-    assert api.move(second, "create", "dispatcher").status_code == 403
+    second = api.walk(second, ("later", "owner"), ("process", "owner"))
+    assert api.move(second, "process", "dispatcher").status_code == 200
+    assert api.move(second, "inbox", "dispatcher").status_code == 403
+    assert api.move(second, "done", "dispatcher").status_code == 200
 
 
 def test_personal_workflow_owner_and_agent_transitions(api: Api) -> None:

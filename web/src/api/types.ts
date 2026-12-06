@@ -120,6 +120,17 @@ export interface WorkflowReplacedEvent {
   board: string;
 }
 
+/** A board's display name was changed in place. */
+export interface BoardRenamedEvent {
+  id: string;
+  at: string;
+  source: string;
+  kind: "board.renamed";
+  board: string;
+  name: string;
+  actor: string;
+}
+
 /** A comment, question or answer was added to a card; it carries no text. */
 export interface CardCommentedEvent {
   id: string;
@@ -175,7 +186,12 @@ export interface CardEtaEvent {
 
 export type CardEvent = CardMovedEvent | CardUpdatedEvent;
 export type StreamEvent =
-  CardEvent | WorkflowReplacedEvent | CardCommentedEvent | RunChangedEvent | CardEtaEvent;
+  | CardEvent
+  | WorkflowReplacedEvent
+  | CardCommentedEvent
+  | RunChangedEvent
+  | CardEtaEvent
+  | BoardRenamedEvent;
 
 /** A board was deleted: it is gone from every read. No event is sent for its cards. */
 export interface BoardDeletedEvent {
@@ -216,6 +232,17 @@ export interface BoardCreate {
   name: string;
   actor: string;
 }
+
+export interface BoardRename {
+  name: string;
+  actor: string;
+}
+
+export const boardRenameFields: Record<keyof BoardRename, readonly JsonType[]> = {
+  name: ["string"],
+  actor: ["string"],
+};
+export const boardRenameRequired: readonly (keyof BoardRename)[] = ["name", "actor"];
 
 /** Unset optional fields are left out, never sent as null. */
 export interface CardCreate {
@@ -368,6 +395,7 @@ export const cardMoveUnused: readonly string[] = ["lane_revision"];
  * the contract test notices any route it does not know.
  */
 export const unusedRoutes: readonly [string, string][] = [
+  ["/api/v1/boards/{board}", "patch"],
   ["/api/v1/boards/{board}/cards/{card_id}/eta", "put"],
   ["/api/v1/boards/{board}/cards/{card_id}/runs", "post"],
   ["/api/v1/boards/{board}/cards/{card_id}/runs/{run_id}", "get"],

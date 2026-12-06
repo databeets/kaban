@@ -14,12 +14,19 @@ from kaban.board_service import (
     NotFoundError,
 )
 from kaban.comments import Comment, CommentThread
-from kaban.events import CommentedEvent, EventHub, EventIdGenerator, Subscription
+from kaban.events import (
+    CommentedEvent,
+    EventHub,
+    EventIdGenerator,
+    Subscription,
+    UpdatedEvent,
+)
 from kaban.identity import ActorClaim, ActorMismatchError
 from kaban.models import Card, NewCard
 from tests.test_board_service import FakeClock, MemoryStore
 
 OWNER = ActorClaim.unproven("owner")
+DISPATCHER = ActorClaim.unproven("dispatcher")
 
 
 class CommentStore(MemoryStore):
@@ -299,5 +306,172 @@ def test_the_event_shares_the_one_id_sequence() -> None:
             ids.append(event.id)
         assert kinds == ["card.moved", "card.commented", "card.updated"]
         assert ids == sorted(ids) and len(set(ids)) == 3
+
+    run(scenario)
+
+
+# Auto-resume on owner answer
+
+
+async def _needs_input_card(
+    s: Setup, *, with_run_question: bool = True
+) -> tuple[Card, str]:
+    card = await s.card()
+    moved = await s.service.move_card("alpha", card.id, "propose", OWNER)
+    claimed = await s.service.claim_run(
+        "alpha", card.id, moved.lane_revision, DISPATCHER
+    )
+    q = await s.add(
+        card, "Which store?", kind="question", actor=ActorClaim.unproven("agent:w")
+    )
+    await s.service.report_run(
+        "alpha",
+        card.id,
+        claimed.id,
+        "needs-input",
+        DISPATCHER,
+        question=q.id if with_run_question else None,
+    )
+    return moved, q.id
+
+
+def test_owner_answer_auto_resumes_needs_input_run_in_agent_lane() -> None:
+    async def scenario(s: Setup) -> None:
+        card, qid = await _needs_input_card(s)
+        listener = s.hub.subscribe()
+        s.clock.advance(10)
+        answer = await s.add(
+            card, "Use SQLite.", kind="answer", answers=qid, actor=OWNER
+        )
+        events = []
+        while not listener.queue.empty():
+            events.append(listener.queue.get_nowait())
+        assert len(events) == 2
+        commented_ev, updated_ev = events
+        assert isinstance(commented_ev, CommentedEvent)
+        assert isinstance(updated_ev, UpdatedEvent)
+        assert commented_ev.id < updated_ev.id
+        assert updated_ev.board == "alpha"
+        assert updated_ev.card == card.id
+        assert updated_ev.lane == "propose"
+        assert updated_ev.revision == card.revision + 1
+        assert updated_ev.fields == ("lane_revision",)
+        assert updated_ev.actor == "owner"
+        assert updated_ev.at == answer.created
+
+        reloaded = s.service.get_card("alpha", card.id)
+        assert reloaded.revision == card.revision + 1
+        assert reloaded.lane_revision == card.revision + 1
+        assert reloaded.updated == answer.created
+        assert reloaded.lane_entered == card.lane_entered
+
+        # A fresh run can now be claimed in the same lane at the bumped lane_revision.
+        resumed = await s.service.claim_run(
+            "alpha", card.id, reloaded.lane_revision, DISPATCHER
+        )
+        assert (resumed.id, resumed.lane, resumed.lane_revision) == (
+            "r2",
+            "propose",
+            reloaded.lane_revision,
+        )
+
+    run(scenario)
+
+
+def test_owner_answer_resumes_when_run_question_is_none_and_all_resolved() -> None:
+    async def scenario(s: Setup) -> None:
+        card, qid = await _needs_input_card(s, with_run_question=False)
+        listener = s.hub.subscribe()
+        await s.add(card, "Done.", kind="answer", answers=qid, actor=OWNER)
+        kinds = []
+        while not listener.queue.empty():
+            kinds.append(listener.queue.get_nowait().kind)
+        assert kinds == ["card.commented", "card.updated"]
+        assert s.service.get_card("alpha", card.id).lane_revision == card.revision + 1
+
+    run(scenario)
+
+
+def test_owner_answer_to_unrelated_question_does_not_auto_resume() -> None:
+    async def scenario(s: Setup) -> None:
+        card, q1 = await _needs_input_card(s, with_run_question=True)
+        q2 = await s.add(card, "Extra question?", kind="question", actor=OWNER)
+        listener = s.hub.subscribe()
+        # Answering q2 leaves q1 (the run's question) open -> no auto-resume.
+        await s.add(card, "Side note.", kind="answer", answers=q2.id, actor=OWNER)
+        assert [e.kind for e in commented(listener)] == ["card.commented"]
+        assert s.service.get_card("alpha", card.id).lane_revision == card.lane_revision
+
+        # Answering q1 (matching visit.question) auto-resumes even with q2 answered.
+        await s.add(card, "Main answer.", kind="answer", answers=q1, actor=OWNER)
+        assert s.service.get_card("alpha", card.id).lane_revision == card.revision + 1
+
+    run(scenario)
+
+
+@pytest.mark.parametrize("actor_name", ["agent:helper", "dispatcher"])
+def test_non_owner_answer_does_not_auto_resume(actor_name: str) -> None:
+    async def scenario(s: Setup) -> None:
+        card, qid = await _needs_input_card(s)
+        listener = s.hub.subscribe()
+        await s.add(
+            card,
+            "I think so.",
+            kind="answer",
+            answers=qid,
+            actor=ActorClaim.unproven(actor_name),
+        )
+        assert [e.kind for e in commented(listener)] == ["card.commented"]
+        reloaded = s.service.get_card("alpha", card.id)
+        assert reloaded.revision == card.revision
+        assert reloaded.lane_revision == card.lane_revision
+
+    run(scenario)
+
+
+def test_non_needs_input_states_and_non_agent_lanes_do_not_auto_resume() -> None:
+    async def scenario(s: Setup) -> None:
+        # 1. Non-agent lane (inbox / approve) with open question.
+        q_card = await s.card()
+        q1 = await s.add(q_card, "Q?", kind="question", actor=OWNER)
+        listener = s.hub.subscribe()
+        await s.add(q_card, "A.", kind="answer", answers=q1.id, actor=OWNER)
+        assert [e.kind for e in commented(listener)] == ["card.commented"]
+        assert (
+            s.service.get_card("alpha", q_card.id).lane_revision
+            == q_card.lane_revision
+        )
+
+        # 2. Agent lane with failed run (not needs-input).
+        f_card = await s.card()
+        moved = await s.service.move_card("alpha", f_card.id, "propose", OWNER)
+        q2 = await s.add(moved, "Q?", kind="question", actor=OWNER)
+        r = await s.service.claim_run(
+            "alpha", f_card.id, moved.lane_revision, DISPATCHER
+        )
+        await s.service.report_run("alpha", f_card.id, r.id, "failed", DISPATCHER)
+        while not listener.queue.empty():
+            listener.queue.get_nowait()
+        await s.add(moved, "A.", kind="answer", answers=q2.id, actor=OWNER)
+        assert [e.kind for e in commented(listener)] == ["card.commented"]
+        assert (
+            s.service.get_card("alpha", f_card.id).lane_revision == moved.lane_revision
+        )
+
+        # 3. Agent lane with previous-visit needs-input run, no run on current visit.
+        p_card = await s.card()
+        p1 = await s.service.move_card("alpha", p_card.id, "propose", OWNER)
+        pq = await s.add(p1, "Q?", kind="question", actor=OWNER)
+        pr = await s.service.claim_run("alpha", p_card.id, p1.lane_revision, DISPATCHER)
+        await s.service.report_run(
+            "alpha", p_card.id, pr.id, "needs-input", DISPATCHER, question=pq.id
+        )
+        await s.service.move_card("alpha", p_card.id, "inbox", OWNER)
+        p2 = await s.service.move_card("alpha", p_card.id, "propose", OWNER)
+        while not listener.queue.empty():
+            listener.queue.get_nowait()
+        await s.add(p2, "A.", kind="answer", answers=pq.id, actor=OWNER)
+        assert [e.kind for e in commented(listener)] == ["card.commented"]
+        assert s.service.get_card("alpha", p_card.id).lane_revision == p2.lane_revision
 
     run(scenario)

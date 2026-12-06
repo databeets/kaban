@@ -293,3 +293,36 @@ def test_invalid_outcomes_in_the_db_stop_the_server(tmp_path: Path) -> None:
     result = start_fails(base_env(KABAN_DATA_DIR=data_dir))
     assert result.status != 0
     assert DB_FILE in result.stderr
+
+
+def test_in_place_null_outcomes_without_dispatcher_needs_input_transition(
+    client: TestClient,
+) -> None:
+    data = {
+        "start": "inbox",
+        "lanes": [
+            {"slug": "inbox", "name": "Inbox", "kind": "queue"},
+            {"slug": "process", "name": "Process", "kind": "agent"},
+            {"slug": "done", "name": "Done", "kind": "done"},
+        ],
+        "transitions": [
+            {"from": "inbox", "to": "process", "by": ["owner"]},
+            {"from": "process", "to": "done", "by": ["dispatcher"]},
+        ],
+        "actors": {"owner": ["owner"], "dispatcher": ["dispatcher"]},
+        "outcomes": {
+            "process": {
+                "done": "done",
+                "needs-input": None,
+                "failed": None,
+            }
+        },
+    }
+    wf = parse_workflow(data)
+    assert wf.target("process", "done") == "done"
+    assert wf.target("process", "needs-input") is None
+    assert wf.target("process", "failed") is None
+    assert create(client, "inplace", data).status_code == 201
+    assert client.get("/api/v1/boards/inplace/workflow").json()["outcomes"] == {
+        "process": {"done": "done", "needs-input": None, "failed": None}
+    }

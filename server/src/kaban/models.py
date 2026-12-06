@@ -25,6 +25,10 @@ class StoreError(Exception):
     """The store cannot start or cannot read what it holds."""
 
 
+class BoardNotFoundError(StoreError):
+    """A board requested by key does not exist or was soft-deleted."""
+
+
 class InvalidValue(ValueError):
     """A field of a board or card has a value the domain refuses."""
 
@@ -84,6 +88,12 @@ def check_timestamp(name: str, value: str) -> None:
 def check_board_key(value: str) -> None:
     if not isinstance(value, str) or BOARD_KEY_PATTERN.fullmatch(value) is None:
         raise InvalidValue("key must be 2 to 20 lowercase letters or digits")
+
+
+def check_board_name(value: str) -> str:
+    """A board's display name: clean, single-line and not blank."""
+    _check("name", lambda: check_single_line(_string("name", value)))
+    return value
 
 
 def check_actor(value: str) -> None:
@@ -185,7 +195,7 @@ class Board:
 
     def __post_init__(self) -> None:
         check_board_key(self.key)
-        _check("name", lambda: check_single_line(_string("name", self.name)))
+        check_board_name(self.name)
         check_timestamp("created", self.created)
 
 

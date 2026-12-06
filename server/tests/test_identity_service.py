@@ -29,6 +29,7 @@ def test_every_write_refuses_a_plain_name(tmp_path: Path) -> None:
         plain: Any = "owner"  # what a careless entry point might pass
         writes: list[Callable[[], Coroutine[Any, Any, object]]] = [
             lambda: service.create_board("beta", "Beta", actor=plain),
+            lambda: service.rename_board("alpha", "Renamed", plain),
             lambda: service.create_card("alpha", NewCard(title="U"), plain),
             lambda: service.edit_card("alpha", card.id, {"title": "X"}, 1, plain),
             lambda: service.set_card_eta(

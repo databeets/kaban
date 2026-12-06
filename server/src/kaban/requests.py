@@ -112,6 +112,7 @@ class LaneIn(StrictModel):
     display: Display | None = None  # left out or null: column
     skill: SingleLine | None = None
     runner: SingleLine | None = None
+    skills_by_type: dict[str, str | dict[str, str | None]] | None = None
 
 
 class TransitionIn(StrictModel):
@@ -220,6 +221,17 @@ class BoardDelete(BoardDeleteWithToken):
     actor: Actor
 
 
+class BoardRenameWithToken(StrictModel):
+    model_config = ConfigDict(title="BoardRename")
+    actor: Actor | None = None
+    name: SingleLine
+
+
+class BoardRename(BoardRenameWithToken):
+    model_config = ConfigDict(title="BoardRename")
+    actor: Actor
+
+
 class BoardOut(BaseModel):
     """A board object as the API returns it."""
 
@@ -257,6 +269,11 @@ class WorkflowReplace(WorkflowReplaceWithToken):
 # The full form the API answers with: every key present.
 
 
+class SkillRouteOut(BaseModel):
+    skill: str
+    runner: str | None
+
+
 class LaneOut(BaseModel):
     slug: str
     name: str
@@ -264,6 +281,7 @@ class LaneOut(BaseModel):
     display: Display
     skill: str | None
     runner: str | None
+    skills_by_type: dict[str, SkillRouteOut] | None
 
 
 class TransitionOut(BaseModel):

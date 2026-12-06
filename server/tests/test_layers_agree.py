@@ -11,7 +11,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from kaban.models import Board, Card, InvalidValue, check_actor
-from kaban.requests import BoardCreate, CardCreate, CardMove
+from kaban.requests import BoardCreate, BoardRename, CardCreate, CardMove
 
 STAMP = "2026-11-27T18:02:11Z"
 
@@ -90,6 +90,10 @@ def pairs(text: str) -> dict[str, tuple[bool, bool]]:
         "title": (request_ok(CardCreate, {**CARD, "title": text}), title_ok(text)),
         "name": (
             request_ok(BoardCreate, {"key": "alpha", "name": text, "actor": "o"}),
+            name_ok(text),
+        ),
+        "rename": (
+            request_ok(BoardRename, {"name": text, "actor": "o"}),
             name_ok(text),
         ),
         "actor": (

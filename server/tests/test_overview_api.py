@@ -27,7 +27,7 @@ from tests.identity_helpers import identity_app
 from tests.runs_helpers import DISPATCHER
 from tests.runs_helpers import Board as Runs
 from tests.test_stream import read_any_message, read_message, running_server
-from tests.workflow_helpers import document_review, factory
+from tests.workflow_helpers import amy, document_review, factory
 
 OWNER_CLAIM = ActorClaim.unproven("owner")
 DISPATCHER_CLAIM = ActorClaim.unproven("dispatcher")
@@ -328,12 +328,15 @@ def test_a_failed_run_until_the_card_leaves_its_lane(tmp_path: Path) -> None:
         runs.claimed(card)
         runs.report(card, "r1", "failed", **OWNER)
         body = client.get("/api/v1/overview").json()
-        assert membership(body, card) == ["stuck"]
+        assert membership(body, card) == ["waiting-on-me", "stuck"]
         entry = group(body, "stuck")["entries"][0]
         assert entry["reasons"] == ["run-failed"]
         assert entry["card"]["run"]["ended"] == runs.run(card)["ended"]
         assert runs.claim(card).status_code == 409
-        assert membership(client.get("/api/v1/overview").json(), card) == ["stuck"]
+        assert membership(client.get("/api/v1/overview").json(), card) == [
+            "waiting-on-me",
+            "stuck",
+        ]
         runs.moved(card, "inbox")
         runs.moved(card, "propose")
         assert membership(client.get("/api/v1/overview").json(), card) == []
@@ -656,9 +659,17 @@ def test_a_counts_only_read_builds_no_card_entry(
 ) -> None:
     service = new_service(tmp_path)
     run(service.create_board("alpha", "Alpha", actor=OWNER_CLAIM))
-    for _ in range(30):
+    for i in range(30):
         card = run(service.create_card("alpha", NewCard(title="A"), OWNER_CLAIM))
-        run(service.move_card("alpha", card.id, "approve", OWNER_CLAIM))
+        if i == 0:
+            # Also exercise an open question in a queue lane on counts-only reads.
+            run(
+                service.add_comment(
+                    "alpha", card.id, "Need clarity?", OWNER_CLAIM, kind="question"
+                )
+            )
+        else:
+            run(service.move_card("alpha", card.id, "approve", OWNER_CLAIM))
     built: list[str] = []
     entry = service.card_entry
 
@@ -741,3 +752,56 @@ def test_overview_surfaces_overdue_and_due_soon_through_route(tmp_path: Path) ->
         done = group(body, "recently-done")["entries"]
         assert done[0]["card"]["id"] == done_id
         assert "overdue" not in done[0]
+
+
+def test_overview_surfaces_open_questions_and_in_place_needs_input(
+    tmp_path: Path,
+) -> None:
+    moment = [datetime(2026, 11, 28, 9, 0, 0, tzinfo=UTC)]
+    hub = EventHub()
+    with SqliteStore(tmp_path) as store:
+        service = BoardService(store, hub, EventIdGenerator(), now=lambda: moment[0])
+        run(
+            service.create_board(
+                "amy", "Amy", parse_workflow(amy()), actor=OWNER_CLAIM
+            )
+        )
+        queued = run(service.create_card("amy", NewCard(title="Q"), OWNER_CLAIM))
+        run(
+            service.add_comment(
+                "amy", queued.id, "Which board?", OWNER_CLAIM, kind="question"
+            )
+        )
+        in_proc = run(service.create_card("amy", NewCard(title="P"), OWNER_CLAIM))
+        moved = run(service.move_card("amy", in_proc.id, "process", OWNER_CLAIM))
+        claimed = run(
+            service.claim_run("amy", in_proc.id, moved.lane_revision, DISPATCHER_CLAIM)
+        )
+        run(
+            service.add_comment(
+                "amy", in_proc.id, "Need input?", OWNER_CLAIM, kind="question"
+            )
+        )
+        run(
+            service.report_run(
+                "amy",
+                in_proc.id,
+                claimed.id,
+                "needs-input",
+                DISPATCHER_CLAIM,
+                question="c1",
+            )
+        )
+        # Advance past OUTCOME_GRACE_S: needs-input: null must not be stuck.
+        moment[0] += timedelta(minutes=10)
+        body = service.overview()
+        assert set(ids(body, "waiting-on-me")) == {queued.id, in_proc.id}
+        assert ids(body, "stuck") == []
+        # Answering the queued card's question removes it from waiting-on-me.
+        run(
+            service.add_comment(
+                "amy", queued.id, "Personal.", OWNER_CLAIM, kind="answer", answers="c1"
+            )
+        )
+        after = service.overview()
+        assert ids(after, "waiting-on-me") == [in_proc.id]

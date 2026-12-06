@@ -372,9 +372,10 @@ def test_openapi_lists_routes_without_422(client: TestClient) -> None:
     response = client.get("/api/openapi.json")
     assert response.status_code == 200
     schema = response.json()
-    assert schema["info"]["version"] == "0.2.1"
+    assert schema["info"]["version"] == "0.3.0"
     assert set(schema["paths"]) == {
         "/api/v1/boards",
+        "/api/v1/boards/{board}",
         "/api/v1/boards/{board}/delete",
         "/api/v1/boards/{board}/cards",
         "/api/v1/boards/{board}/cards/{card_id}",
@@ -395,7 +396,7 @@ def test_openapi_lists_routes_without_422(client: TestClient) -> None:
     methods = {
         (path, method) for path, item in schema["paths"].items() for method in item
     }
-    assert len(methods) == 21
+    assert len(methods) == 22
     for item in schema["paths"].values():
         for operation in item.values():
             assert {"400", "404", "409"} <= set(operation["responses"])

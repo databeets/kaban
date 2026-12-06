@@ -125,6 +125,7 @@ describe("the fixtures", () => {
           display: "rail",
           skill: null,
           runner: null,
+          skills_by_type: null,
         },
         {
           slug: "inbox",
@@ -133,6 +134,7 @@ describe("the fixtures", () => {
           display: "column",
           skill: null,
           runner: null,
+          skills_by_type: null,
         },
         {
           slug: "propose",
@@ -141,6 +143,7 @@ describe("the fixtures", () => {
           display: "column",
           skill: null,
           runner: null,
+          skills_by_type: null,
         },
         {
           slug: "approve",
@@ -149,6 +152,7 @@ describe("the fixtures", () => {
           display: "column",
           skill: null,
           runner: null,
+          skills_by_type: null,
         },
         {
           slug: "implement",
@@ -157,6 +161,7 @@ describe("the fixtures", () => {
           display: "column",
           skill: null,
           runner: null,
+          skills_by_type: null,
         },
         {
           slug: "verify",
@@ -165,6 +170,7 @@ describe("the fixtures", () => {
           display: "column",
           skill: null,
           runner: null,
+          skills_by_type: null,
         },
         {
           slug: "needs-input",
@@ -173,6 +179,7 @@ describe("the fixtures", () => {
           display: "column",
           skill: null,
           runner: null,
+          skills_by_type: null,
         },
         {
           slug: "archive",
@@ -181,6 +188,7 @@ describe("the fixtures", () => {
           display: "rail",
           skill: null,
           runner: null,
+          skills_by_type: null,
         },
       ],
       transitions: [{ from: "*", to: "*", by: ["owner", "dispatcher", "agent"] }],

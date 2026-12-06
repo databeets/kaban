@@ -19,6 +19,7 @@ export const DEFAULT_JSON: RawWorkflow = {
       display: "rail",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "inbox",
@@ -27,6 +28,7 @@ export const DEFAULT_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "propose",
@@ -35,6 +37,7 @@ export const DEFAULT_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "approve",
@@ -43,6 +46,7 @@ export const DEFAULT_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "implement",
@@ -51,6 +55,7 @@ export const DEFAULT_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "verify",
@@ -59,6 +64,7 @@ export const DEFAULT_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "needs-input",
@@ -67,6 +73,7 @@ export const DEFAULT_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "archive",
@@ -75,6 +82,7 @@ export const DEFAULT_JSON: RawWorkflow = {
       display: "rail",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
   ],
   transitions: [
@@ -100,6 +108,7 @@ export const DOCUMENT_REVIEW_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "open-for-comment",
@@ -108,6 +117,7 @@ export const DOCUMENT_REVIEW_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "revising",
@@ -116,6 +126,7 @@ export const DOCUMENT_REVIEW_JSON: RawWorkflow = {
       display: "column",
       skill: "revise-document",
       runner: "writer",
+      skills_by_type: null,
     },
     {
       slug: "awaiting-decision",
@@ -124,6 +135,7 @@ export const DOCUMENT_REVIEW_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "decided",
@@ -132,6 +144,7 @@ export const DOCUMENT_REVIEW_JSON: RawWorkflow = {
       display: "rail",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
   ],
   transitions: [
@@ -182,6 +195,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "rail",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "inbox",
@@ -190,6 +204,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "propose",
@@ -198,6 +213,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "column",
       skill: "openspec-propose",
       runner: "planner",
+      skills_by_type: null,
     },
     {
       slug: "approve",
@@ -206,6 +222,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "implement",
@@ -214,6 +231,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "column",
       skill: "openspec-apply",
       runner: "sandboxed-builder",
+      skills_by_type: null,
     },
     {
       slug: "verify",
@@ -222,6 +240,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "land",
@@ -230,6 +249,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "column",
       skill: "kaban-land",
       runner: "lander",
+      skills_by_type: null,
     },
     {
       slug: "needs-input",
@@ -238,6 +258,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "column",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
     {
       slug: "archive",
@@ -246,6 +267,7 @@ export const FACTORY_JSON: RawWorkflow = {
       display: "rail",
       skill: null,
       runner: null,
+      skills_by_type: null,
     },
   ],
   transitions: [

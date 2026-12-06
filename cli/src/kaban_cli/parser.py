@@ -21,6 +21,7 @@ COMMAND_LIST = """\
 commands:
   board list                  list the boards
   board create KEY NAME       create a board
+  board rename KEY NAME       rename a board
   board delete KEY            delete a board (needs --confirm KEY; nothing
                               is erased)
   card list                   list the cards of a board, optionally one lane
@@ -416,6 +417,20 @@ def build_parser() -> Parser:
     board_create.add_argument("name", help="board name")
     _add_workflow_source_options(board_create)
     board_create.set_defaults(run=commands.board_create)
+    board_rename = leaf(
+        board_commands,
+        "rename",
+        "rename a board",
+        epilog=(
+            "The board is the KEY argument only: KABAN_BOARD never chooses it, and\n"
+            "--board is refused. A name that starts with - goes after --:\n"
+            '  kaban board rename alpha -- "-WIP"'
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    board_rename.add_argument("key", help="key of the board to rename")
+    board_rename.add_argument("name", help="new board name")
+    board_rename.set_defaults(run=commands.board_rename)
     board_delete = leaf(
         board_commands,
         "delete",

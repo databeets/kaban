@@ -48,8 +48,11 @@ CALLS = [
     ("get", "/api/v1/overview"),
     # Board deletes (`add-board-delete`).
     ("post", "/api/v1/boards/{board}/delete"),
+    # Board renames.
+    ("patch", "/api/v1/boards/{board}"),
 ]
 DELETE_BOARD = ("post", "/api/v1/boards/{board}/delete")
+RENAME_BOARD = ("patch", "/api/v1/boards/{board}")
 OVERVIEW = ("get", "/api/v1/overview")
 OVERVIEW_GROUPS = [
     "waiting-on-me", "agents-working", "waiting-outside", "stuck", "recently-done",
@@ -90,6 +93,7 @@ ALWAYS_SENT = {
     CLAIM_RUN: {"lane_revision"},
     REPORT_RUN: {"state"},
     DELETE_BOARD: {"confirm"},
+    RENAME_BOARD: {"name"},
 }
 
 
@@ -151,6 +155,7 @@ def problems(document: dict[str, Any]) -> list[str]:
         found.append(f"move properties are {sorted(move)}")
     found += run_problems(document)
     found += delete_problems(document)
+    found += rename_problems(document)
     for lane in move.get("lane", {}).get("enum", []):
         if normalise_lane(lane) != lane:
             found.append(f"normalising the lane {lane!r} changes it")
@@ -267,6 +272,19 @@ def delete_problems(document: dict[str, Any]) -> list[str]:
     answer = response_schema(document, DELETE_BOARD, "200")
     if set(answer.get("required", [])) != {"board", "cards", "deleted_at"}:
         found.append(f"a board delete answers {sorted(answer.get('required', []))}")
+    return found
+
+
+def rename_problems(document: dict[str, Any]) -> list[str]:
+    """`board rename`: exactly `actor` and `name` sent, and the keys of the
+    `BoardOut` answer the client reads."""
+    found: list[str] = []
+    sent = set(request_properties(document, RENAME_BOARD))
+    if sent != {"actor", "name"}:
+        found.append(f"rename-board properties are {sorted(sent)}")
+    answer = response_schema(document, RENAME_BOARD, "200")
+    if set(answer.get("required", [])) != {"key", "name", "created"}:
+        found.append(f"a board rename answers {sorted(answer.get('required', []))}")
     return found
 
 
@@ -484,3 +502,22 @@ def test_a_delete_answer_without_deleted_at_is_caught() -> None:
     schema = response_schema(document, DELETE_BOARD, "200")
     schema["required"].remove("deleted_at")
     assert any("a board delete answers" in p for p in problems(document))
+
+
+def test_a_missing_rename_path_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    del document["paths"]["/api/v1/boards/{board}"]["patch"]
+    assert problems(document) == ["missing: PATCH /api/v1/boards/{board}"]
+
+
+def test_an_extra_rename_property_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    request_properties(document, RENAME_BOARD)["key"] = {"type": "string"}
+    assert any("rename-board properties" in p for p in problems(document))
+
+
+def test_a_rename_answer_without_name_is_caught() -> None:
+    document = copy.deepcopy(snapshot())
+    schema = response_schema(document, RENAME_BOARD, "200")
+    schema["required"].remove("name")
+    assert any("a board rename answers" in p for p in problems(document))

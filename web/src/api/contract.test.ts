@@ -16,6 +16,8 @@ import {
   boardDeleteRequired,
   boardDeletedFields,
   boardFields,
+  boardRenameFields,
+  boardRenameRequired,
   boardCreateRequired,
   boardCreateUnused,
   cardCreateFields,
@@ -157,6 +159,7 @@ function identityBody(path: string, method: string): Schema {
 
 const WRITES: [string, string][] = [
   ["/api/v1/boards", "post"],
+  ["/api/v1/boards/{board}", "patch"],
   ["/api/v1/boards/{board}/cards", "post"],
   ["/api/v1/boards/{board}/cards/{card_id}/move", "post"],
   ["/api/v1/boards/{board}/cards/{card_id}", "patch"],
@@ -169,6 +172,13 @@ test("the write bodies match a server with identity on, where actor is optional"
     boardCreateFields,
     boardCreateRequired,
     boardCreateUnused,
+    true,
+  );
+  checkBody(
+    identityBody("/api/v1/boards/{board}", "patch"),
+    boardRenameFields,
+    boardRenameRequired,
+    [],
     true,
   );
   checkBody(
@@ -256,7 +266,7 @@ describe("the workflow's schemas name the keys the page's types read", () => {
     expect(keysOf(workflow)).toEqual([...Object.keys(workflowFields), ...workflowUnused].sort());
   });
 
-  test("lanes, with skill and runner read and ignored", () => {
+  test("lanes, with skill, runner, and skills_by_type", () => {
     expect(keysOf(defs["LaneIn"])).toEqual([...Object.keys(laneFields), ...laneUnused].sort());
   });
 
@@ -277,6 +287,7 @@ describe("the workflow's schemas name the keys the page's types read", () => {
     expect(keysOf(schemas["LaneOutcomesOut"])).toEqual(["done", "failed", "needs-input"]);
     expect(keysOf(defs["LaneOutcomesIn"])).toEqual(["done", "failed", "needs-input"]);
     expect(keysOf(schemas["LaneOut"])).toEqual([...Object.keys(laneFields), ...laneUnused].sort());
+    expect(keysOf(schemas["SkillRouteOut"])).toEqual(["runner", "skill"]);
     expect(keysOf(schemas["TransitionOut"])).toEqual(Object.keys(transitionFields).sort());
     expect(keysOf(schemas["ActorsOut"])).toEqual(Object.keys(actorsFields).sort());
   });
@@ -432,6 +443,20 @@ test("every route of the API is one the page calls or one it knowingly leaves al
     .flatMap(([path, item]) => Object.keys(item).map((method) => `${method} ${path}`))
     .sort();
   expect(served).toEqual(known);
+});
+
+test("the board rename body matches, and its answer is BoardOut", () => {
+  const schema = bodySchema("/api/v1/boards/{board}", "patch");
+  checkBody(schema, boardRenameFields, boardRenameRequired);
+  const answer = operation("/api/v1/boards/{board}", "patch").responses["200"]?.content?.[
+    "application/json"
+  ]?.schema;
+  const name = answer?.$ref?.split("/").at(-1) ?? "";
+  const schemas = (snapshot as unknown as { components: { schemas: Record<string, Schema> } })
+    .components.schemas;
+  const declared = schemas[name];
+  expect(Object.keys(declared?.properties ?? {}).sort()).toEqual(Object.keys(boardFields).sort());
+  expect([...(declared?.required ?? [])].sort()).toEqual(Object.keys(boardFields).sort());
 });
 
 // Board deletes (add-board-delete): the request, and the answer, which the server describes.

@@ -137,6 +137,14 @@ class Client:
             "POST", f"/boards/{_segment(key)}/delete", body, check_deleted
         )
 
+    def rename_board(
+        self, key: str, name: str, actor: str | None = None
+    ) -> JsonObject:
+        """Rename a board in place. `actor` None leaves it out, for a server
+        that takes the token's."""
+        body: JsonObject = {"name": name, **_actor(actor)}
+        return self._call("PATCH", f"/boards/{_segment(key)}", body, check_board)
+
     def get_workflow(self, board: str) -> JsonObject:
         """The board's workflow, every key as the server answers it."""
         return self._call("GET", self._workflow_path(board), None, check_workflow)

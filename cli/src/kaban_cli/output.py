@@ -157,11 +157,17 @@ def event_line(event: JsonObject) -> str:
     `card.commented` event: see `comment_event_columns`. A `run.changed`
     event has the same first three columns, then `run`, the run's id, its
     state, the run's lane and who. A `board.deleted` event: when, board, `-`,
-    `deleted`, `-`, who."""
+    `deleted`, `-`, who. A `board.renamed` event: when, board, `-`, `renamed`,
+    name, who."""
     if event.get("kind") == "board.deleted":
         # No card and no lane: `-` keeps the columns where the others have them.
         at, board, actor = (_field(event, key) for key in ("at", "board", "actor"))
         return "\t".join([at, board, "-", "deleted", "-", actor])
+    if event.get("kind") == "board.renamed":
+        at, board, name, actor = (
+            _field(event, key) for key in ("at", "board", "name", "actor")
+        )
+        return "\t".join([at, board, "-", "renamed", name, actor])
     head = [_field(event, "at"), _field(event, "board"), _field(event, "card")]
     if event.get("kind") == "card.commented":
         return "\t".join(head + comment_event_columns(event))

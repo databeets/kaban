@@ -64,47 +64,36 @@ def test_context_factory_examples_have_expected_lanes_and_outcomes() -> None:
     amy = example("amy")
     assert amy["start"] == "inbox"
     assert [lane["slug"] for lane in amy["lanes"]] == [
+        "later",
         "inbox",
-        "triage",
-        "decide",
-        "create",
-        "waiting",
-        "needs-input",
+        "process",
         "done",
     ]
-    create = next(lane for lane in amy["lanes"] if lane["slug"] == "create")
-    assert create == {
-        "slug": "create",
-        "name": "Create",
+    process = next(lane for lane in amy["lanes"] if lane["slug"] == "process")
+    assert process == {
+        "slug": "process",
+        "name": "Process",
         "kind": "agent",
-        "skill": "amy-create",
+        "skill": "amy-process",
         "runner": "amy-worker",
-    }
-    assert amy["outcomes"] == {
-        "triage": {
-            "done": "decide",
-            "needs-input": "needs-input",
-            "failed": "needs-input",
-        },
-        "create": {
-            "done": "done",
-            "needs-input": "needs-input",
-            "failed": "needs-input",
+        "skills_by_type": {
+            "slack-amy": "amy-slack-intake",
+            "duty:*": "amy-ritual",
+            "inbox:email": {
+                "skill": "amy-untrusted-triage",
+                "runner": "amy-untrusted",
+            },
         },
     }
-    assert {"from": "inbox", "to": "triage", "by": ["owner", "agent"]} in amy[
+    assert amy["outcomes"] == {"process": {"done": "done"}}
+    assert {"from": "*", "to": "later", "by": ["owner"]} in amy["transitions"]
+    assert {"from": "*", "to": "inbox", "by": ["owner"]} in amy["transitions"]
+    assert {"from": "*", "to": "done", "by": ["owner"]} in amy["transitions"]
+    assert {"from": "later", "to": "process", "by": ["owner"]} in amy["transitions"]
+    assert {"from": "inbox", "to": "process", "by": ["owner", "agent"]} in amy[
         "transitions"
     ]
-    assert {"from": "inbox", "to": "needs-input", "by": ["owner", "agent"]} in amy[
-        "transitions"
-    ]
-    assert {"from": "decide", "to": "create", "by": ["owner"]} in amy["transitions"]
-    assert {"from": "create", "to": "done", "by": ["dispatcher"]} in amy["transitions"]
-    assert {"from": "create", "to": "needs-input", "by": ["dispatcher"]} in amy[
-        "transitions"
-    ]
-    assert {"from": "create", "to": "decide", "by": ["owner"]} in amy["transitions"]
-    assert {"from": "needs-input", "to": "create", "by": ["owner"]} in amy[
+    assert {"from": "process", "to": "done", "by": ["dispatcher"]} in amy[
         "transitions"
     ]
     assert amy["actors"] == {"owner": ["owner"], "dispatcher": ["dispatcher"]}

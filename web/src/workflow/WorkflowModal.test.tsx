@@ -98,7 +98,42 @@ describe("read-only workflow viewer modal", () => {
     await user.click(screen.getByRole("button", { name: "View workflow" }));
     const dialog = screen.getByRole("dialog", { name: /Workflow · Alpha/ });
     expect(within(dialog).queryByRole("region", { name: "Agent outcomes" })).toBeNull();
+    expect(within(dialog).queryByRole("region", { name: "Skill routing" })).toBeNull();
     expect(within(dialog).queryByRole("columnheader", { name: "Aging" })).toBeNull();
+  });
+
+  test("renders Skill routing section when lanes configure skills_by_type", async () => {
+    const lanes = FACTORY_JSON["lanes"] as Record<string, unknown>[];
+    const workflow = parseWorkflow({
+      ...FACTORY_JSON,
+      lanes: lanes.map((lane) =>
+        lane["slug"] === "propose"
+          ? {
+              ...lane,
+              skills_by_type: {
+                "slack-amy": { skill: "amy-slack-intake", runner: null },
+                "inbox:email": { skill: "amy-untrusted-triage", runner: "amy-untrusted" },
+              },
+            }
+          : lane,
+      ),
+    });
+    expect(workflow).not.toBeNull();
+    const server = new FakeServer([board("routed", "Routed")]);
+    if (workflow !== null) server.workflows["routed"] = workflow;
+
+    const user = userEvent.setup();
+    await renderApp(server, { path: "/boards/routed" });
+    await settle(6);
+
+    await user.click(screen.getByRole("button", { name: "View workflow" }));
+    const dialog = screen.getByRole("dialog", { name: /Workflow · Routed/ });
+    const skillRouting = within(dialog).getByRole("region", { name: "Skill routing" });
+    expect(skillRouting.textContent).toContain("propose");
+    expect(skillRouting.textContent).toContain("slack-amy → amy-slack-intake");
+    expect(skillRouting.textContent).toContain(
+      "inbox:email → amy-untrusted-triage (amy-untrusted)",
+    );
   });
 
   test("marks .app and #panel-root inert while open, and Escape & Close restore focus", async () => {

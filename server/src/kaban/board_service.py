@@ -17,6 +17,7 @@ from kaban.comments import (
 from kaban.events import (
     AnyEvent,
     BoardDeleted,
+    BoardRenamedEvent,
     CardEtaUpdated,
     CommentedEvent,
     Event,
@@ -31,12 +32,14 @@ from kaban.identity import ActorClaim
 from kaban.models import (
     EDITABLE_FIELDS,
     Board,
+    BoardNotFoundError,
     Card,
     CardChanges,
     InvalidValue,
     NewCard,
     StoreError,
     card_json,
+    check_board_name,
     check_eta,
     check_eta_note,
     check_eta_status,
@@ -256,6 +259,7 @@ class BoardService:
                 # can change in between, as nothing here awaits.
                 entry=partial(self.card_entry, card),
                 run=self.visit_run(card),
+                has_open_questions=bool(self.comment_thread(card).open_questions),
             )
             for board in self._store.list_boards()
             for workflow in (self._store.get_workflow(board.key),)
@@ -332,6 +336,43 @@ class BoardService:
                 )
             )
             return board, cards, at
+
+    async def rename_board(
+        self, board: str, name: str, actor: ActorClaim
+    ) -> Board:
+        """Rename a board's display name in place; only an owner may.
+
+        In order: 404 for an unknown or deleted board, 400 for an invalid name,
+        400/403 for the actor claim, 403 unless the actor counts as `owner`
+        under the board's workflow, then the no-op, then the save and one
+        `board.renamed` event.
+        """
+        async with self._lock:
+            existing = self.get_board(board)
+            self._build(lambda: check_board_name(name))
+            resolved = self._resolve(actor)
+            workflow = self._store.get_workflow(board)
+            if workflow.actor_kind(resolved) != "owner":
+                raise ForbiddenError(
+                    f"only an owner of board {board} may rename it, and "
+                    f"{resolved} does not count as one"
+                )
+            if existing.name == name:
+                return existing
+            try:
+                updated = self._store.rename_board(board, name)
+            except BoardNotFoundError:
+                raise NotFoundError("board not found") from None
+            self._emit(
+                BoardRenamedEvent(
+                    id=self._event_ids.next_id(),
+                    at=format_timestamp(self._now()),
+                    board=board,
+                    name=updated.name,
+                    actor=resolved,
+                )
+            )
+            return updated
 
     async def create_card(self, board: str, new: NewCard, actor: ActorClaim) -> Card:
         async with self._lock:
@@ -650,7 +691,51 @@ class BoardService:
                     actor=name,
                 )
             )
+            if self._should_auto_resume(board, card, comment, thread, name):
+                updated_card = self._build(
+                    lambda: replace(
+                        card,
+                        revision=card.revision + 1,
+                        lane_revision=card.revision + 1,
+                        updated=comment.created,
+                    )
+                )
+                await self._save_card(updated_card)
+                self._emit(
+                    UpdatedEvent(
+                        id=self._event_ids.next_id(),
+                        at=updated_card.updated,
+                        board=board,
+                        card=card_id,
+                        lane=updated_card.lane,
+                        revision=updated_card.revision,
+                        fields=("lane_revision",),
+                        actor=name,
+                    )
+                )
             return comment
+
+    def _should_auto_resume(
+        self,
+        board: str,
+        card: Card,
+        comment: Comment,
+        thread: CommentThread,
+        actor: str,
+    ) -> bool:
+        """True when an owner answer resolves a `needs-input` run in an agent lane."""
+        if comment.kind != "answer" or comment.answers is None:
+            return False
+        workflow = self._store.get_workflow(board)
+        if workflow.actor_kind(actor) != "owner":
+            return False
+        lane = workflow.lane(card.lane)
+        if lane is None or lane.kind != "agent":
+            return False
+        visit = self.visit_run(card)
+        if visit is None or visit.state != "needs-input":
+            return False
+        return visit.question == comment.answers or len(thread.open_questions) == 0
 
     def _resolve(self, actor: ActorClaim) -> str:
         """The name a write is made as: 400 when missing or invalid with identity
@@ -869,14 +954,15 @@ class BoardService:
                     f"{card_id} entered {card.lane} at lane_revision "
                     f"{card.lane_revision}, not {lane_revision}",
                 )
+            skill, runner = lane.resolve_skill_runner(card.type)
             history = self._store.get_runs(board, card_id)
             claim = Claim(
                 board=board,
                 card=card_id,
                 lane=card.lane,
                 lane_revision=card.lane_revision,
-                skill=lane.skill,
-                runner=lane.runner,
+                skill=skill,
+                runner=runner,
                 claimed_by=name,
                 reporter=reporter,
                 claimed=format_timestamp(self._now()),

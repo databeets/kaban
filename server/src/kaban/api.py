@@ -55,6 +55,9 @@ from kaban.requests import (
     BoardDelete,
     BoardDeletedOut,
     BoardDeleteWithToken,
+    BoardOut,
+    BoardRename,
+    BoardRenameWithToken,
     CardCreate,
     CardCreateWithToken,
     CardEdit,
@@ -254,6 +257,18 @@ REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
         "description": (
             "`reason` is `run-ended` for a run that has ended, or `file-changed` "
             "for a runs file changed on the disk."
+        ),
+    },
+}
+
+# A board rename.
+BOARD_RENAME_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {"model": BoardOut, "description": "The renamed board."},
+    403: {
+        "model": ErrorBody,
+        "description": (
+            "The actor does not count as `owner` under the board's workflow (or "
+            "the Origin is not loopback)."
         ),
     },
 }
@@ -462,7 +477,7 @@ def create_app(
 
     app = KabanApp(
         title="Kaban",
-        version="0.2.1",
+        version="0.3.0",
         responses=ERROR_RESPONSES,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
@@ -485,6 +500,9 @@ def create_app(
     )
     board_delete: type[BoardDeleteWithToken] = (
         BoardDeleteWithToken if identity_on else BoardDelete
+    )
+    board_rename: type[BoardRenameWithToken] = (
+        BoardRenameWithToken if identity_on else BoardRename
     )
     card_create: type[CardCreateWithToken] = (
         CardCreateWithToken if identity_on else CardCreate
@@ -552,6 +570,19 @@ def create_app(
     @api.get("/boards")
     async def list_boards() -> dict[str, Any]:
         return {"boards": [board_json(board) for board in service.list_boards()]}
+
+    @api.patch(
+        "/boards/{board}",
+        openapi_extra=write_operation(board_rename, identity_on),
+        responses=write_responses(BOARD_RENAME_RESPONSES, identity_on),
+        response_model=None,
+    )
+    async def rename_board(board: BoardKeyInPath, request: Request) -> dict[str, Any]:
+        body = await read_body(request, board_rename)
+        renamed = await service.rename_board(
+            board, body.name, claim(request, body.actor)
+        )
+        return board_json(renamed)
 
     @api.post(
         "/boards/{board}/delete",

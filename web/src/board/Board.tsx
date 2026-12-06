@@ -290,7 +290,13 @@ export function Board({
   useEffect(
     () =>
       bus.subscribe((event) => {
-        if (event.board !== board.key || event.kind === "workflow.replaced") return;
+        if (
+          event.board !== board.key ||
+          event.kind === "workflow.replaced" ||
+          event.kind === "board.renamed"
+        ) {
+          return;
+        }
         if (event.kind === "card.moved") {
           dispatch({ type: "eventReceived", event, now: clockSource.mono() });
           return;

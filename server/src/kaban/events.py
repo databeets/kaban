@@ -1,5 +1,6 @@
 """The events (`card.moved`, `card.updated`, `card.eta`, `workflow.replaced`,
-`card.commented`, `run.changed`, `board.deleted`), their ids, and the fan-out."""
+`card.commented`, `run.changed`, `board.deleted`, `board.renamed`), their ids,
+and the fan-out."""
 
 import asyncio
 import time
@@ -276,6 +277,30 @@ class BoardDeleted:
         }
 
 
+@dataclass(frozen=True)
+class BoardRenamedEvent:
+    """A board's display name was changed in place."""
+
+    id: str
+    at: str
+    board: str
+    name: str
+    actor: str
+
+    kind: ClassVar[str] = "board.renamed"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "at": self.at,
+            "source": "board",
+            "kind": self.kind,
+            "board": self.board,
+            "name": self.name,
+            "actor": self.actor,
+        }
+
+
 AnyEvent = (
     Event
     | UpdatedEvent
@@ -284,6 +309,7 @@ AnyEvent = (
     | CommentedEvent
     | RunChanged
     | BoardDeleted
+    | BoardRenamedEvent
 )
 """Every kind of event the hub carries; all share one id sequence."""
 

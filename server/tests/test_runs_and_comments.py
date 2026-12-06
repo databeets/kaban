@@ -135,3 +135,76 @@ def test_both_survive_a_restart_with_the_card_keys(tmp_path: Path) -> None:
         read = b.read(card)
         assert (read["comment_count"], read["run"]["state"]) == (1, "claimed")
         assert b.run(card)["state"] == "claimed"
+
+
+def test_auto_resume_end_to_end_across_restart(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    client, hub = new_board(data_dir)
+    with client:
+        b = Board(client, hub, data_dir)
+        b.board("alpha")
+        card = b.in_propose()
+        b.claimed(card)
+        q_resp = b.client.post(
+            f"/api/v1/boards/alpha/cards/{card}/comments",
+            json={"actor": "agent:worker", "kind": "question", "text": "Which db?"},
+        )
+        assert q_resp.status_code == 201
+        qid = q_resp.json()["id"]
+        b.reported(card, "r1", "needs-input", question=qid)
+        before_card = b.read(card)
+        assert before_card["revision"] == 2 and before_card["lane_revision"] == 2
+
+        # Non-owner answering does NOT bump lane_revision.
+        helper_ans = b.client.post(
+            f"/api/v1/boards/alpha/cards/{card}/comments",
+            json={
+                "actor": "agent:helper",
+                "kind": "answer",
+                "answers": qid,
+                "text": "Maybe?",
+            },
+        )
+        assert helper_ans.status_code == 201
+        assert b.read(card)["lane_revision"] == 2
+
+        # Ask second question so owner can answer and trigger auto-resume.
+        q2_resp = b.client.post(
+            f"/api/v1/boards/alpha/cards/{card}/comments",
+            json={"actor": "agent:worker", "kind": "question", "text": "Confirm?"},
+        )
+        assert q2_resp.status_code == 201
+        q2id = q2_resp.json()["id"]
+        # Answering q2 resolves open_questions, bumping revision & lane_revision.
+        listener = b.listen()
+        owner_ans = b.client.post(
+            f"/api/v1/boards/alpha/cards/{card}/comments",
+            json={
+                "actor": "owner",
+                "kind": "answer",
+                "answers": q2id,
+                "text": "SQLite.",
+            },
+        )
+        assert owner_ans.status_code == 201
+        ev_list = []
+        while not listener.queue.empty():
+            ev_list.append(listener.queue.get_nowait().to_json())
+        assert [e["kind"] for e in ev_list] == ["card.commented", "card.updated"]
+        assert ev_list[1]["fields"] == ["lane_revision"]
+        assert ev_list[1]["revision"] == 3
+
+        after_card = b.read(card)
+        assert (after_card["revision"], after_card["lane_revision"]) == (3, 3)
+        assert after_card["run"] is None
+
+        # New claim succeeds at lane_revision=3.
+        resumed = b.claim(card, 3)
+        assert resumed.status_code == 201
+        assert resumed.json()["id"] == "r2"
+
+    # Survives restart with clean SQLite validation.
+    with SqliteStore(data_dir) as store:
+        reloaded = store.get_card("alpha", card)
+        assert reloaded is not None and reloaded.lane_revision == 3
+        assert len(store.get_runs("alpha", card).runs) == 2
